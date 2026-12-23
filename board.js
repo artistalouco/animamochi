@@ -484,13 +484,16 @@ export function createBoardController(getContext) {
   }
 
   function getMapLibraryTokens() {
-    const map = getActiveMap();
-    if (!map) return [];
     const { isGm } = getContext();
+    const map = getActiveMap();
     return Object.entries(tokens)
-      .filter(([, t]) => t && t.mapId === map.id && t.isClone !== true)
-      .filter(([, t]) => isGm || (t.visible !== false && t.onMap !== false))
+      .filter(([, t]) => t && t.isClone !== true)
+      .filter(([, t]) => isGm || (t.visible !== false && map && t.mapId === map.id && t.onMap !== false))
       .map(([id, t]) => ({ id, ...t }));
+  }
+
+  function isTokenOnActiveMap(token, map = getActiveMap()) {
+    return Boolean(token && map && token.onMap !== false && token.mapId === map.id);
   }
 
   function getVisibleMapTokens() {
@@ -1118,7 +1121,7 @@ export function createBoardController(getContext) {
       for (const token of items) {
         const li = document.createElement("li");
         li.className = "board-tree-row";
-        const isOnMap = token.onMap !== false;
+        const isOnMap = isTokenOnActiveMap(token);
 
         const btn = document.createElement("button");
         btn.type = "button";
@@ -1127,7 +1130,7 @@ export function createBoardController(getContext) {
         if (token.visible === false && isGm) btn.classList.add("is-hidden-token");
         if (!isOnMap) btn.classList.add("is-off-map");
         btn.textContent = token.visible === false && isGm ? `🙈 ${token.name}` : token.name;
-        btn.title = isOnMap ? token.name : `${token.name} (fora do mapa)`;
+        btn.title = isOnMap ? token.name : `${token.name} (fora do mapa atual)`;
         btn.addEventListener("click", () => {
           selectedTokenId = token.id;
           const map = getActiveMap();
@@ -1152,7 +1155,7 @@ export function createBoardController(getContext) {
           deployBtn.type = "button";
           deployBtn.className = isOnMap ? "board-token-deploy-btn is-on-map" : "board-token-deploy-btn";
           deployBtn.textContent = isOnMap ? "−" : "+";
-          deployBtn.title = isOnMap ? "Recolher do mapa" : "Adicionar ao mapa";
+          deployBtn.title = isOnMap ? "Recolher do mapa" : "Adicionar ao mapa atual";
           deployBtn.addEventListener("click", () => {
             const map = getActiveMap();
             if (!map) return;
@@ -1160,7 +1163,7 @@ export function createBoardController(getContext) {
               saveTokenPatch(token.id, { onMap: false });
             } else {
               const freeHex = findFreeHex(map);
-              saveTokenPatch(token.id, { onMap: true, q: freeHex.q, r: freeHex.r });
+              saveTokenPatch(token.id, { mapId: map.id, onMap: true, q: freeHex.q, r: freeHex.r });
             }
           });
           li.appendChild(deployBtn);
@@ -1617,7 +1620,11 @@ export function createBoardController(getContext) {
       await remove(ref(db, getBoardPath(`maps/${toRemove}`))).catch(() => {});
       for (const [tid, t] of Object.entries(tokens)) {
         if (t?.mapId === toRemove) {
-          remove(ref(db, getBoardPath(`tokens/${tid}`))).catch(() => {});
+          if (t.isClone) {
+            remove(ref(db, getBoardPath(`tokens/${tid}`))).catch(() => {});
+          } else {
+            update(ref(db, getBoardPath(`tokens/${tid}`)), { onMap: false }).catch(() => {});
+          }
         }
       }
       if (activeMapId === toRemove) {
@@ -1626,7 +1633,10 @@ export function createBoardController(getContext) {
     } else {
       delete localState.maps[toRemove];
       for (const [tid, t] of Object.entries(localState.tokens)) {
-        if (t?.mapId === toRemove) delete localState.tokens[tid];
+        if (t?.mapId === toRemove) {
+          if (t.isClone) delete localState.tokens[tid];
+          else localState.tokens[tid].onMap = false;
+        }
       }
       if (localState.activeMapId === toRemove) localState.activeMapId = null;
       syncFromSnapshot(localState);
