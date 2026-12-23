@@ -88,6 +88,14 @@ const logDlTxtBtn = document.getElementById("log-dl-txt");
 const logDlDocBtn = document.getElementById("log-dl-doc");
 const logDlPdfBtn = document.getElementById("log-dl-pdf");
 const logDiaryPage = document.getElementById("log-diary-page");
+const statModal = document.getElementById("stat-modal");
+const statModalTitle = document.getElementById("stat-modal-title");
+const statCloseBtn = document.getElementById("stat-close-btn");
+const statForm = document.getElementById("stat-form");
+const statLabelField = document.getElementById("stat-label-field");
+const statNameInput = document.getElementById("stat-name-input");
+const statCurInput = document.getElementById("stat-cur-input");
+const statMaxInput = document.getElementById("stat-max-input");
 const notesFontSelect = document.getElementById("notes-font");
 const notesSizeSelect = document.getElementById("notes-size");
 const privateNotesEditor = document.getElementById("private-notes-editor");
@@ -146,6 +154,7 @@ let localLogs = [];
 let roomLogs = [];
 let selectedLogId = null;
 let currentPin = null;
+let editingStatDef = null;
 let roomUsersList = [];
 
 const boardController = createBoardController(() => ({
@@ -604,72 +613,67 @@ function scheduleSheetSave() {
   }, 350);
 }
 
-function buildStatRow(label, curKey, maxKey, sheet, isSelf, labelKey = null) {
-  const row = document.createElement("div");
-  row.className = "stat-row";
+const STAT_BARS = [
+  { label: "PV", curKey: "pvCur", maxKey: "pvMax", color: "#c95a5a", labelKey: null },
+  { label: "PM", curKey: "pmCur", maxKey: "pmMax", color: "#5a8ec9", labelKey: null },
+  { label: "PE", curKey: "peCur", maxKey: "peMax", color: "#c9ab4f", labelKey: null },
+  { label: "DC", curKey: "c1Cur", maxKey: "c1Max", color: "#c97b42", labelKey: null },
+  { label: "Extra", curKey: "c2Cur", maxKey: "c2Max", color: "#8b8580", labelKey: "c2Label" }
+];
 
-  if (labelKey && isSelf) {
-    const labelInput = document.createElement("input");
-    labelInput.type = "text";
-    labelInput.maxLength = 6;
-    labelInput.className = "stat-label-input";
-    labelInput.placeholder = "---";
-    labelInput.value = sheet[labelKey];
-    labelInput.setAttribute("aria-label", "Nome do marcador");
-    labelInput.addEventListener("input", () => {
-      currentSession.sheet[labelKey] = labelInput.value.slice(0, 6);
-      scheduleSheetSave();
-    });
-    row.appendChild(labelInput);
-  } else {
-    const labelEl = document.createElement("span");
-    labelEl.className = "stat-label";
-    labelEl.textContent = labelKey ? (sheet[labelKey] || "--") : label;
-    if (labelKey && sheet[labelKey]) labelEl.title = sheet[labelKey];
-    row.appendChild(labelEl);
-  }
+function openStatModal(def) {
+  if (!currentSession) return;
+  editingStatDef = def;
+  const displayName = def.labelKey ? (currentSession.sheet[def.labelKey] || "Extra") : def.label;
+  statModalTitle.textContent = displayName;
+  statLabelField.hidden = !def.labelKey;
+  statNameInput.value = def.labelKey ? (currentSession.sheet[def.labelKey] || "") : "";
+  statCurInput.value = currentSession.sheet[def.curKey] || "0";
+  statMaxInput.value = currentSession.sheet[def.maxKey] || "0";
+  statModal.hidden = false;
+  statCurInput.focus();
+  statCurInput.select();
+}
 
-  const pair = document.createElement("div");
-  pair.className = "stat-pair";
+function buildStatRow(def, sheet, isSelf) {
+  const wrap = document.createElement("div");
+  wrap.className = "stat-bar-wrap";
 
+  const labelEl = document.createElement("span");
+  labelEl.className = "stat-bar-label";
+  labelEl.style.color = def.color;
+  labelEl.textContent = def.labelKey ? (sheet[def.labelKey] || "EXTRA") : def.label;
+  wrap.appendChild(labelEl);
+
+  const curNum = Number(sheet[def.curKey]);
+  const maxNum = Number(sheet[def.maxKey]);
+  const pct =
+    Number.isFinite(curNum) && Number.isFinite(maxNum) && maxNum > 0
+      ? Math.max(0, Math.min(100, (curNum / maxNum) * 100))
+      : 0;
+
+  const bar = document.createElement(isSelf ? "button" : "div");
   if (isSelf) {
-    const curInput = document.createElement("input");
-    curInput.type = "text";
-    curInput.inputMode = "numeric";
-    curInput.maxLength = 8;
-    curInput.className = "stat-input";
-    curInput.value = sheet[curKey];
-    curInput.setAttribute("aria-label", `${label} atual`);
-    curInput.addEventListener("input", () => {
-      currentSession.sheet[curKey] = curInput.value.slice(0, 8);
-      scheduleSheetSave();
-    });
-
-    const slash = document.createElement("span");
-    slash.textContent = "/";
-
-    const maxInput = document.createElement("input");
-    maxInput.type = "text";
-    maxInput.inputMode = "numeric";
-    maxInput.maxLength = 8;
-    maxInput.className = "stat-input";
-    maxInput.value = sheet[maxKey];
-    maxInput.setAttribute("aria-label", `${label} máximo`);
-    maxInput.addEventListener("input", () => {
-      currentSession.sheet[maxKey] = maxInput.value.slice(0, 8);
-      scheduleSheetSave();
-    });
-
-    pair.append(curInput, slash, maxInput);
+    bar.type = "button";
+    bar.className = "stat-bar stat-bar-btn";
+    bar.title = `Clique para editar ${labelEl.textContent}`;
+    bar.addEventListener("click", () => openStatModal(def));
   } else {
-    const value = document.createElement("span");
-    value.className = "stat-readonly";
-    value.textContent = `${sheet[curKey]}/${sheet[maxKey]}`;
-    pair.appendChild(value);
+    bar.className = "stat-bar";
   }
 
-  row.appendChild(pair);
-  return row;
+  const fill = document.createElement("span");
+  fill.className = "stat-bar-fill";
+  fill.style.width = `${pct}%`;
+  fill.style.backgroundColor = def.color;
+
+  const text = document.createElement("span");
+  text.className = "stat-bar-text";
+  text.textContent = `${sheet[def.curKey]}/${sheet[def.maxKey]}`;
+
+  bar.append(fill, text);
+  wrap.appendChild(bar);
+  return wrap;
 }
 
 function renderUsers(users) {
@@ -739,13 +743,9 @@ function renderUsers(users) {
 
     const stats = document.createElement("div");
     stats.className = "user-stats";
-    stats.append(
-      buildStatRow("PV", "pvCur", "pvMax", sheet, isSelf),
-      buildStatRow("PM", "pmCur", "pmMax", sheet, isSelf),
-      buildStatRow("PE", "peCur", "peMax", sheet, isSelf),
-      buildStatRow("Extra 1", "c1Cur", "c1Max", sheet, isSelf, "c1Label"),
-      buildStatRow("Extra 2", "c2Cur", "c2Max", sheet, isSelf, "c2Label")
-    );
+    for (const def of STAT_BARS) {
+      stats.appendChild(buildStatRow(def, sheet, isSelf));
+    }
 
     mainRow.append(avatar, stats);
     li.append(header, mainRow);
@@ -2150,6 +2150,31 @@ logDlPdfBtn.addEventListener("click", () => {
   setTimeout(() => win.print(), 250);
 });
 
+statCloseBtn.addEventListener("click", () => {
+  statModal.hidden = true;
+});
+
+statModal.addEventListener("click", (event) => {
+  if (event.target === statModal) statModal.hidden = true;
+});
+
+statForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!currentSession || !editingStatDef) return;
+  if (editingStatDef.labelKey) {
+    currentSession.sheet[editingStatDef.labelKey] = statNameInput.value.trim().slice(0, 6);
+  }
+  currentSession.sheet[editingStatDef.curKey] = statCurInput.value.trim().slice(0, 8) || "0";
+  currentSession.sheet[editingStatDef.maxKey] = statMaxInput.value.trim().slice(0, 8) || "0";
+  scheduleSheetSave();
+  statModal.hidden = true;
+  renderUsers(
+    roomUsersList.map((u) =>
+      u.id === currentSession.authorId ? { ...u, sheet: currentSession.sheet } : u
+    )
+  );
+});
+
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     handoutViewModal.hidden = true;
@@ -2157,6 +2182,7 @@ document.addEventListener("keydown", (event) => {
     avatarModal.hidden = true;
     pinModal.hidden = true;
     logModal.hidden = true;
+    statModal.hidden = true;
   }
 });
 
