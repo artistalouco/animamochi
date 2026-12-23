@@ -96,6 +96,8 @@
     </div>
 
     <footer class="chat-footer">
+      <div id="typing-indicator" class="typing-indicator" aria-live="polite"></div>
+
       <div class="quick-bar" aria-label="Rolagens rápidas">
         <div class="quick-dice">
           <button type="button" class="chip" data-dice="2d10">2d10</button>
@@ -111,13 +113,12 @@
       </div>
 
       <form id="message-form" class="message-form" autocomplete="off">
-        <input
+        <textarea
           id="message-input"
-          type="text"
+          rows="1"
           maxlength="500"
-          placeholder="Mensagem, /d fala, /me ação, /r 2d10+3 ou /help"
-          enterkeyhint="send"
-        >
+          placeholder="Mensagem, /d fala, /me ação, /r 2d10+3 ou /help (Ctrl+Enter para enviar)"
+        ></textarea>
         <button type="submit" class="btn btn-send">Enviar</button>
       </form>
     </footer>
@@ -130,7 +131,7 @@
         <button id="avatar-close-btn" type="button" class="btn btn-ghost">Fechar</button>
       </div>
       <div class="avatar-preview-box">
-        <img id="avatar-preview-img" class="avatar-preview-img" alt="Prévia 150x150" hidden>
+        <img id="avatar-preview-img" class="avatar-preview-img" alt="Prévia 100x100" hidden>
         <span id="avatar-preview-fallback" class="avatar-preview-fallback">?</span>
       </div>
       <form id="avatar-form" class="avatar-form" autocomplete="off">

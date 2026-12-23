@@ -58,6 +58,7 @@ const configBanner = document.getElementById("config-banner");
 const messagesEl = document.getElementById("messages");
 const messageForm = document.getElementById("message-form");
 const messageInput = document.getElementById("message-input");
+const typingIndicatorEl = document.getElementById("typing-indicator");
 const modInput = document.getElementById("mod-input");
 const modDecBtn = document.getElementById("mod-dec");
 const modIncBtn = document.getElementById("mod-inc");
@@ -75,7 +76,13 @@ const toastEl = document.getElementById("toast");
 let db = null;
 let unsubscribeMessages = null;
 let unsubscribeUsers = null;
+let unsubscribeTyping = null;
 let currentUserRef = null;
+let currentTypingRef = null;
+let knownUsers = null;
+let typingStopTimer = null;
+let isTypingSent = false;
+const tabTypingId = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
 let toastTimer = null;
 let sheetSaveTimer = null;
 let selectedColor = PRESET_COLORS[0];
@@ -456,7 +463,7 @@ function setAvatarPreview(url, name, color) {
 
 function openAvatarModal(user, isSelf) {
   avatarError.hidden = true;
-  avatarModalTitle.textContent = isSelf ? "Sua imagem (150×150)" : user.name;
+  avatarModalTitle.textContent = isSelf ? "Sua imagem (100×100)" : user.name;
   avatarForm.hidden = !isSelf;
   avatarUrlInput.value = isSelf ? currentSession?.avatarUrl || "" : "";
   setAvatarPreview(isSelf ? currentSession?.avatarUrl : user.avatarUrl, user.name, user.color);
@@ -579,7 +586,7 @@ function renderUsers(users) {
     avatar.className = "user-avatar user-avatar-btn";
     avatar.style.color = safeColor;
     avatar.style.backgroundColor = `${safeColor}22`;
-    avatar.title = isSelf ? "Clique para definir imagem (150×150)" : `Ver imagem de ${user.name}`;
+    avatar.title = isSelf ? "Clique para definir imagem (100×100)" : `Ver imagem de ${user.name}`;
     avatar.addEventListener("click", () => openAvatarModal(user, isSelf));
 
     if (safeUrl) {
@@ -637,7 +644,75 @@ function renderUsers(users) {
   }
 }
 
+function appendLeaveNotice(name) {
+  const shouldScroll = isNearBottom();
+  lastGroup = null;
+  const item = document.createElement("div");
+  item.className = "msg-leave";
+  item.textContent = `${name} saiu da sala.`;
+  messagesEl.appendChild(item);
+  if (shouldScroll) scrollToBottom(true);
+}
+
+function renderTyping(typingData) {
+  if (!typingData || !currentSession) {
+    typingIndicatorEl.textContent = "";
+    return;
+  }
+  const names = Object.entries(typingData)
+    .filter(([id, val]) => id !== tabTypingId && val && val.name)
+    .map(([, val]) => String(val.name));
+
+  if (names.length === 0) {
+    typingIndicatorEl.textContent = "";
+  } else if (names.length === 1) {
+    typingIndicatorEl.textContent = `${names[0]} está escrevendo...`;
+  } else {
+    typingIndicatorEl.textContent = `${names.join(", ")} estão escrevendo...`;
+  }
+}
+
+function clearTypingStatus() {
+  clearTimeout(typingStopTimer);
+  isTypingSent = false;
+  if (currentTypingRef) {
+    remove(currentTypingRef).catch(() => {});
+  }
+}
+
+function notifyTyping() {
+  if (!currentTypingRef || !currentSession) return;
+  if (!messageInput.value.trim()) {
+    clearTypingStatus();
+    return;
+  }
+  if (!isTypingSent) {
+    isTypingSent = true;
+    set(currentTypingRef, {
+      name: currentSession.name,
+      ts: serverTimestamp()
+    }).catch((err) => {
+      isTypingSent = false;
+      console.warn("Erro ao enviar status de digitação:", err);
+    });
+  }
+  clearTimeout(typingStopTimer);
+  typingStopTimer = setTimeout(() => {
+    clearTypingStatus();
+  }, 3000);
+}
+
+function autoResizeMessageInput() {
+  messageInput.style.height = "auto";
+  messageInput.style.height = `${Math.min(messageInput.scrollHeight, 120)}px`;
+}
+
 function disconnectRoom() {
+  clearTimeout(typingStopTimer);
+  isTypingSent = false;
+  knownUsers = null;
+  typingIndicatorEl.textContent = "";
+
   if (typeof unsubscribeMessages === "function") {
     unsubscribeMessages();
     unsubscribeMessages = null;
@@ -645,6 +720,14 @@ function disconnectRoom() {
   if (typeof unsubscribeUsers === "function") {
     unsubscribeUsers();
     unsubscribeUsers = null;
+  }
+  if (typeof unsubscribeTyping === "function") {
+    unsubscribeTyping();
+    unsubscribeTyping = null;
+  }
+  if (currentTypingRef) {
+    remove(currentTypingRef).catch(() => {});
+    currentTypingRef = null;
   }
   if (currentUserRef) {
     remove(currentUserRef).catch(() => {});
@@ -712,9 +795,38 @@ async function enterRoom({ roomSlug, name, color, isGm, password, authorId, avat
   }).catch(() => {});
   onDisconnect(userRef).remove().catch(() => {});
 
+  const typingRef = ref(database, `rooms/${roomKey}/typing/${tabTypingId}`);
+  currentTypingRef = typingRef;
+  onDisconnect(typingRef).remove().catch(() => {});
+
+  const typingListRef = ref(database, `rooms/${roomKey}/typing`);
+  unsubscribeTyping = onValue(
+    typingListRef,
+    (snapshot) => {
+      renderTyping(snapshot.val());
+    },
+    (err) => {
+      console.warn("Erro ao ler status de digitação:", err);
+    }
+  );
+
   const usersRef = ref(database, `rooms/${roomKey}/users`);
   unsubscribeUsers = onValue(usersRef, (snapshot) => {
     const data = snapshot.val() || {};
+    const nextMap = new Map();
+    for (const [id, value] of Object.entries(data)) {
+      if (value && value.name) nextMap.set(id, String(value.name));
+    }
+
+    if (knownUsers !== null) {
+      for (const [prevId, prevName] of knownUsers.entries()) {
+        if (!nextMap.has(prevId) && prevId !== authorId) {
+          appendLeaveNotice(prevName);
+        }
+      }
+    }
+    knownUsers = nextMap;
+
     const list = Object.entries(data).map(([id, value]) => ({ id, ...value }));
     renderUsers(list);
   });
@@ -879,8 +991,22 @@ messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = messageInput.value;
   messageInput.value = "";
+  autoResizeMessageInput();
+  clearTypingStatus();
   await handleCommandOrMessage(text);
   scrollToBottom(true);
+});
+
+messageInput.addEventListener("input", () => {
+  autoResizeMessageInput();
+  notifyTyping();
+});
+
+messageInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    messageForm.requestSubmit();
+  }
 });
 
 copyLinkBtn.addEventListener("click", async () => {

@@ -35,6 +35,13 @@
             }
           }
         },
+        "typing": {
+          ".read": true,
+          "$userId": {
+            ".write": true,
+            ".validate": "!newData.exists() || (newData.hasChildren(['name', 'ts']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 32 && newData.child('ts').val() === now)"
+          }
+        },
         "messages": {
           ".read": true,
           ".indexOn": ["timestamp"],
