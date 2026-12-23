@@ -2,6 +2,13 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "roomsMeta": {
+      ".read": true,
+      "$roomId": {
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['name', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 40 && newData.child('createdAt').val() === now"
+      }
+    },
     "rooms": {
       "$roomId": {
         "users": {

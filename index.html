@@ -30,8 +30,16 @@
       <div id="setup-error" class="alert alert-error" hidden></div>
 
       <form id="setup-form" class="setup-form" autocomplete="off">
+        <div class="field">
+          <div class="rooms-field-header">
+            <span>Salas existentes</span>
+            <span id="rooms-slots" class="rooms-slots">0/5</span>
+          </div>
+          <div id="rooms-list" class="rooms-list" role="listbox" aria-label="Salas existentes"></div>
+        </div>
+
         <label class="field">
-          <span>Nome da sala</span>
+          <span>Sala selecionada ou nova sala</span>
           <input id="room-input" type="text" maxlength="40" placeholder="ex.: campanha-sexta" required>
         </label>
 
@@ -50,11 +58,6 @@
             </label>
           </div>
         </div>
-
-        <label class="field">
-          <span>Senha da sala <small>(opcional)</small></span>
-          <input id="password-input" type="password" maxlength="40" placeholder="Deixe vazio se a sala for aberta">
-        </label>
 
         <label class="checkbox-field">
           <input id="gm-input" type="checkbox">
@@ -90,7 +93,6 @@
       <aside id="notes-panel" class="notes-panel" aria-label="Anotações privadas">
         <div class="users-header">
           <span>Notas privadas</span>
-          <span class="private-tag">só você</span>
         </div>
         <div class="notes-toolbar" role="toolbar" aria-label="Formatação de texto">
           <select id="notes-font" class="notes-select" aria-label="Fonte" title="Fonte">

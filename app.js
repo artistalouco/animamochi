@@ -21,7 +21,9 @@ const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
 const GATE_STORAGE_KEY = "mesarpg_gate_ok_v1";
 const SITE_PASSWORD = "cds8";
+const BASE_TITLE = document.title;
 const MESSAGE_LIMIT = 50;
+const MAX_ROOMS = 5;
 const PRESET_COLORS = [
   "#60a5fa",
   "#34d399",
@@ -41,9 +43,10 @@ const setupView = document.getElementById("setup-view");
 const chatView = document.getElementById("chat-view");
 const setupForm = document.getElementById("setup-form");
 const setupError = document.getElementById("setup-error");
+const roomsListEl = document.getElementById("rooms-list");
+const roomsSlotsEl = document.getElementById("rooms-slots");
 const roomInput = document.getElementById("room-input");
 const nameInput = document.getElementById("name-input");
-const passwordInput = document.getElementById("password-input");
 const gmInput = document.getElementById("gm-input");
 const colorPicker = document.getElementById("color-picker");
 const customColorInput = document.getElementById("custom-color-input");
@@ -84,6 +87,8 @@ let db = null;
 let unsubscribeMessages = null;
 let unsubscribeUsers = null;
 let unsubscribeTyping = null;
+let unsubscribeRoomsMeta = null;
+let knownRooms = [];
 let currentUserRef = null;
 let currentTypingRef = null;
 let knownUsers = null;
@@ -92,6 +97,9 @@ let isTypingSent = false;
 const tabTypingId = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
 let toastTimer = null;
 let sheetSaveTimer = null;
+let unreadClearTimer = null;
+let unreadCount = 0;
+let roomEnteredAt = 0;
 let selectedColor = PRESET_COLORS[0];
 let currentSession = null;
 let lastGroup = null;
@@ -159,16 +167,6 @@ function slugifyRoom(value) {
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
-}
-
-async function computeRoomKey(roomSlug, password) {
-  if (!password) return roomSlug;
-  const data = new TextEncoder().encode(`${roomSlug}:${password}`);
-  const digest = await crypto.subtle.digest("SHA-256", data);
-  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0"))
-    .join("")
-    .slice(0, 12);
-  return `${roomSlug}_${hex}`;
 }
 
 function showToast(text) {
@@ -339,6 +337,26 @@ function getOrCreateGroup(msg) {
   return groupEl;
 }
 
+function updateTabTitle() {
+  document.title = unreadCount > 0 ? `(${unreadCount}) ${BASE_TITLE}` : BASE_TITLE;
+}
+
+function clearUnreadState(delayMs = 0) {
+  unreadCount = 0;
+  updateTabTitle();
+  clearTimeout(unreadClearTimer);
+  const removeHighlights = () => {
+    messagesEl.querySelectorAll(".msg-unread").forEach((el) => {
+      el.classList.remove("msg-unread");
+    });
+  };
+  if (delayMs > 0) {
+    unreadClearTimer = setTimeout(removeHighlights, delayMs);
+  } else {
+    removeHighlights();
+  }
+}
+
 function appendMessage(msg) {
   if (
     msg.type === "gmroll" &&
@@ -349,13 +367,20 @@ function appendMessage(msg) {
   }
 
   const shouldScroll = isNearBottom();
+  const isUnread =
+    document.hidden &&
+    msg.authorId !== currentSession.authorId &&
+    (msg.timestamp || Date.now()) >= roomEnteredAt;
+
   const groupEl = getOrCreateGroup(msg);
+  let targetEl = null;
 
   if (msg.type === "me") {
     const body = document.createElement("div");
     body.className = "msg-line msg-me";
     body.textContent = `${msg.author} ${msg.text}`;
     groupEl.appendChild(body);
+    targetEl = body;
   } else if (msg.type === "roll" || msg.type === "gmroll") {
     const card = document.createElement("div");
     card.className = msg.type === "gmroll" ? "roll-card roll-card-secret" : "roll-card";
@@ -419,11 +444,19 @@ function appendMessage(msg) {
 
     card.append(info, totalBox);
     groupEl.appendChild(card);
+    targetEl = card;
   } else {
     const body = document.createElement("div");
     body.className = "msg-line";
     body.textContent = String(msg.text || "");
     groupEl.appendChild(body);
+    targetEl = body;
+  }
+
+  if (isUnread && targetEl) {
+    targetEl.classList.add("msg-unread");
+    unreadCount += 1;
+    updateTabTitle();
   }
 
   if (shouldScroll) scrollToBottom(true);
@@ -720,6 +753,7 @@ function autoResizeMessageInput() {
 
 function disconnectRoom() {
   clearTimeout(typingStopTimer);
+  clearUnreadState(0);
   isTypingSent = false;
   knownUsers = null;
   typingIndicatorEl.textContent = "";
@@ -758,16 +792,94 @@ function ensureDatabase() {
   return db;
 }
 
-async function enterRoom({ roomSlug, name, color, isGm, password, authorId, avatarUrl, sheet }) {
+function renderRoomsList(rooms) {
+  knownRooms = rooms;
+  roomsSlotsEl.textContent = `${rooms.length}/${MAX_ROOMS}`;
+  roomsListEl.textContent = "";
+
+  const currentSlug = slugifyRoom(roomInput.value);
+
+  if (rooms.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "rooms-empty";
+    empty.textContent = "Nenhuma sala criada ainda. Digite um nome abaixo para criar.";
+    roomsListEl.appendChild(empty);
+    return;
+  }
+
+  for (const room of rooms) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "room-option";
+    if (room.slug === currentSlug) btn.classList.add("is-selected");
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", String(room.slug === currentSlug));
+    btn.textContent = room.slug;
+    btn.addEventListener("click", () => {
+      roomInput.value = room.slug;
+      setupError.hidden = true;
+      renderRoomsList(knownRooms);
+    });
+    roomsListEl.appendChild(btn);
+  }
+}
+
+function subscribeRoomsMeta() {
+  if (typeof unsubscribeRoomsMeta === "function") return;
+  const database = ensureDatabase();
+  if (!database) {
+    renderRoomsList([]);
+    return;
+  }
+  const metaRef = ref(database, "roomsMeta");
+  unsubscribeRoomsMeta = onValue(
+    metaRef,
+    (snapshot) => {
+      const data = snapshot.val() || {};
+      const list = Object.entries(data)
+        .map(([slug, val]) => ({
+          slug,
+          createdAt: val?.createdAt || 0
+        }))
+        .sort((a, b) => a.createdAt - b.createdAt);
+      renderRoomsList(list);
+    },
+    () => {
+      renderRoomsList([]);
+    }
+  );
+}
+
+async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, sheet }) {
   disconnectRoom();
   messagesEl.textContent = "";
   lastGroup = null;
+  roomEnteredAt = Date.now();
 
   const safeAvatar = normalizeImageUrl(avatarUrl) || "";
   const safeSheet = normalizeSheet(sheet);
-  const roomKey = await computeRoomKey(roomSlug, password);
+  const roomKey = roomSlug;
 
   const database = ensureDatabase();
+  if (database) {
+    try {
+      const metaSnap = await get(ref(database, "roomsMeta"));
+      const metaData = metaSnap.val() || {};
+      const exists = Object.prototype.hasOwnProperty.call(metaData, roomSlug);
+      if (!exists && Object.keys(metaData).length >= MAX_ROOMS) {
+        setupError.textContent = `Limite de ${MAX_ROOMS} salas atingido. Selecione uma sala existente.`;
+        setupError.hidden = false;
+        return;
+      }
+      if (!exists) {
+        await set(ref(database, `roomsMeta/${roomSlug}`), {
+          name: roomSlug,
+          createdAt: serverTimestamp()
+        });
+      }
+    } catch {}
+  }
+
   if (database && isGm) {
     try {
       const snapshot = await get(ref(database, `rooms/${roomKey}/users`));
@@ -1007,7 +1119,6 @@ setupForm.addEventListener("submit", async (event) => {
     name,
     color: selectedColor,
     isGm: gmInput.checked,
-    password: passwordInput.value,
     authorId: ensureAuthorId(saved),
     avatarUrl: saved?.avatarUrl || "",
     sheet: saved?.sheet
@@ -1048,6 +1159,10 @@ copyLinkBtn.addEventListener("click", async () => {
   }
 });
 
+roomInput.addEventListener("input", () => {
+  renderRoomsList(knownRooms);
+});
+
 switchBtn.addEventListener("click", () => {
   disconnectRoom();
   usersPanel.classList.remove("is-open");
@@ -1055,6 +1170,7 @@ switchBtn.addEventListener("click", () => {
   chatView.hidden = true;
   setupView.hidden = false;
   roomInput.value = currentSession?.roomSlug || roomInput.value;
+  subscribeRoomsMeta();
 });
 
 usersToggleBtn.addEventListener("click", () => {
@@ -1177,6 +1293,18 @@ privateNotesEditor.addEventListener("input", () => {
   localStorage.setItem(PRIVATE_NOTES_KEY, privateNotesEditor.innerHTML);
 });
 
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && unreadCount > 0) {
+    clearUnreadState(2200);
+  }
+});
+
+window.addEventListener("focus", () => {
+  if (unreadCount > 0) {
+    clearUnreadState(2200);
+  }
+});
+
 customColorInput.addEventListener("input", () => {
   syncColorUI(customColorInput.value);
 });
@@ -1188,6 +1316,7 @@ gateForm.addEventListener("submit", (event) => {
     sessionStorage.setItem(GATE_STORAGE_KEY, "1");
     gateView.hidden = true;
     setupView.hidden = false;
+    subscribeRoomsMeta();
     roomInput.focus();
   } else {
     gateError.textContent = "Senha incorreta.";
@@ -1217,6 +1346,7 @@ function init() {
   if (sessionStorage.getItem(GATE_STORAGE_KEY) === "1") {
     gateView.hidden = true;
     setupView.hidden = false;
+    subscribeRoomsMeta();
   } else {
     gateView.hidden = false;
     setupView.hidden = true;
