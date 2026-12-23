@@ -73,6 +73,7 @@
         <span id="profile-badge" class="profile-badge"></span>
       </div>
       <div class="header-actions">
+        <button id="notes-btn" type="button" class="btn btn-ghost" aria-expanded="true" aria-controls="notes-panel" title="Mostrar ou ocultar suas anotações privadas">Notas</button>
         <button id="users-toggle-btn" type="button" class="btn btn-ghost users-toggle-btn" aria-expanded="false" aria-controls="users-panel">Jogadores</button>
         <button id="copy-link-btn" type="button" class="btn btn-ghost" title="Copiar link da sala">Copiar link</button>
         <button id="switch-btn" type="button" class="btn btn-ghost" title="Trocar perfil ou sala">Perfil</button>
@@ -85,6 +86,40 @@
 
     <div class="chat-layout">
       <main id="messages" class="messages" aria-live="polite"></main>
+
+      <aside id="notes-panel" class="notes-panel" aria-label="Anotações privadas">
+        <div class="users-header">
+          <span>Notas privadas</span>
+          <span class="private-tag">só você</span>
+        </div>
+        <div class="notes-toolbar" role="toolbar" aria-label="Formatação de texto">
+          <select id="notes-font" class="notes-select" aria-label="Fonte" title="Fonte">
+            <option value="system-ui, sans-serif">Sans</option>
+            <option value="Georgia, serif">Serif</option>
+            <option value="ui-monospace, monospace">Mono</option>
+          </select>
+          <select id="notes-size" class="notes-select" aria-label="Tamanho" title="Tamanho">
+            <option value="2">P</option>
+            <option value="3" selected>M</option>
+            <option value="4">G</option>
+            <option value="5">GG</option>
+          </select>
+          <div class="notes-buttons">
+            <button type="button" class="note-fmt-btn" data-cmd="bold" title="Negrito"><strong>N</strong></button>
+            <button type="button" class="note-fmt-btn" data-cmd="italic" title="Itálico"><em>I</em></button>
+            <button type="button" class="note-fmt-btn" data-cmd="underline" title="Sublinhado"><u>S</u></button>
+            <button type="button" class="note-fmt-btn" data-cmd="strikeThrough" title="Tachado"><s>T</s></button>
+            <button type="button" class="note-fmt-btn" data-cmd="insertUnorderedList" title="Lista">•</button>
+          </div>
+        </div>
+        <div
+          id="private-notes-editor"
+          class="private-notes-editor"
+          contenteditable="true"
+          data-placeholder="Só você pode ver estas anotações..."
+          aria-label="Editor de anotações privadas"
+        ></div>
+      </aside>
 
       <aside id="users-panel" class="users-panel" aria-label="Jogadores na sala">
         <div class="users-header">
@@ -117,7 +152,7 @@
           id="message-input"
           rows="1"
           maxlength="500"
-          placeholder="Mensagem, /d fala, /me ação, /r 2d10+3 ou /help (Ctrl+Enter para enviar)"
+          placeholder="Mensagem, /d fala, /me ação, /r 2d10+3 ou /help (Shift+Enter para linha)"
         ></textarea>
         <button type="submit" class="btn btn-send">Enviar</button>
       </form>
@@ -131,7 +166,7 @@
         <button id="avatar-close-btn" type="button" class="btn btn-ghost">Fechar</button>
       </div>
       <div class="avatar-preview-box">
-        <img id="avatar-preview-img" class="avatar-preview-img" alt="Prévia 100x100" hidden>
+        <img id="avatar-preview-img" class="avatar-preview-img" alt="Prévia 150x150" hidden>
         <span id="avatar-preview-fallback" class="avatar-preview-fallback">?</span>
       </div>
       <form id="avatar-form" class="avatar-form" autocomplete="off">

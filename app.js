@@ -2,6 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import {
   getDatabase,
   ref,
+  get,
   push,
   set,
   update,
@@ -17,6 +18,7 @@ import { firebaseConfig } from "./config.js";
 import { rollExpression } from "./dice.js";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
+const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
 const GATE_STORAGE_KEY = "mesarpg_gate_ok_v1";
 const SITE_PASSWORD = "cds8";
 const MESSAGE_LIMIT = 50;
@@ -50,6 +52,11 @@ const roomTitle = document.getElementById("room-title");
 const profileBadge = document.getElementById("profile-badge");
 const copyLinkBtn = document.getElementById("copy-link-btn");
 const switchBtn = document.getElementById("switch-btn");
+const notesBtn = document.getElementById("notes-btn");
+const notesPanel = document.getElementById("notes-panel");
+const notesFontSelect = document.getElementById("notes-font");
+const notesSizeSelect = document.getElementById("notes-size");
+const privateNotesEditor = document.getElementById("private-notes-editor");
 const usersToggleBtn = document.getElementById("users-toggle-btn");
 const usersPanel = document.getElementById("users-panel");
 const usersListEl = document.getElementById("users-list");
@@ -463,7 +470,7 @@ function setAvatarPreview(url, name, color) {
 
 function openAvatarModal(user, isSelf) {
   avatarError.hidden = true;
-  avatarModalTitle.textContent = isSelf ? "Sua imagem (100×100)" : user.name;
+  avatarModalTitle.textContent = isSelf ? "Sua imagem (150×150)" : user.name;
   avatarForm.hidden = !isSelf;
   avatarUrlInput.value = isSelf ? currentSession?.avatarUrl || "" : "";
   setAvatarPreview(isSelf ? currentSession?.avatarUrl : user.avatarUrl, user.name, user.color);
@@ -586,7 +593,7 @@ function renderUsers(users) {
     avatar.className = "user-avatar user-avatar-btn";
     avatar.style.color = safeColor;
     avatar.style.backgroundColor = `${safeColor}22`;
-    avatar.title = isSelf ? "Clique para definir imagem (100×100)" : `Ver imagem de ${user.name}`;
+    avatar.title = isSelf ? "Clique para definir imagem (150×150)" : `Ver imagem de ${user.name}`;
     avatar.addEventListener("click", () => openAvatarModal(user, isSelf));
 
     if (safeUrl) {
@@ -603,6 +610,9 @@ function renderUsers(users) {
       avatar.textContent = getInitials(user.name);
     }
 
+    const mainRow = document.createElement("div");
+    mainRow.className = "user-main-row";
+
     const stats = document.createElement("div");
     stats.className = "user-stats";
     stats.append(
@@ -611,7 +621,8 @@ function renderUsers(users) {
       buildStatRow("PE", "peCur", "peMax", sheet, isSelf)
     );
 
-    li.append(header, avatar, stats);
+    mainRow.append(avatar, stats);
+    li.append(header, mainRow);
 
     if (isSelf) {
       const note = document.createElement("textarea");
@@ -755,6 +766,23 @@ async function enterRoom({ roomSlug, name, color, isGm, password, authorId, avat
   const safeAvatar = normalizeImageUrl(avatarUrl) || "";
   const safeSheet = normalizeSheet(sheet);
   const roomKey = await computeRoomKey(roomSlug, password);
+
+  const database = ensureDatabase();
+  if (database && isGm) {
+    try {
+      const snapshot = await get(ref(database, `rooms/${roomKey}/users`));
+      const existing = snapshot.val() || {};
+      const otherGm = Object.entries(existing).find(
+        ([id, user]) => id !== authorId && user && user.isGm === true
+      );
+      if (otherGm) {
+        setupError.textContent = `Já existe um Mestre (GM) nesta sala (${otherGm[1].name || "outro jogador"}).`;
+        setupError.hidden = false;
+        return;
+      }
+    } catch {}
+  }
+
   currentSession = { roomSlug, roomKey, name, color, isGm, authorId, avatarUrl: safeAvatar, sheet: safeSheet };
 
   saveProfile({
@@ -773,7 +801,6 @@ async function enterRoom({ roomSlug, name, color, isGm, password, authorId, avat
   setupView.hidden = true;
   chatView.hidden = false;
 
-  const database = ensureDatabase();
   if (!database) {
     renderUsers([{ id: authorId, name, color, isGm, avatarUrl: safeAvatar, sheet: safeSheet }]);
     appendSystemMessage("Modo de demonstração local", [
@@ -1003,7 +1030,7 @@ messageInput.addEventListener("input", () => {
 });
 
 messageInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+  if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     messageForm.requestSubmit();
   }
@@ -1118,6 +1145,38 @@ avatarModal.addEventListener("click", (event) => {
   if (event.target === avatarModal) closeAvatarModal();
 });
 
+notesBtn.addEventListener("click", () => {
+  const hidden = notesPanel.classList.toggle("is-hidden");
+  notesBtn.setAttribute("aria-expanded", String(!hidden));
+});
+
+notesFontSelect.addEventListener("change", () => {
+  privateNotesEditor.focus();
+  document.execCommand("fontName", false, notesFontSelect.value);
+  localStorage.setItem(PRIVATE_NOTES_KEY, privateNotesEditor.innerHTML);
+});
+
+notesSizeSelect.addEventListener("change", () => {
+  privateNotesEditor.focus();
+  document.execCommand("fontSize", false, notesSizeSelect.value);
+  localStorage.setItem(PRIVATE_NOTES_KEY, privateNotesEditor.innerHTML);
+});
+
+document.querySelectorAll(".note-fmt-btn[data-cmd]").forEach((btn) => {
+  btn.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+  });
+  btn.addEventListener("click", () => {
+    privateNotesEditor.focus();
+    document.execCommand(btn.dataset.cmd, false, null);
+    localStorage.setItem(PRIVATE_NOTES_KEY, privateNotesEditor.innerHTML);
+  });
+});
+
+privateNotesEditor.addEventListener("input", () => {
+  localStorage.setItem(PRIVATE_NOTES_KEY, privateNotesEditor.innerHTML);
+});
+
 customColorInput.addEventListener("input", () => {
   syncColorUI(customColorInput.value);
 });
@@ -1148,6 +1207,12 @@ function init() {
   roomInput.value = urlRoom || saved?.lastRoom || "";
   nameInput.value = saved?.name || "";
   gmInput.checked = Boolean(saved?.isGm);
+  privateNotesEditor.innerHTML = localStorage.getItem(PRIVATE_NOTES_KEY) || "";
+
+  if (window.innerWidth < 960) {
+    notesPanel.classList.add("is-hidden");
+    notesBtn.setAttribute("aria-expanded", "false");
+  }
 
   if (sessionStorage.getItem(GATE_STORAGE_KEY) === "1") {
     gateView.hidden = true;
