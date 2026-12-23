@@ -12,6 +12,7 @@ import {
   query,
   limitToLast,
   onChildAdded,
+  onChildChanged,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js";
@@ -145,6 +146,7 @@ const toastEl = document.getElementById("toast");
 
 let db = null;
 let unsubscribeMessages = null;
+let unsubscribeMessagesChanged = null;
 let unsubscribeUsers = null;
 let unsubscribeTyping = null;
 let unsubscribeHandouts = null;
@@ -162,6 +164,10 @@ let roomLogs = [];
 let selectedLogId = null;
 let currentPin = null;
 let editingStatDef = null;
+let editingMsgId = null;
+let editingMsgType = "chat";
+let lastOwnMessage = null;
+const messageElements = new Map();
 let roomUsersList = [];
 
 const boardController = createBoardController(() => ({
@@ -485,7 +491,7 @@ function appendTextWithLinks(parent, text) {
   }
 }
 
-function appendMessage(msg) {
+function appendMessage(msg, msgId = null) {
   if (
     msg.type === "gmroll" &&
     !currentSession.isGm &&
@@ -507,6 +513,12 @@ function appendMessage(msg) {
     const body = document.createElement("div");
     body.className = "msg-line msg-me";
     appendTextWithLinks(body, `${msg.author} ${msg.text}`);
+    if (msg.edited) {
+      const ed = document.createElement("span");
+      ed.className = "msg-edited-tag";
+      ed.textContent = "(editado)";
+      body.appendChild(ed);
+    }
     groupEl.appendChild(body);
     targetEl = body;
   } else if (msg.type === "roll" || msg.type === "gmroll") {
@@ -577,8 +589,24 @@ function appendMessage(msg) {
     const body = document.createElement("div");
     body.className = "msg-line";
     appendTextWithLinks(body, String(msg.text || ""));
+    if (msg.edited) {
+      const ed = document.createElement("span");
+      ed.className = "msg-edited-tag";
+      ed.textContent = "(editado)";
+      body.appendChild(ed);
+    }
     groupEl.appendChild(body);
     targetEl = body;
+  }
+
+  if (msgId && targetEl) {
+    messageElements.set(msgId, targetEl);
+    if (
+      msg.authorId === currentSession.authorId &&
+      (msg.type === "chat" || msg.type === "me")
+    ) {
+      lastOwnMessage = { id: msgId, type: msg.type, text: String(msg.text || "") };
+    }
   }
 
   if (isUnread && targetEl) {
@@ -1307,16 +1335,51 @@ function applyChatLockUI() {
   });
 }
 
+function applyEditedMessage(msgId, msg) {
+  const el = messageElements.get(msgId);
+  if (!el || !msg) return;
+  el.textContent = "";
+  if (msg.type === "me") {
+    appendTextWithLinks(el, `${msg.author} ${msg.text}`);
+  } else {
+    appendTextWithLinks(el, String(msg.text || ""));
+  }
+  const ed = document.createElement("span");
+  ed.className = "msg-edited-tag";
+  ed.textContent = "(editado)";
+  el.appendChild(ed);
+  if (lastOwnMessage && lastOwnMessage.id === msgId) {
+    lastOwnMessage.text = String(msg.text || "");
+  }
+}
+
+function exitEditMessageMode() {
+  editingMsgId = null;
+  editingMsgType = "chat";
+  typingIndicatorEl.classList.remove("is-editing");
+  typingIndicatorEl.textContent = "";
+  messageInput.value = "";
+  autoResizeMessageInput();
+}
+
 function disconnectRoom() {
   clearTimeout(typingStopTimer);
   clearUnreadState(0);
+  editingMsgId = null;
+  lastOwnMessage = null;
+  messageElements.clear();
   isTypingSent = false;
   knownUsers = null;
+  typingIndicatorEl.classList.remove("is-editing");
   typingIndicatorEl.textContent = "";
 
   if (typeof unsubscribeMessages === "function") {
     unsubscribeMessages();
     unsubscribeMessages = null;
+  }
+  if (typeof unsubscribeMessagesChanged === "function") {
+    unsubscribeMessagesChanged();
+    unsubscribeMessagesChanged = null;
   }
   if (typeof unsubscribeUsers === "function") {
     unsubscribeUsers();
@@ -1623,6 +1686,7 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
     const list = Object.entries(data).map(([id, value]) => ({ id, ...value }));
     roomUsersList = list;
     renderUsers(list);
+    boardController.refreshUsers();
   });
 
   boardController.connect();
@@ -1683,7 +1747,7 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
     recentQuery,
     (snapshot) => {
       const value = snapshot.val();
-      if (value) appendMessage(value);
+      if (value) appendMessage(value, snapshot.key);
     },
     () => {
       appendSystemMessage("Erro ao carregar mensagens", [
@@ -1691,6 +1755,13 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
       ]);
     }
   );
+
+  unsubscribeMessagesChanged = onChildChanged(recentQuery, (snapshot) => {
+    const value = snapshot.val();
+    if (value && (value.type === "chat" || value.type === "me")) {
+      applyEditedMessage(snapshot.key, value);
+    }
+  });
 
   messageInput.focus();
 }
@@ -1706,9 +1777,10 @@ async function sendPayload(payload) {
   };
 
   if (!db) {
+    const id = `local_${Date.now()}`;
     const localMsg = { ...base, ...payload, timestamp: Date.now() };
-    localMessages.push(localMsg);
-    appendMessage(localMsg);
+    localMessages.push({ id, ...localMsg });
+    appendMessage(localMsg, id);
     return;
   }
 
@@ -1863,6 +1935,31 @@ setupForm.addEventListener("submit", async (event) => {
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = messageInput.value;
+
+  if (editingMsgId) {
+    const trimmed = text.trim().slice(0, 500);
+    const targetId = editingMsgId;
+    const targetType = editingMsgType;
+    exitEditMessageMode();
+    if (!trimmed) return;
+    if (db) {
+      update(ref(db, `rooms/${currentSession.roomKey}/messages/${targetId}`), {
+        text: trimmed,
+        edited: true
+      }).catch(() => {
+        showToast("Não foi possível editar. Verifique as regras do Firebase.");
+      });
+    } else {
+      const localItem = localMessages.find((m) => m.id === targetId);
+      if (localItem) {
+        localItem.text = trimmed;
+        localItem.edited = true;
+        applyEditedMessage(targetId, { ...localItem, type: targetType });
+      }
+    }
+    return;
+  }
+
   messageInput.value = "";
   autoResizeMessageInput();
   clearTypingStatus();
@@ -1872,10 +1969,25 @@ messageForm.addEventListener("submit", async (event) => {
 
 messageInput.addEventListener("input", () => {
   autoResizeMessageInput();
-  notifyTyping();
+  if (!editingMsgId) notifyTyping();
 });
 
 messageInput.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowUp" && !messageInput.value && lastOwnMessage && !editingMsgId) {
+    event.preventDefault();
+    editingMsgId = lastOwnMessage.id;
+    editingMsgType = lastOwnMessage.type;
+    messageInput.value = lastOwnMessage.text;
+    autoResizeMessageInput();
+    typingIndicatorEl.textContent = "Editando última mensagem · Enter para salvar · Esc para cancelar";
+    typingIndicatorEl.classList.add("is-editing");
+    return;
+  }
+  if (event.key === "Escape" && editingMsgId) {
+    event.preventDefault();
+    exitEditMessageMode();
+    return;
+  }
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     messageForm.requestSubmit();

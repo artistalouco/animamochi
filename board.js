@@ -158,6 +158,7 @@ export function createBoardController(getContext) {
   const canvas = document.getElementById("board-canvas");
   const canvasWrap = document.getElementById("board-canvas-wrap");
   const emptyHintEl = document.getElementById("board-empty-hint");
+  const rulerBtn = document.getElementById("board-ruler-btn");
   const zoomInBtn = document.getElementById("board-zoom-in");
   const zoomOutBtn = document.getElementById("board-zoom-out");
   const resetViewBtn = document.getElementById("board-reset-view");
@@ -209,6 +210,7 @@ export function createBoardController(getContext) {
 
   let unsubscribeBoard = null;
   let activeMapId = null;
+  let localViewedMapId = null;
   let maps = {};
   let tokens = {};
   let customFolders = {};
@@ -238,12 +240,26 @@ export function createBoardController(getContext) {
   let paintedKeysDirty = false;
   let draftBlockedCells = null;
 
+  let isRulerMode = false;
+  let isMeasuring = false;
+  let rulerOrigin = null;
+  let rulerTarget = null;
+  let rulerTrail = [];
+
   let localState = {
     activeMapId: null,
     maps: {},
     tokens: {},
     folders: {}
   };
+
+  function setViewingMapPresence(mapId) {
+    const { db, roomKey, authorId } = getContext();
+    if (!db || !roomKey || !authorId) return;
+    update(ref(db, `rooms/${roomKey}/users/${authorId}`), {
+      viewingMapId: mapId || ""
+    }).catch(() => {});
+  }
 
   function getActiveMap() {
     if (!activeMapId || !maps[activeMapId]) return null;
@@ -951,11 +967,53 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
+    if (isMeasuring && rulerOrigin && rulerTarget && rulerTrail.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = "#f0be96";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 4]);
+      ctx.beginPath();
+      rulerTrail.forEach((step, idx) => {
+        const pPos = cellToPlane(step.q, step.r, map);
+        const wPos = planeToWorld(pPos.x, pPos.y, map);
+        if (idx === 0) ctx.moveTo(wPos.x, wPos.y);
+        else ctx.lineTo(wPos.x, wPos.y);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const startPlane = cellToPlane(rulerOrigin.q, rulerOrigin.r, map);
+      const startPos = planeToWorld(startPlane.x, startPlane.y, map);
+      ctx.fillStyle = "#f0be96";
+      ctx.beginPath();
+      ctx.arc(startPos.x, startPos.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      const destPlane = cellToPlane(rulerTarget.q, rulerTarget.r, map);
+      const destPos = planeToWorld(destPlane.x, destPlane.y, map);
+      ctx.beginPath();
+      ctx.arc(destPos.x, destPos.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      const steps = cellDistance(rulerOrigin, rulerTarget, map);
+      const distLabel = `${steps} · ${formatDistance(steps, map)}`;
+      ctx.font = "700 12px ui-monospace, monospace";
+      const tw = ctx.measureText(distLabel).width + 12;
+      const ly = destPos.y - (isIso ? 28 : 24);
+      ctx.fillStyle = "rgba(18, 16, 14, 0.96)";
+      ctx.fillRect(destPos.x - tw / 2, ly, tw, 20);
+      ctx.fillStyle = "#f0be96";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(distLabel, destPos.x, ly + 10);
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
   function renderMapsList() {
-    const { isGm } = getContext();
+    const { isGm, users } = getContext();
     const list = Object.entries(maps)
       .map(([id, val]) => ({ id, ...val }))
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -982,22 +1040,52 @@ export function createBoardController(getContext) {
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "board-list-btn";
+      btn.className = "board-list-btn board-map-item-btn";
       if (map.id === activeMapId) btn.classList.add("is-selected");
-      btn.textContent = map.name;
       btn.title = `${map.name} (${map.orientation === "flat-top" ? "topo reto" : "ponta cima"})`;
-      btn.addEventListener("click", () => {
-        if (!isGm) return;
-        const { db } = getContext();
-        if (db) {
-          update(ref(db, getBoardPath()), { activeMapId: map.id }).catch(() => {});
-        } else {
-          localState.activeMapId = map.id;
-          activeMapId = map.id;
-          renderMapsList();
-          renderTokensList();
-          centerView();
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "board-map-name";
+      nameSpan.textContent = map.name;
+      btn.appendChild(nameSpan);
+
+      const viewers = (users || []).filter((u) => u && u.viewingMapId === map.id);
+      if (viewers.length > 0) {
+        const viewersWrap = document.createElement("span");
+        viewersWrap.className = "board-map-viewers";
+        for (const v of viewers) {
+          const av = document.createElement("span");
+          av.className = "board-viewer-avatar";
+          const safeColor = isValidHexColor(v.color) ? v.color : "#b87a4e";
+          av.style.backgroundColor = `${safeColor}26`;
+          av.style.color = safeColor;
+          av.title = v.name || "Jogador";
+          const safeUrl = normalizeUrl(v.avatarUrl);
+          if (safeUrl) {
+            const img = document.createElement("img");
+            img.className = "board-viewer-avatar-img";
+            img.src = safeUrl;
+            img.alt = v.name || "";
+            img.referrerPolicy = "no-referrer";
+            img.addEventListener("error", () => {
+              av.textContent = getInitials(v.name);
+            });
+            av.appendChild(img);
+          } else {
+            av.textContent = getInitials(v.name);
+          }
+          viewersWrap.appendChild(av);
         }
+        btn.appendChild(viewersWrap);
+      }
+
+      btn.addEventListener("click", () => {
+        localViewedMapId = map.id;
+        activeMapId = map.id;
+        setViewingMapPresence(map.id);
+        renderMapsList();
+        renderTokensList();
+        centerView();
       });
       li.appendChild(btn);
       mapsListEl.appendChild(li);
@@ -1555,13 +1643,20 @@ export function createBoardController(getContext) {
     maps = data?.maps || {};
     tokens = data?.tokens || {};
     customFolders = data?.folders || {};
-    activeMapId = data?.activeMapId && maps[data.activeMapId]
-      ? data.activeMapId
-      : Object.keys(maps)[0] || null;
+    if (localViewedMapId && maps[localViewedMapId]) {
+      activeMapId = localViewedMapId;
+    } else if (data?.activeMapId && maps[data.activeMapId]) {
+      activeMapId = data.activeMapId;
+      localViewedMapId = activeMapId;
+    } else {
+      activeMapId = Object.keys(maps)[0] || null;
+      localViewedMapId = activeMapId;
+    }
 
     renderMapsList();
     renderTokensList();
     if (prevMapId !== activeMapId) {
+      setViewingMapPresence(activeMapId);
       centerView();
     } else {
       render();
@@ -1601,6 +1696,7 @@ export function createBoardController(getContext) {
     maps = {};
     tokens = {};
     activeMapId = null;
+    localViewedMapId = null;
     selectedTokenId = null;
     hoveredTokenId = null;
     draggingToken = null;
@@ -1608,6 +1704,12 @@ export function createBoardController(getContext) {
     dragTrail = [];
     isEditingTiles = false;
     isPaintingTiles = false;
+    isRulerMode = false;
+    isMeasuring = false;
+    rulerOrigin = null;
+    rulerTarget = null;
+    rulerTrail = [];
+    rulerBtn.classList.remove("is-active");
     draftBlockedCells = null;
     editTilesBtn.classList.remove("is-active");
     closeContextMenu();
@@ -1625,8 +1727,27 @@ export function createBoardController(getContext) {
   editTilesBtn.addEventListener("click", () => {
     if (!getActiveMap()) return;
     isEditingTiles = !isEditingTiles;
+    if (isEditingTiles) {
+      isRulerMode = false;
+      rulerBtn.classList.remove("is-active");
+    }
     editTilesBtn.classList.toggle("is-active", isEditingTiles);
     canvas.style.cursor = isEditingTiles ? "crosshair" : "default";
+    render();
+  });
+
+  rulerBtn.addEventListener("click", () => {
+    isRulerMode = !isRulerMode;
+    if (isRulerMode) {
+      isEditingTiles = false;
+      editTilesBtn.classList.remove("is-active");
+    }
+    isMeasuring = false;
+    rulerOrigin = null;
+    rulerTarget = null;
+    rulerTrail = [];
+    rulerBtn.classList.toggle("is-active", isRulerMode);
+    canvas.style.cursor = isRulerMode ? "crosshair" : "default";
     render();
   });
   mapCloseBtn.addEventListener("click", () => {
@@ -1873,6 +1994,21 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { orientation } = getMapCells(map);
 
+    if (event.button === 0 && isRulerMode) {
+      const { cellSet } = getMapCells(map);
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      if (cellSet.has(`${cell.q},${cell.r}`)) {
+        isMeasuring = true;
+        rulerOrigin = cell;
+        rulerTarget = cell;
+        rulerTrail = [cell];
+        canvas.setPointerCapture(event.pointerId);
+        render();
+      }
+      return;
+    }
+
     if (event.button === 0 && isEditingTiles && getContext().isGm) {
       const { cellSet } = getMapCells(map);
       const plane = worldToPlane(world.x, world.y, map);
@@ -1924,6 +2060,17 @@ export function createBoardController(getContext) {
     const sy = event.clientY - rect.top;
     const world = screenToWorld(sx, sy);
     const { cellSet, orientation } = getMapCells(map);
+
+    if (isMeasuring && rulerOrigin) {
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      if (cellSet.has(`${cell.q},${cell.r}`)) {
+        rulerTarget = cell;
+        rulerTrail = cellLine(rulerOrigin, cell, map);
+        render();
+      }
+      return;
+    }
 
     if (isPaintingTiles && draftBlockedCells) {
       const plane = worldToPlane(world.x, world.y, map);
@@ -1979,6 +2126,14 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("pointerup", () => {
     const map = getActiveMap();
+    if (isMeasuring) {
+      isMeasuring = false;
+      rulerOrigin = null;
+      rulerTarget = null;
+      rulerTrail = [];
+      render();
+      return;
+    }
     if (isPaintingTiles && map) {
       const toCommit = draftBlockedCells;
       isPaintingTiles = false;
@@ -2105,6 +2260,7 @@ export function createBoardController(getContext) {
     connect,
     disconnect,
     resize: resizeCanvas,
+    refreshUsers: renderMapsList,
     getNpcSpeakers
   };
 }

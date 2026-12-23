@@ -31,6 +31,9 @@
             "avatarUrl": {
               ".validate": "newData.isString() && newData.val().length <= 500 && (newData.val() === '' || newData.val().matches(/^https?:\\/\\//))"
             },
+            "viewingMapId": {
+              ".validate": "newData.isString() && newData.val().length <= 64"
+            },
             "sheet": {
               "pvCur": { ".validate": "newData.isString() && newData.val().length <= 8" },
               "pvMax": { ".validate": "newData.isString() && newData.val().length <= 8" },
@@ -112,8 +115,11 @@
           ".write": "!newData.exists()",
           ".indexOn": ["timestamp"],
           "$msgId": {
-            ".write": "!data.exists() || !newData.exists()",
+            ".write": "!data.exists() || !newData.exists() || (data.child('type').val() === 'chat' || data.child('type').val() === 'me')",
             ".validate": "newData.hasChildren(['type', 'author', 'authorId', 'color', 'isGm', 'timestamp'])",
+            "edited": {
+              ".validate": "newData.isBoolean()"
+            },
             "type": {
               ".validate": "newData.isString() && (newData.val() === 'chat' || newData.val() === 'me' || newData.val() === 'roll' || newData.val() === 'gmroll')"
             },
@@ -130,7 +136,7 @@
               ".validate": "newData.isBoolean()"
             },
             "timestamp": {
-              ".validate": "newData.val() === now"
+              ".validate": "data.exists() ? newData.val() === data.val() : newData.val() === now"
             },
             "text": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
