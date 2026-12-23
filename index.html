@@ -336,6 +336,13 @@
         </label>
         <div class="board-form-row">
           <label class="field">
+            <span>Grade</span>
+            <select id="board-map-grid-type" class="notes-select">
+              <option value="hex">Hexagonal</option>
+              <option value="square">Quadrada</option>
+            </select>
+          </label>
+          <label class="field">
             <span>Orientação</span>
             <select id="board-map-orientation" class="notes-select">
               <option value="pointy-top">Ponta pra cima</option>
@@ -346,8 +353,8 @@
             <span>Visão</span>
             <select id="board-map-view-mode" class="notes-select">
               <option value="topdown">Top-down</option>
-              <option value="iso">Isométrico</option>
-              <option value="iso34">Isométrico 3/4</option>
+              <option value="iso">Isométrico (reto)</option>
+              <option value="iso34">Isométrico 2:1 (45°)</option>
             </select>
           </label>
         </div>
@@ -383,6 +390,20 @@
           <span>Link da imagem de fundo <small>(opcional)</small></span>
           <input id="board-map-bg" type="text" maxlength="500" placeholder="https://exemplo.com/mapa.png">
         </label>
+        <label class="checkbox-field">
+          <input id="board-map-bg-flat" type="checkbox">
+          <span>Imagem já está em perspectiva (não deformar)</span>
+        </label>
+        <div class="board-form-row">
+          <label class="checkbox-field">
+            <input id="board-map-bg-flip-x" type="checkbox">
+            <span>Espelhar horizontal</span>
+          </label>
+          <label class="checkbox-field">
+            <input id="board-map-bg-flip-y" type="checkbox">
+            <span>Espelhar vertical</span>
+          </label>
+        </div>
         <div id="board-map-error" class="alert alert-error" hidden></div>
         <div class="modal-actions">
           <button id="board-map-delete-btn" type="button" class="btn btn-ghost ctx-danger" hidden>Excluir mapa</button>

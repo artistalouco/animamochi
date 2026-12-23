@@ -9,10 +9,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 
 const SQRT3 = Math.sqrt(3);
+const COS45 = Math.SQRT1_2;
 const HEX_SIZE = 34;
+const SQUARE_SIZE = 54;
 const ISO_Y_SCALE = 0.5;
-const ISO34_Y_SCALE = 0.42;
-const ISO34_SKEW = 0.46;
 const ELEV_STEP_PX = 10;
 const ELEV_MAX = 10;
 
@@ -170,6 +170,7 @@ export function createBoardController(getContext) {
   const mapCloseBtn = document.getElementById("board-map-close-btn");
   const mapForm = document.getElementById("board-map-form");
   const mapNameInput = document.getElementById("board-map-name");
+  const mapGridTypeInput = document.getElementById("board-map-grid-type");
   const mapOrientInput = document.getElementById("board-map-orientation");
   const mapViewModeInput = document.getElementById("board-map-view-mode");
   const mapColsInput = document.getElementById("board-map-cols");
@@ -180,6 +181,9 @@ export function createBoardController(getContext) {
   const mapGridOpacityInput = document.getElementById("board-map-grid-opacity");
   const mapGridOpacityVal = document.getElementById("board-map-grid-opacity-val");
   const mapBgInput = document.getElementById("board-map-bg");
+  const mapBgFlatInput = document.getElementById("board-map-bg-flat");
+  const mapBgFlipXInput = document.getElementById("board-map-bg-flip-x");
+  const mapBgFlipYInput = document.getElementById("board-map-bg-flip-y");
   const mapErrorEl = document.getElementById("board-map-error");
   const mapDeleteBtn = document.getElementById("board-map-delete-btn");
 
@@ -244,34 +248,90 @@ export function createBoardController(getContext) {
     return sub ? `rooms/${roomKey}/board/${sub}` : `rooms/${roomKey}/board`;
   }
 
+  function isSquareGrid(map) {
+    return Boolean(map && map.gridType === "square");
+  }
+
+  function cellToPlane(q, r, map) {
+    if (isSquareGrid(map)) {
+      return { x: q * SQUARE_SIZE, y: r * SQUARE_SIZE };
+    }
+    const orientation = map?.orientation === "flat-top" ? "flat-top" : "pointy-top";
+    return axialToPixel(q, r, HEX_SIZE, orientation);
+  }
+
+  function planeToCell(px, py, map) {
+    if (isSquareGrid(map)) {
+      return { q: Math.round(px / SQUARE_SIZE), r: Math.round(py / SQUARE_SIZE) };
+    }
+    const orientation = map?.orientation === "flat-top" ? "flat-top" : "pointy-top";
+    return pixelToAxial(px, py, HEX_SIZE, orientation);
+  }
+
+  function cellDistance(a, b, map) {
+    if (isSquareGrid(map)) {
+      return Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r));
+    }
+    return hexDistance(a, b);
+  }
+
+  function cellLine(a, b, map) {
+    if (!isSquareGrid(map)) return hexLine(a, b);
+    const n = cellDistance(a, b, map);
+    if (n === 0) return [{ q: a.q, r: a.r }];
+    const results = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      results.push({
+        q: Math.round(a.q + (b.q - a.q) * t),
+        r: Math.round(a.r + (b.r - a.r) * t)
+      });
+    }
+    return results;
+  }
+
+  function traceCellPath(cx, cy, sizePad, map) {
+    if (isSquareGrid(map)) {
+      const half = SQUARE_SIZE / 2 - sizePad;
+      ctx.beginPath();
+      ctx.rect(cx - half, cy - half, half * 2, half * 2);
+      ctx.closePath();
+      return;
+    }
+    const orientation = map?.orientation === "flat-top" ? "flat-top" : "pointy-top";
+    traceHexPath(ctx, cx, cy, HEX_SIZE - sizePad, orientation);
+  }
+
   function getMapCells(map) {
     const cols = Math.max(4, Math.min(60, Number(map.cols) || 18));
     const rows = Math.max(4, Math.min(60, Number(map.rows) || 12));
     const orientation = map.orientation === "flat-top" ? "flat-top" : "pointy-top";
+    const square = isSquareGrid(map);
     const cells = [];
     const cellSet = new Set();
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const axial = offsetToAxial(c, r, orientation);
-        cells.push(axial);
-        cellSet.add(`${axial.q},${axial.r}`);
+        const coord = square ? { q: c, r } : offsetToAxial(c, r, orientation);
+        cells.push(coord);
+        cellSet.add(`${coord.q},${coord.r}`);
       }
     }
     return { cells, cellSet, cols, rows, orientation };
   }
 
-  function getMapBounds(cells, orientation) {
+  function getMapBounds(cells, orientation, map) {
+    const pad = isSquareGrid(map) ? SQUARE_SIZE / 2 : HEX_SIZE;
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
     for (const cell of cells) {
-      const p = axialToPixel(cell.q, cell.r, HEX_SIZE, orientation);
-      if (p.x - HEX_SIZE < minX) minX = p.x - HEX_SIZE;
-      if (p.x + HEX_SIZE > maxX) maxX = p.x + HEX_SIZE;
-      if (p.y - HEX_SIZE < minY) minY = p.y - HEX_SIZE;
-      if (p.y + HEX_SIZE > maxY) maxY = p.y + HEX_SIZE;
+      const p = cellToPlane(cell.q, cell.r, map);
+      if (p.x - pad < minX) minX = p.x - pad;
+      if (p.x + pad > maxX) maxX = p.x + pad;
+      if (p.y - pad < minY) minY = p.y - pad;
+      if (p.y + pad > maxY) maxY = p.y + pad;
     }
     return {
       minX,
@@ -333,27 +393,61 @@ export function createBoardController(getContext) {
     return Boolean(map && (map.viewMode === "iso" || map.viewMode === "iso34"));
   }
 
-  function getProjection(map) {
-    if (!map) return { yScale: 1, skew: 0 };
-    if (map.viewMode === "iso") return { yScale: ISO_Y_SCALE, skew: 0 };
-    if (map.viewMode === "iso34") return { yScale: ISO34_Y_SCALE, skew: ISO34_SKEW };
-    return { yScale: 1, skew: 0 };
-  }
-
   function planeToWorld(px, py, map) {
-    const { yScale, skew } = getProjection(map);
-    return {
-      x: px + py * skew,
-      y: py * yScale
-    };
+    if (!map) return { x: px, y: py };
+    if (map.viewMode === "iso") {
+      return { x: px, y: py * ISO_Y_SCALE };
+    }
+    if (map.viewMode === "iso34") {
+      const rx = (px - py) * COS45;
+      const ry = (px + py) * COS45;
+      return { x: rx, y: ry * ISO_Y_SCALE };
+    }
+    return { x: px, y: py };
   }
 
   function worldToPlane(wx, wy, map) {
-    const { yScale, skew } = getProjection(map);
-    const py = wy / yScale;
+    if (!map) return { x: wx, y: wy };
+    if (map.viewMode === "iso") {
+      return { x: wx, y: wy / ISO_Y_SCALE };
+    }
+    if (map.viewMode === "iso34") {
+      const rx = wx;
+      const ry = wy / ISO_Y_SCALE;
+      return {
+        x: (rx + ry) * COS45,
+        y: (ry - rx) * COS45
+      };
+    }
+    return { x: wx, y: wy };
+  }
+
+  function getProjectedBounds(bounds, map) {
+    const corners = [
+      planeToWorld(bounds.minX, bounds.minY, map),
+      planeToWorld(bounds.maxX, bounds.minY, map),
+      planeToWorld(bounds.maxX, bounds.maxY, map),
+      planeToWorld(bounds.minX, bounds.maxY, map)
+    ];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const c of corners) {
+      if (c.x < minX) minX = c.x;
+      if (c.x > maxX) maxX = c.x;
+      if (c.y < minY) minY = c.y;
+      if (c.y > maxY) maxY = c.y;
+    }
     return {
-      x: wx - py * skew,
-      y: py
+      minX,
+      maxX,
+      minY,
+      maxY,
+      width: maxX - minX,
+      height: maxY - minY,
+      centerX: (minX + maxX) / 2,
+      centerY: (minY + maxY) / 2
     };
   }
 
@@ -367,17 +461,14 @@ export function createBoardController(getContext) {
     const map = getActiveMap();
     if (!map) return;
     const { cells, orientation } = getMapCells(map);
-    const bounds = getMapBounds(cells, orientation);
-    const center = planeToWorld(bounds.centerX, bounds.centerY, map);
-    const { yScale, skew } = getProjection(map);
-    camX = center.x;
-    camY = center.y;
-    const projectedW = bounds.width + Math.abs(bounds.height * skew);
-    const projectedH = bounds.height * yScale;
+    const bounds = getMapBounds(cells, orientation, map);
+    const proj = getProjectedBounds(bounds, map);
+    camX = proj.centerX;
+    camY = proj.centerY;
     const rect = canvasWrap.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
-      const fitX = (rect.width - 24) / projectedW;
-      const fitY = (rect.height - 24) / projectedH;
+      const fitX = (rect.width - 24) / proj.width;
+      const fitY = (rect.height - 24) / proj.height;
       zoom = Math.max(0.35, Math.min(1.6, Math.min(fitX, fitY)));
     } else {
       zoom = 1;
@@ -419,8 +510,10 @@ export function createBoardController(getContext) {
 
   function findFreeHex(map) {
     const { cells, cols, rows, orientation } = getMapCells(map);
-    const center = offsetToAxial(Math.floor(cols / 2), Math.floor(rows / 2), orientation);
-    const sorted = [...cells].sort((a, b) => hexDistance(center, a) - hexDistance(center, b));
+    const center = isSquareGrid(map)
+      ? { q: Math.floor(cols / 2), r: Math.floor(rows / 2) }
+      : offsetToAxial(Math.floor(cols / 2), Math.floor(rows / 2), orientation);
+    const sorted = [...cells].sort((a, b) => cellDistance(center, a, map) - cellDistance(center, b, map));
     for (const cell of sorted) {
       if (!isHexOccupied(map.id, cell.q, cell.r)) {
         return cell;
@@ -443,7 +536,7 @@ export function createBoardController(getContext) {
     for (let i = list.length - 1; i >= 0; i--) {
       const t = list[i];
       const elev = isIso ? clampElevation(t.elevation) : 0;
-      const pPos = axialToPixel(Number(t.q) || 0, Number(t.r) || 0, HEX_SIZE, orientation);
+      const pPos = cellToPlane(Number(t.q) || 0, Number(t.r) || 0, map);
       const wPos = planeToWorld(pPos.x, pPos.y, map);
       const dist = Math.hypot(wx - wPos.x, wy - (wPos.y - yLift - elev * ELEV_STEP_PX));
       if (dist <= radius) return t;
@@ -600,17 +693,29 @@ export function createBoardController(getContext) {
     emptyHintEl.hidden = true;
 
     const { cells, orientation } = getMapCells(map);
-    const bounds = getMapBounds(cells, orientation);
+    const bounds = getMapBounds(cells, orientation, map);
+    const proj = getProjectedBounds(bounds, map);
     const isIso = isIsoMode(map);
-    const { yScale, skew } = getProjection(map);
+    const bgFlat = Boolean(map.bgFlat);
+    const bgFlipX = Boolean(map.bgFlipX);
+    const bgFlipY = Boolean(map.bgFlipY);
+    const bgImg = loadImage(map.bgUrl);
+
+    const drawBg = (img, x, y, w, h) => {
+      ctx.save();
+      ctx.translate(x + w / 2, y + h / 2);
+      ctx.scale(bgFlipX ? -1 : 1, bgFlipY ? -1 : 1);
+      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      ctx.restore();
+    };
 
     ctx.save();
     ctx.translate(rect.width / 2, rect.height / 2);
     ctx.scale(zoom, zoom);
     ctx.translate(-camX, -camY);
 
-    if (isIso) {
-      const thickness = map.viewMode === "iso34" ? 16 : 12;
+    if (isIso && !bgFlat) {
+      const thickness = map.viewMode === "iso34" ? 14 : 12;
       const bl = planeToWorld(bounds.minX, bounds.maxY, map);
       const br = planeToWorld(bounds.maxX, bounds.maxY, map);
       const tr = planeToWorld(bounds.maxX, bounds.minY, map);
@@ -624,7 +729,7 @@ export function createBoardController(getContext) {
       ctx.closePath();
       ctx.fill();
 
-      if (skew > 0) {
+      if (map.viewMode === "iso34") {
         ctx.fillStyle = "#1d1815";
         ctx.beginPath();
         ctx.moveTo(br.x, br.y);
@@ -636,15 +741,26 @@ export function createBoardController(getContext) {
       }
     }
 
+    if (bgImg && bgFlat) {
+      const scale = Math.max(proj.width / bgImg.width, proj.height / bgImg.height);
+      const dw = bgImg.width * scale;
+      const dh = bgImg.height * scale;
+      drawBg(bgImg, proj.centerX - dw / 2, proj.centerY - dh / 2, dw, dh);
+    }
+
     ctx.save();
-    if (isIso) ctx.transform(1, 0, skew, yScale, 0, 0);
+    if (map.viewMode === "iso") {
+      ctx.transform(1, 0, 0, ISO_Y_SCALE, 0, 0);
+    } else if (map.viewMode === "iso34") {
+      ctx.transform(COS45, ISO_Y_SCALE * COS45, -COS45, ISO_Y_SCALE * COS45, 0, 0);
+    }
 
-    ctx.fillStyle = "#14110f";
-    ctx.fillRect(bounds.minX, bounds.minY, bounds.width, bounds.height);
-
-    const bgImg = loadImage(map.bgUrl);
-    if (bgImg) {
-      ctx.drawImage(bgImg, bounds.minX, bounds.minY, bounds.width, bounds.height);
+    if (!bgFlat) {
+      ctx.fillStyle = "#14110f";
+      ctx.fillRect(bounds.minX, bounds.minY, bounds.width, bounds.height);
+      if (bgImg) {
+        drawBg(bgImg, bounds.minX, bounds.minY, bounds.width, bounds.height);
+      }
     }
 
     const showGrid = map.showGrid !== false;
@@ -656,8 +772,8 @@ export function createBoardController(getContext) {
       ctx.strokeStyle = `rgba(232, 226, 220, ${opacity})`;
       ctx.lineWidth = 1;
       for (const cell of cells) {
-        const pos = axialToPixel(cell.q, cell.r, HEX_SIZE, orientation);
-        traceHexPath(ctx, pos.x, pos.y, HEX_SIZE, orientation);
+        const pos = cellToPlane(cell.q, cell.r, map);
+        traceCellPath(pos.x, pos.y, 0, map);
         ctx.stroke();
       }
     }
@@ -665,8 +781,8 @@ export function createBoardController(getContext) {
     if (draggingToken && dragTargetHex && dragTrail.length > 0) {
       ctx.fillStyle = "rgba(184, 122, 78, 0.18)";
       for (const step of dragTrail) {
-        const pos = axialToPixel(step.q, step.r, HEX_SIZE, orientation);
-        traceHexPath(ctx, pos.x, pos.y, HEX_SIZE - 1, orientation);
+        const pos = cellToPlane(step.q, step.r, map);
+        traceCellPath(pos.x, pos.y, 1, map);
         ctx.fill();
       }
 
@@ -674,7 +790,7 @@ export function createBoardController(getContext) {
       ctx.lineWidth = 3;
       ctx.beginPath();
       dragTrail.forEach((step, idx) => {
-        const pos = axialToPixel(step.q, step.r, HEX_SIZE, orientation);
+        const pos = cellToPlane(step.q, step.r, map);
         if (idx === 0) ctx.moveTo(pos.x, pos.y);
         else ctx.lineTo(pos.x, pos.y);
       });
@@ -685,7 +801,7 @@ export function createBoardController(getContext) {
 
     const list = getVisibleMapTokens()
       .map((token) => {
-        const pPos = axialToPixel(Number(token.q) || 0, Number(token.r) || 0, HEX_SIZE, orientation);
+        const pPos = cellToPlane(Number(token.q) || 0, Number(token.r) || 0, map);
         return {
           token,
           wPos: planeToWorld(pPos.x, pPos.y, map)
@@ -702,13 +818,14 @@ export function createBoardController(getContext) {
     }
 
     if (draggingToken && dragTargetHex) {
-      const destPlane = axialToPixel(dragTargetHex.q, dragTargetHex.r, HEX_SIZE, orientation);
+      const destPlane = cellToPlane(dragTargetHex.q, dragTargetHex.r, map);
       const destPos = planeToWorld(destPlane.x, destPlane.y, map);
       drawToken(draggingToken, destPos.x, destPos.y, 0.92, isIso);
 
-      const steps = hexDistance(
+      const steps = cellDistance(
         { q: Number(draggingToken.q) || 0, r: Number(draggingToken.r) || 0 },
-        dragTargetHex
+        dragTargetHex,
+        map
       );
       const distLabel = `${steps} · ${formatDistance(steps, map)}`;
       ctx.save();
@@ -918,7 +1035,7 @@ export function createBoardController(getContext) {
           const map = getActiveMap();
           if (map && isOnMap) {
             const orientation = map.orientation === "flat-top" ? "flat-top" : "pointy-top";
-            const pPos = axialToPixel(Number(token.q) || 0, Number(token.r) || 0, HEX_SIZE, orientation);
+            const pPos = cellToPlane(Number(token.q) || 0, Number(token.r) || 0, map);
             const wPos = planeToWorld(pPos.x, pPos.y, map);
             camX = wPos.x;
             camY = wPos.y;
@@ -1228,6 +1345,7 @@ export function createBoardController(getContext) {
     mapDeleteBtn.hidden = !existingMap;
 
     mapNameInput.value = existingMap?.name || "";
+    mapGridTypeInput.value = existingMap?.gridType === "square" ? "square" : "hex";
     mapOrientInput.value = existingMap?.orientation === "flat-top" ? "flat-top" : "pointy-top";
     mapViewModeInput.value = existingMap?.viewMode === "iso" || existingMap?.viewMode === "iso34" ? existingMap.viewMode : "topdown";
     mapColsInput.value = String(existingMap?.cols || 18);
@@ -1239,6 +1357,9 @@ export function createBoardController(getContext) {
     mapGridOpacityInput.value = String(opacity);
     mapGridOpacityVal.textContent = `${Math.round(opacity * 100)}%`;
     mapBgInput.value = existingMap?.bgUrl || "";
+    mapBgFlatInput.checked = Boolean(existingMap?.bgFlat);
+    mapBgFlipXInput.checked = Boolean(existingMap?.bgFlipX);
+    mapBgFlipYInput.checked = Boolean(existingMap?.bgFlipY);
 
     mapModal.hidden = false;
     mapNameInput.focus();
@@ -1398,6 +1519,7 @@ export function createBoardController(getContext) {
     mapErrorEl.hidden = true;
 
     const name = mapNameInput.value.trim().slice(0, 40);
+    const gridType = mapGridTypeInput.value === "square" ? "square" : "hex";
     const orientation = mapOrientInput.value === "flat-top" ? "flat-top" : "pointy-top";
     const viewMode = mapViewModeInput.value === "iso" || mapViewModeInput.value === "iso34" ? mapViewModeInput.value : "topdown";
     const cols = Math.max(4, Math.min(60, Math.round(Number(mapColsInput.value) || 18)));
@@ -1407,6 +1529,9 @@ export function createBoardController(getContext) {
     const showGrid = mapShowGridInput.checked;
     const gridOpacity = Math.max(0, Math.min(1, Number(mapGridOpacityInput.value)));
     const bgUrl = normalizeUrl(mapBgInput.value);
+    const bgFlat = mapBgFlatInput.checked;
+    const bgFlipX = mapBgFlipXInput.checked;
+    const bgFlipY = mapBgFlipYInput.checked;
 
     if (!name) {
       mapErrorEl.textContent = "Informe o nome do mapa.";
@@ -1421,6 +1546,7 @@ export function createBoardController(getContext) {
 
     const payload = {
       name,
+      gridType,
       orientation,
       viewMode,
       cols,
@@ -1429,7 +1555,10 @@ export function createBoardController(getContext) {
       distUnit,
       showGrid,
       gridOpacity,
-      bgUrl
+      bgUrl,
+      bgFlat,
+      bgFlipX,
+      bgFlipY
     };
 
     const { db } = getContext();
@@ -1622,11 +1751,11 @@ export function createBoardController(getContext) {
 
     if (draggingToken) {
       const plane = worldToPlane(world.x, world.y, map);
-      const hex = pixelToAxial(plane.x, plane.y, HEX_SIZE, orientation);
-      if (cellSet.has(`${hex.q},${hex.r}`) && !isHexOccupied(map.id, hex.q, hex.r, draggingToken.id)) {
-        dragTargetHex = hex;
+      const cell = planeToCell(plane.x, plane.y, map);
+      if (cellSet.has(`${cell.q},${cell.r}`) && !isHexOccupied(map.id, cell.q, cell.r, draggingToken.id)) {
+        dragTargetHex = cell;
         const origin = { q: Number(draggingToken.q) || 0, r: Number(draggingToken.r) || 0 };
-        dragTrail = hexLine(origin, hex);
+        dragTrail = cellLine(origin, cell, map);
         render();
       }
       return;
