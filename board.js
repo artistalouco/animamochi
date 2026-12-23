@@ -1,0 +1,1474 @@
+import {
+  ref,
+  push,
+  set,
+  update,
+  remove,
+  onValue,
+  serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+const SQRT3 = Math.sqrt(3);
+const HEX_SIZE = 34;
+const ISO_Y_SCALE = 0.5;
+const ISO34_Y_SCALE = 0.42;
+const ISO34_SKEW = 0.46;
+const ELEV_STEP_PX = 10;
+const ELEV_MAX = 10;
+
+export const BOARD_STATUSES = [
+  { id: "poison", emoji: "🧪", label: "Veneno" },
+  { id: "fire", emoji: "🔥", label: "Fogo" },
+  { id: "shield", emoji: "🛡️", label: "Escudo" },
+  { id: "stun", emoji: "💫", label: "Atordoado" },
+  { id: "down", emoji: "💀", label: "Caído" },
+  { id: "freeze", emoji: "❄️", label: "Congelado" },
+  { id: "shock", emoji: "⚡", label: "Choque" },
+  { id: "focus", emoji: "🎯", label: "Foco" },
+  { id: "bleed", emoji: "🩸", label: "Sangramento" },
+  { id: "ghost", emoji: "👻", label: "Invisível" }
+];
+
+function isValidHexColor(color) {
+  return typeof color === "string" && /^#[0-9a-fA-F]{6}$/.test(color);
+}
+
+function normalizeUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.length > 500) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function formatDistance(steps, map) {
+  const perHex = Number(map.distPerHex);
+  const unit = String(map.distUnit || "m").trim() || "m";
+  const value = steps * (Number.isFinite(perHex) && perHex > 0 ? perHex : 1);
+  const formatted = Number.isInteger(value) ? String(value) : value.toFixed(1).replace(".", ",");
+  return `${formatted}${unit}`;
+}
+
+function offsetToAxial(col, row, orientation) {
+  if (orientation === "flat-top") {
+    const q = col;
+    const r = row - Math.floor(col / 2);
+    return { q, r };
+  }
+  const q = col - Math.floor(row / 2);
+  const r = row;
+  return { q, r };
+}
+
+function axialToPixel(q, r, size, orientation) {
+  if (orientation === "flat-top") {
+    return {
+      x: size * (1.5 * q),
+      y: size * ((SQRT3 / 2) * q + SQRT3 * r)
+    };
+  }
+  return {
+    x: size * (SQRT3 * q + (SQRT3 / 2) * r),
+    y: size * (1.5 * r)
+  };
+}
+
+function pixelToAxial(x, y, size, orientation) {
+  let fq;
+  let fr;
+  if (orientation === "flat-top") {
+    fq = ((2 / 3) * x) / size;
+    fr = ((-1 / 3) * x + (SQRT3 / 3) * y) / size;
+  } else {
+    fq = ((SQRT3 / 3) * x - (1 / 3) * y) / size;
+    fr = ((2 / 3) * y) / size;
+  }
+  return axialRound(fq, fr);
+}
+
+function axialRound(fq, fr) {
+  const fs = -fq - fr;
+  let rq = Math.round(fq);
+  let rr = Math.round(fr);
+  const rs = Math.round(fs);
+
+  const qDiff = Math.abs(rq - fq);
+  const rDiff = Math.abs(rr - fr);
+  const sDiff = Math.abs(rs - fs);
+
+  if (qDiff > rDiff && qDiff > sDiff) {
+    rq = -rr - rs;
+  } else if (rDiff > sDiff) {
+    rr = -rq - rs;
+  }
+  return { q: rq, r: rr };
+}
+
+function hexDistance(a, b) {
+  const dq = a.q - b.q;
+  const dr = a.r - b.r;
+  return (Math.abs(dq) + Math.abs(dq + dr) + Math.abs(dr)) / 2;
+}
+
+function hexLine(a, b) {
+  const n = hexDistance(a, b);
+  if (n === 0) return [{ q: a.q, r: a.r }];
+  const results = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const fq = a.q + (b.q - a.q) * t + 1e-6;
+    const fr = a.r + (b.r - a.r) * t + 1e-6;
+    results.push(axialRound(fq, fr));
+  }
+  return results;
+}
+
+function traceHexPath(ctx, cx, cy, size, orientation) {
+  const offset = orientation === "flat-top" ? 0 : Math.PI / 6;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 3) * i + offset;
+    const px = cx + size * Math.cos(angle);
+    const py = cy + size * Math.sin(angle);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function getInitials(name) {
+  const parts = String(name || "?").trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return String(parts[0] || "?").slice(0, 2).toUpperCase();
+}
+
+export function createBoardController(getContext) {
+  const mapsListEl = document.getElementById("board-maps-list");
+  const mapsCountEl = document.getElementById("board-maps-count");
+  const mapAddBtn = document.getElementById("board-map-add-btn");
+  const mapEditBtn = document.getElementById("board-map-edit-btn");
+  const canvas = document.getElementById("board-canvas");
+  const canvasWrap = document.getElementById("board-canvas-wrap");
+  const emptyHintEl = document.getElementById("board-empty-hint");
+  const zoomInBtn = document.getElementById("board-zoom-in");
+  const zoomOutBtn = document.getElementById("board-zoom-out");
+  const resetViewBtn = document.getElementById("board-reset-view");
+  const tokenAddBtn = document.getElementById("board-token-add-btn");
+  const tokensListEl = document.getElementById("board-tokens-list");
+  const tokensCountEl = document.getElementById("board-tokens-count");
+
+  const mapModal = document.getElementById("board-map-modal");
+  const mapModalTitle = document.getElementById("board-map-modal-title");
+  const mapCloseBtn = document.getElementById("board-map-close-btn");
+  const mapForm = document.getElementById("board-map-form");
+  const mapNameInput = document.getElementById("board-map-name");
+  const mapOrientInput = document.getElementById("board-map-orientation");
+  const mapViewModeInput = document.getElementById("board-map-view-mode");
+  const mapColsInput = document.getElementById("board-map-cols");
+  const mapRowsInput = document.getElementById("board-map-rows");
+  const mapDistInput = document.getElementById("board-map-dist");
+  const mapUnitInput = document.getElementById("board-map-unit");
+  const mapShowGridInput = document.getElementById("board-map-show-grid");
+  const mapGridOpacityInput = document.getElementById("board-map-grid-opacity");
+  const mapGridOpacityVal = document.getElementById("board-map-grid-opacity-val");
+  const mapBgInput = document.getElementById("board-map-bg");
+  const mapErrorEl = document.getElementById("board-map-error");
+  const mapDeleteBtn = document.getElementById("board-map-delete-btn");
+
+  const tokenModal = document.getElementById("board-token-modal");
+  const tokenModalTitle = document.getElementById("board-token-modal-title");
+  const tokenCloseBtn = document.getElementById("board-token-close-btn");
+  const tokenForm = document.getElementById("board-token-form");
+  const tokenNameInput = document.getElementById("board-token-name");
+  const tokenKindInput = document.getElementById("board-token-kind");
+  const tokenOwnerInput = document.getElementById("board-token-owner");
+  const tokenColorInput = document.getElementById("board-token-color");
+  const tokenUrlInput = document.getElementById("board-token-url");
+  const tokenVisibleInput = document.getElementById("board-token-visible");
+  const tokenErrorEl = document.getElementById("board-token-error");
+  const tokenDeleteBtn = document.getElementById("board-token-delete-btn");
+
+  const ctxMenu = document.getElementById("board-context-menu");
+
+  const ctx = canvas.getContext("2d");
+  const imageCache = new Map();
+
+  let unsubscribeBoard = null;
+  let activeMapId = null;
+  let maps = {};
+  let tokens = {};
+  let editingMapId = null;
+  let editingTokenId = null;
+  let selectedTokenId = null;
+  let hoveredTokenId = null;
+
+  let camX = 0;
+  let camY = 0;
+  let zoom = 1;
+  let isPanning = false;
+  let panStartX = 0;
+  let panStartY = 0;
+  let panOriginX = 0;
+  let panOriginY = 0;
+
+  let draggingToken = null;
+  let dragTargetHex = null;
+  let dragTrail = [];
+
+  let localState = {
+    activeMapId: null,
+    maps: {},
+    tokens: {}
+  };
+
+  function getActiveMap() {
+    if (!activeMapId || !maps[activeMapId]) return null;
+    return { id: activeMapId, ...maps[activeMapId] };
+  }
+
+  function getBoardPath(sub = "") {
+    const { roomKey } = getContext();
+    return sub ? `rooms/${roomKey}/board/${sub}` : `rooms/${roomKey}/board`;
+  }
+
+  function getMapCells(map) {
+    const cols = Math.max(4, Math.min(60, Number(map.cols) || 18));
+    const rows = Math.max(4, Math.min(60, Number(map.rows) || 12));
+    const orientation = map.orientation === "flat-top" ? "flat-top" : "pointy-top";
+    const cells = [];
+    const cellSet = new Set();
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const axial = offsetToAxial(c, r, orientation);
+        cells.push(axial);
+        cellSet.add(`${axial.q},${axial.r}`);
+      }
+    }
+    return { cells, cellSet, cols, rows, orientation };
+  }
+
+  function getMapBounds(cells, orientation) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const cell of cells) {
+      const p = axialToPixel(cell.q, cell.r, HEX_SIZE, orientation);
+      if (p.x - HEX_SIZE < minX) minX = p.x - HEX_SIZE;
+      if (p.x + HEX_SIZE > maxX) maxX = p.x + HEX_SIZE;
+      if (p.y - HEX_SIZE < minY) minY = p.y - HEX_SIZE;
+      if (p.y + HEX_SIZE > maxY) maxY = p.y + HEX_SIZE;
+    }
+    return {
+      minX,
+      maxX,
+      minY,
+      maxY,
+      width: maxX - minX,
+      height: maxY - minY,
+      centerX: (minX + maxX) / 2,
+      centerY: (minY + maxY) / 2
+    };
+  }
+
+  function loadImage(url) {
+    const safeUrl = normalizeUrl(url);
+    if (!safeUrl) return null;
+    if (imageCache.has(safeUrl)) {
+      const entry = imageCache.get(safeUrl);
+      return entry.loaded ? entry.img : null;
+    }
+    const img = new Image();
+    img.referrerPolicy = "no-referrer";
+    const entry = { img, loaded: false, failed: false };
+    imageCache.set(safeUrl, entry);
+    img.addEventListener("load", () => {
+      entry.loaded = true;
+      render();
+    });
+    img.addEventListener("error", () => {
+      entry.failed = true;
+    });
+    img.src = safeUrl;
+    return null;
+  }
+
+  function screenToWorld(sx, sy) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (sx - rect.width / 2) / zoom + camX,
+      y: (sy - rect.height / 2) / zoom + camY
+    };
+  }
+
+  function resizeCanvas() {
+    const rect = canvasWrap.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.floor(rect.width * dpr);
+    const height = Math.floor(rect.height * dpr);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    render();
+  }
+
+  function isIsoMode(map) {
+    return Boolean(map && (map.viewMode === "iso" || map.viewMode === "iso34"));
+  }
+
+  function getProjection(map) {
+    if (!map) return { yScale: 1, skew: 0 };
+    if (map.viewMode === "iso") return { yScale: ISO_Y_SCALE, skew: 0 };
+    if (map.viewMode === "iso34") return { yScale: ISO34_Y_SCALE, skew: ISO34_SKEW };
+    return { yScale: 1, skew: 0 };
+  }
+
+  function planeToWorld(px, py, map) {
+    const { yScale, skew } = getProjection(map);
+    return {
+      x: px + py * skew,
+      y: py * yScale
+    };
+  }
+
+  function worldToPlane(wx, wy, map) {
+    const { yScale, skew } = getProjection(map);
+    const py = wy / yScale;
+    return {
+      x: wx - py * skew,
+      y: py
+    };
+  }
+
+  function clampElevation(val) {
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(-ELEV_MAX, Math.min(ELEV_MAX, n));
+  }
+
+  function centerView() {
+    const map = getActiveMap();
+    if (!map) return;
+    const { cells, orientation } = getMapCells(map);
+    const bounds = getMapBounds(cells, orientation);
+    const center = planeToWorld(bounds.centerX, bounds.centerY, map);
+    const { yScale, skew } = getProjection(map);
+    camX = center.x;
+    camY = center.y;
+    const projectedW = bounds.width + Math.abs(bounds.height * skew);
+    const projectedH = bounds.height * yScale;
+    const rect = canvasWrap.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const fitX = (rect.width - 24) / projectedW;
+      const fitY = (rect.height - 24) / projectedH;
+      zoom = Math.max(0.35, Math.min(1.6, Math.min(fitX, fitY)));
+    } else {
+      zoom = 1;
+    }
+    render();
+  }
+
+  function getVisibleMapTokens() {
+    const map = getActiveMap();
+    if (!map) return [];
+    const { isGm } = getContext();
+    return Object.entries(tokens)
+      .filter(([, t]) => t && t.mapId === map.id)
+      .filter(([, t]) => isGm || t.visible !== false)
+      .map(([id, t]) => ({ id, ...t }));
+  }
+
+  function isHexOccupied(mapId, q, r, ignoreTokenId = null) {
+    return Object.entries(tokens).some(
+      ([id, t]) =>
+        t &&
+        id !== ignoreTokenId &&
+        t.mapId === mapId &&
+        Number(t.q) === q &&
+        Number(t.r) === r
+    );
+  }
+
+  function findFreeHex(map) {
+    const { cells, cols, rows, orientation } = getMapCells(map);
+    const center = offsetToAxial(Math.floor(cols / 2), Math.floor(rows / 2), orientation);
+    const sorted = [...cells].sort((a, b) => hexDistance(center, a) - hexDistance(center, b));
+    for (const cell of sorted) {
+      if (!isHexOccupied(map.id, cell.q, cell.r)) {
+        return cell;
+      }
+    }
+    return center;
+  }
+
+  function canMoveToken(token) {
+    const { isGm, authorId } = getContext();
+    if (!token) return false;
+    return isGm || (token.ownerId && token.ownerId === authorId);
+  }
+
+  function findTokenAtWorld(wx, wy, orientation, map) {
+    const list = getVisibleMapTokens();
+    const radius = HEX_SIZE * 0.82;
+    const isIso = isIsoMode(map);
+    const yLift = isIso ? radius * 0.45 : 0;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const t = list[i];
+      const elev = isIso ? clampElevation(t.elevation) : 0;
+      const pPos = axialToPixel(Number(t.q) || 0, Number(t.r) || 0, HEX_SIZE, orientation);
+      const wPos = planeToWorld(pPos.x, pPos.y, map);
+      const dist = Math.hypot(wx - wPos.x, wy - (wPos.y - yLift - elev * ELEV_STEP_PX));
+      if (dist <= radius) return t;
+    }
+    return null;
+  }
+
+  function drawToken(token, x, y, alphaOverride = 1, isIso = false) {
+    const { isGm } = getContext();
+    const hiddenForPlayers = token.visible === false;
+    const alpha = hiddenForPlayers && isGm ? Math.min(alphaOverride, 0.5) : alphaOverride;
+    const radius = HEX_SIZE * 0.72;
+    const borderColor = isValidHexColor(token.color) ? token.color : "#b87a4e";
+    const elev = isIso ? clampElevation(token.elevation) : 0;
+    const drawY = isIso ? y - radius * 0.45 - elev * ELEV_STEP_PX : y;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    if (isIso) {
+      if (elev > 0) {
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = "rgba(240, 190, 150, 0.4)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y + 2);
+        ctx.lineTo(x, drawY + radius);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const heightRatio = Math.max(0, Math.min(1, Math.max(0, elev) / ELEV_MAX));
+      const shadowScale = elev > 0 ? 1 - heightRatio * 0.75 : 1;
+      const shadowAlpha = elev > 0 ? 0.45 - heightRatio * 0.25 : elev < 0 ? 0.55 : 0.42;
+
+      ctx.beginPath();
+      ctx.ellipse(x, y + 2, radius * 0.82 * shadowScale, radius * 0.34 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(2)})`;
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.arc(x, drawY, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#191614";
+    ctx.fill();
+
+    const img = loadImage(token.imageUrl);
+    if (img) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, drawY, radius - 1.5, 0, Math.PI * 2);
+      ctx.clip();
+      const ratio = Math.max((radius * 2) / img.width, (radius * 2) / img.height);
+      const dw = img.width * ratio;
+      const dh = img.height * ratio;
+      ctx.drawImage(img, x - dw / 2, drawY - dh / 2, dw, dh);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = borderColor;
+      ctx.font = `700 ${Math.round(radius * 0.68)}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(getInitials(token.name), x, drawY + 1);
+    }
+
+    ctx.beginPath();
+    ctx.arc(x, drawY, radius, 0, Math.PI * 2);
+    ctx.lineWidth = token.id === selectedTokenId ? 3.5 : 2.5;
+    ctx.strokeStyle = borderColor;
+    ctx.stroke();
+
+    ctx.restore();
+
+    if (isIso && elev !== 0) {
+      ctx.save();
+      ctx.font = "700 10px ui-monospace, monospace";
+      const elevText = String(elev);
+      const tw = Math.max(16, ctx.measureText(elevText).width + 6);
+      const bx = x - radius - tw + 4;
+      const by = drawY - 8;
+      ctx.fillStyle = "rgba(18, 16, 14, 0.92)";
+      ctx.fillRect(bx, by, tw, 16);
+      ctx.fillStyle = elev > 0 ? "#f0be96" : "#9ec5e6";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(elevText, bx + tw / 2, by + 8);
+      ctx.restore();
+    }
+
+    const badges = [];
+    if (hiddenForPlayers && isGm) badges.push("🙈");
+    const statusList = Array.isArray(token.statuses) ? token.statuses : [];
+    for (const statusId of statusList) {
+      const def = BOARD_STATUSES.find((s) => s.id === statusId);
+      if (def) badges.push(def.emoji);
+    }
+
+    if (badges.length > 0) {
+      ctx.save();
+      ctx.font = "12px system-ui, Apple Color Emoji, Segoe UI Emoji, sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "bottom";
+      const badgeText = badges.join("");
+      const tw = ctx.measureText(badgeText).width + 6;
+      const rightEdge = x + radius + 6;
+      ctx.fillStyle = "rgba(18, 16, 14, 0.85)";
+      ctx.fillRect(rightEdge - tw, drawY - radius - 17, tw, 15);
+      ctx.fillText(badgeText, rightEdge - 3, drawY - radius - 3);
+      ctx.restore();
+    }
+
+    if (hoveredTokenId === token.id && !draggingToken) {
+      const offsetY = badges.length > 0 ? 22 : 6;
+      ctx.save();
+      ctx.font = "600 12px system-ui, sans-serif";
+      const label = String(token.name || "Token");
+      const tw = ctx.measureText(label).width + 12;
+      const ly = drawY - radius - offsetY - 16;
+      ctx.fillStyle = "rgba(18, 16, 14, 0.92)";
+      ctx.fillRect(x - tw / 2, ly, tw, 18);
+      ctx.fillStyle = "#f0be96";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x, ly + 9);
+      ctx.restore();
+    }
+  }
+
+  function render() {
+    const rect = canvasWrap.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    const map = getActiveMap();
+
+    if (!map) {
+      emptyHintEl.hidden = false;
+      return;
+    }
+    emptyHintEl.hidden = true;
+
+    const { cells, orientation } = getMapCells(map);
+    const bounds = getMapBounds(cells, orientation);
+    const isIso = isIsoMode(map);
+    const { yScale, skew } = getProjection(map);
+
+    ctx.save();
+    ctx.translate(rect.width / 2, rect.height / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-camX, -camY);
+
+    if (isIso) {
+      const thickness = map.viewMode === "iso34" ? 16 : 12;
+      const bl = planeToWorld(bounds.minX, bounds.maxY, map);
+      const br = planeToWorld(bounds.maxX, bounds.maxY, map);
+      const tr = planeToWorld(bounds.maxX, bounds.minY, map);
+
+      ctx.fillStyle = "#26201c";
+      ctx.beginPath();
+      ctx.moveTo(bl.x, bl.y);
+      ctx.lineTo(br.x, br.y);
+      ctx.lineTo(br.x, br.y + thickness);
+      ctx.lineTo(bl.x, bl.y + thickness);
+      ctx.closePath();
+      ctx.fill();
+
+      if (skew > 0) {
+        ctx.fillStyle = "#1d1815";
+        ctx.beginPath();
+        ctx.moveTo(br.x, br.y);
+        ctx.lineTo(tr.x, tr.y);
+        ctx.lineTo(tr.x, tr.y + thickness);
+        ctx.lineTo(br.x, br.y + thickness);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    ctx.save();
+    if (isIso) ctx.transform(1, 0, skew, yScale, 0, 0);
+
+    ctx.fillStyle = "#14110f";
+    ctx.fillRect(bounds.minX, bounds.minY, bounds.width, bounds.height);
+
+    const bgImg = loadImage(map.bgUrl);
+    if (bgImg) {
+      ctx.drawImage(bgImg, bounds.minX, bounds.minY, bounds.width, bounds.height);
+    }
+
+    const showGrid = map.showGrid !== false;
+    const opacity = Number.isFinite(Number(map.gridOpacity))
+      ? Math.max(0, Math.min(1, Number(map.gridOpacity)))
+      : 0.35;
+
+    if (showGrid && opacity > 0) {
+      ctx.strokeStyle = `rgba(232, 226, 220, ${opacity})`;
+      ctx.lineWidth = 1;
+      for (const cell of cells) {
+        const pos = axialToPixel(cell.q, cell.r, HEX_SIZE, orientation);
+        traceHexPath(ctx, pos.x, pos.y, HEX_SIZE, orientation);
+        ctx.stroke();
+      }
+    }
+
+    if (draggingToken && dragTargetHex && dragTrail.length > 0) {
+      ctx.fillStyle = "rgba(184, 122, 78, 0.18)";
+      for (const step of dragTrail) {
+        const pos = axialToPixel(step.q, step.r, HEX_SIZE, orientation);
+        traceHexPath(ctx, pos.x, pos.y, HEX_SIZE - 1, orientation);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = "#f0be96";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      dragTrail.forEach((step, idx) => {
+        const pos = axialToPixel(step.q, step.r, HEX_SIZE, orientation);
+        if (idx === 0) ctx.moveTo(pos.x, pos.y);
+        else ctx.lineTo(pos.x, pos.y);
+      });
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    const list = getVisibleMapTokens()
+      .map((token) => {
+        const pPos = axialToPixel(Number(token.q) || 0, Number(token.r) || 0, HEX_SIZE, orientation);
+        return {
+          token,
+          wPos: planeToWorld(pPos.x, pPos.y, map)
+        };
+      })
+      .sort((a, b) => a.wPos.y - b.wPos.y);
+
+    for (const { token, wPos } of list) {
+      if (draggingToken && token.id === draggingToken.id) {
+        drawToken(token, wPos.x, wPos.y, 0.35, isIso);
+      } else {
+        drawToken(token, wPos.x, wPos.y, 1, isIso);
+      }
+    }
+
+    if (draggingToken && dragTargetHex) {
+      const destPlane = axialToPixel(dragTargetHex.q, dragTargetHex.r, HEX_SIZE, orientation);
+      const destPos = planeToWorld(destPlane.x, destPlane.y, map);
+      drawToken(draggingToken, destPos.x, destPos.y, 0.92, isIso);
+
+      const steps = hexDistance(
+        { q: Number(draggingToken.q) || 0, r: Number(draggingToken.r) || 0 },
+        dragTargetHex
+      );
+      const distLabel = `${steps} · ${formatDistance(steps, map)}`;
+      ctx.save();
+      ctx.font = "700 12px ui-monospace, monospace";
+      const tw = ctx.measureText(distLabel).width + 12;
+      const ly = destPos.y - HEX_SIZE - (isIso ? 28 : 20);
+      ctx.fillStyle = "rgba(18, 16, 14, 0.94)";
+      ctx.fillRect(destPos.x - tw / 2, ly, tw, 20);
+      ctx.fillStyle = "#f0be96";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(distLabel, destPos.x, ly + 10);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function renderMapsList() {
+    const { isGm } = getContext();
+    const list = Object.entries(maps)
+      .map(([id, val]) => ({ id, ...val }))
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+    mapsCountEl.textContent = String(list.length);
+    mapAddBtn.hidden = !isGm;
+    mapEditBtn.hidden = !isGm || !getActiveMap();
+    mapsListEl.textContent = "";
+
+    if (list.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "handouts-empty";
+      empty.textContent = isGm ? "Crie um mapa para iniciar." : "Nenhum mapa ativo.";
+      mapsListEl.appendChild(empty);
+      return;
+    }
+
+    for (const map of list) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "board-list-btn";
+      if (map.id === activeMapId) btn.classList.add("is-selected");
+      btn.textContent = map.name;
+      btn.title = `${map.name} (${map.orientation === "flat-top" ? "topo reto" : "ponta cima"})`;
+      btn.addEventListener("click", () => {
+        if (!isGm) return;
+        const { db } = getContext();
+        if (db) {
+          update(ref(db, getBoardPath()), { activeMapId: map.id }).catch(() => {});
+        } else {
+          localState.activeMapId = map.id;
+          activeMapId = map.id;
+          renderMapsList();
+          renderTokensList();
+          centerView();
+        }
+      });
+      li.appendChild(btn);
+      mapsListEl.appendChild(li);
+    }
+  }
+
+  function renderTokensList() {
+    const { isGm } = getContext();
+    const list = getVisibleMapTokens().sort((a, b) => String(a.name).localeCompare(String(b.name), "pt-BR"));
+    tokensCountEl.textContent = String(list.length);
+    tokenAddBtn.hidden = !isGm || !getActiveMap();
+    tokensListEl.textContent = "";
+
+    if (!getActiveMap()) {
+      const empty = document.createElement("li");
+      empty.className = "handouts-empty";
+      empty.textContent = "Selecione um mapa.";
+      tokensListEl.appendChild(empty);
+      return;
+    }
+
+    if (list.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "handouts-empty";
+      empty.textContent = isGm ? "Adicione tokens abaixo." : "Sem tokens no mapa.";
+      tokensListEl.appendChild(empty);
+      return;
+    }
+
+    for (const token of list) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "board-list-btn board-token-row";
+      if (token.id === selectedTokenId) btn.classList.add("is-selected");
+      if (token.visible === false && isGm) btn.classList.add("is-hidden-token");
+
+      const thumb = document.createElement("span");
+      thumb.className = "board-token-thumb";
+      const safeColor = isValidHexColor(token.color) ? token.color : "#b87a4e";
+      thumb.style.backgroundColor = `${safeColor}26`;
+      thumb.style.color = safeColor;
+      const safeUrl = normalizeUrl(token.imageUrl);
+      if (safeUrl) {
+        const img = document.createElement("img");
+        img.className = "board-token-thumb-img";
+        img.src = safeUrl;
+        img.alt = "";
+        img.referrerPolicy = "no-referrer";
+        img.addEventListener("error", () => {
+          thumb.textContent = getInitials(token.name);
+        });
+        thumb.appendChild(img);
+      } else {
+        thumb.textContent = getInitials(token.name);
+      }
+
+      const label = document.createElement("span");
+      label.className = "board-token-name";
+      label.textContent = token.visible === false && isGm ? `🙈 ${token.name}` : token.name;
+
+      const kindTag = document.createElement("span");
+      kindTag.className = "board-token-kind";
+      kindTag.textContent = token.kind === "player" ? "PJ" : "NPC";
+
+      btn.append(thumb, label, kindTag);
+      btn.addEventListener("click", () => {
+        selectedTokenId = token.id;
+        const map = getActiveMap();
+        if (map) {
+          const orientation = map.orientation === "flat-top" ? "flat-top" : "pointy-top";
+          const pPos = axialToPixel(Number(token.q) || 0, Number(token.r) || 0, HEX_SIZE, orientation);
+          const wPos = planeToWorld(pPos.x, pPos.y, map);
+          camX = wPos.x;
+          camY = wPos.y;
+        }
+        renderTokensList();
+        render();
+      });
+      btn.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        openContextMenu(token, event.clientX, event.clientY);
+      });
+
+      li.appendChild(btn);
+      tokensListEl.appendChild(li);
+    }
+  }
+
+  function closeContextMenu() {
+    ctxMenu.hidden = true;
+  }
+
+  function toggleTokenStatus(token, statusId) {
+    const current = Array.isArray(token.statuses) ? [...token.statuses] : [];
+    const idx = current.indexOf(statusId);
+    if (idx >= 0) current.splice(idx, 1);
+    else current.push(statusId);
+    saveTokenPatch(token.id, { statuses: current });
+  }
+
+  function openContextMenu(token, clientX, clientY) {
+    const { isGm } = getContext();
+    const canMove = canMoveToken(token);
+    if (!isGm && !canMove) return;
+
+    ctxMenu.textContent = "";
+    const title = document.createElement("div");
+    title.className = "ctx-title";
+    title.textContent = token.name;
+    ctxMenu.appendChild(title);
+
+    if (isGm) {
+      const visBtn = document.createElement("button");
+      visBtn.type = "button";
+      visBtn.className = "ctx-item";
+      visBtn.textContent = token.visible === false ? "Mostrar para jogadores" : "Ocultar dos jogadores";
+      visBtn.addEventListener("click", () => {
+        saveTokenPatch(token.id, { visible: token.visible === false });
+        closeContextMenu();
+      });
+      ctxMenu.appendChild(visBtn);
+    }
+
+    const statusLabel = document.createElement("div");
+    statusLabel.className = "ctx-subtitle";
+    statusLabel.textContent = "Estados";
+    ctxMenu.appendChild(statusLabel);
+
+    const statusGrid = document.createElement("div");
+    statusGrid.className = "ctx-status-grid";
+    const activeStatuses = Array.isArray(token.statuses) ? token.statuses : [];
+    for (const st of BOARD_STATUSES) {
+      const sBtn = document.createElement("button");
+      sBtn.type = "button";
+      sBtn.className = "ctx-status-btn";
+      if (activeStatuses.includes(st.id)) sBtn.classList.add("is-active");
+      sBtn.textContent = st.emoji;
+      sBtn.title = st.label;
+      sBtn.addEventListener("click", () => {
+        toggleTokenStatus(token, st.id);
+        sBtn.classList.toggle("is-active");
+      });
+      statusGrid.appendChild(sBtn);
+    }
+    ctxMenu.appendChild(statusGrid);
+
+    const activeMap = getActiveMap();
+    if (isIsoMode(activeMap)) {
+      const elevLabel = document.createElement("div");
+      elevLabel.className = "ctx-subtitle";
+      elevLabel.textContent = "Altura";
+      ctxMenu.appendChild(elevLabel);
+
+      const elevBox = document.createElement("div");
+      elevBox.className = "ctx-elevation-box";
+
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = String(-ELEV_MAX);
+      slider.max = String(ELEV_MAX);
+      slider.step = "1";
+      slider.value = String(clampElevation(token.elevation));
+      slider.className = "ctx-elevation-slider";
+      slider.setAttribute("aria-label", "Altura do token");
+
+      const info = document.createElement("div");
+      info.className = "ctx-elevation-info";
+
+      const valEl = document.createElement("div");
+      valEl.className = "ctx-elevation-val";
+      valEl.textContent = String(clampElevation(token.elevation));
+
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "ctx-item";
+      resetBtn.textContent = "Zerar (0)";
+
+      const applyElev = (nextVal) => {
+        const clamped = clampElevation(nextVal);
+        valEl.textContent = String(clamped);
+        slider.value = String(clamped);
+        token.elevation = clamped;
+        if (tokens[token.id]) tokens[token.id].elevation = clamped;
+        render();
+        saveTokenPatch(token.id, { elevation: clamped });
+      };
+
+      slider.addEventListener("input", () => applyElev(slider.value));
+      resetBtn.addEventListener("click", () => applyElev(0));
+
+      info.append(valEl, resetBtn);
+      elevBox.append(slider, info);
+      ctxMenu.appendChild(elevBox);
+    }
+
+    if (isGm) {
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "ctx-item";
+      editBtn.textContent = "Editar token";
+      editBtn.addEventListener("click", () => {
+        closeContextMenu();
+        openTokenModal(token);
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "ctx-item ctx-danger";
+      delBtn.textContent = "Remover token";
+      delBtn.addEventListener("click", () => {
+        closeContextMenu();
+        deleteToken(token.id);
+      });
+
+      ctxMenu.append(editBtn, delBtn);
+    }
+
+    ctxMenu.hidden = false;
+    const menuRect = ctxMenu.getBoundingClientRect();
+    const x = Math.min(clientX, window.innerWidth - menuRect.width - 8);
+    const y = Math.min(clientY, window.innerHeight - menuRect.height - 8);
+    ctxMenu.style.left = `${Math.max(8, x)}px`;
+    ctxMenu.style.top = `${Math.max(8, y)}px`;
+  }
+
+  function saveTokenPatch(tokenId, patch) {
+    const { db } = getContext();
+    if (db) {
+      update(ref(db, getBoardPath(`tokens/${tokenId}`)), {
+        ...patch,
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+    } else if (localState.tokens[tokenId]) {
+      localState.tokens[tokenId] = { ...localState.tokens[tokenId], ...patch, updatedAt: Date.now() };
+      tokens = localState.tokens;
+      renderTokensList();
+      render();
+    }
+  }
+
+  function deleteToken(tokenId) {
+    const { db } = getContext();
+    if (selectedTokenId === tokenId) selectedTokenId = null;
+    if (db) {
+      remove(ref(db, getBoardPath(`tokens/${tokenId}`))).catch(() => {});
+    } else {
+      delete localState.tokens[tokenId];
+      tokens = localState.tokens;
+      renderTokensList();
+      render();
+    }
+  }
+
+  function openMapModal(existingMap = null) {
+    mapErrorEl.hidden = true;
+    editingMapId = existingMap ? existingMap.id : null;
+    mapModalTitle.textContent = existingMap ? "Configurar mapa" : "Novo mapa";
+    mapDeleteBtn.hidden = !existingMap;
+
+    mapNameInput.value = existingMap?.name || "";
+    mapOrientInput.value = existingMap?.orientation === "flat-top" ? "flat-top" : "pointy-top";
+    mapViewModeInput.value = existingMap?.viewMode === "iso" || existingMap?.viewMode === "iso34" ? existingMap.viewMode : "topdown";
+    mapColsInput.value = String(existingMap?.cols || 18);
+    mapRowsInput.value = String(existingMap?.rows || 12);
+    mapDistInput.value = String(existingMap?.distPerHex || 1);
+    mapUnitInput.value = existingMap?.distUnit || "m";
+    mapShowGridInput.checked = existingMap?.showGrid !== false;
+    const opacity = Number.isFinite(Number(existingMap?.gridOpacity)) ? Number(existingMap.gridOpacity) : 0.35;
+    mapGridOpacityInput.value = String(opacity);
+    mapGridOpacityVal.textContent = `${Math.round(opacity * 100)}%`;
+    mapBgInput.value = existingMap?.bgUrl || "";
+
+    mapModal.hidden = false;
+    mapNameInput.focus();
+  }
+
+  function populateOwnerOptions(selectedOwnerId) {
+    const { users } = getContext();
+    tokenOwnerInput.textContent = "";
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "";
+    noneOpt.textContent = "Somente GM";
+    tokenOwnerInput.appendChild(noneOpt);
+
+    for (const u of users || []) {
+      const opt = document.createElement("option");
+      opt.value = u.id;
+      opt.textContent = u.name;
+      tokenOwnerInput.appendChild(opt);
+    }
+    tokenOwnerInput.value = selectedOwnerId || "";
+  }
+
+  function openTokenModal(existingToken = null) {
+    tokenErrorEl.hidden = true;
+    editingTokenId = existingToken ? existingToken.id : null;
+    tokenModalTitle.textContent = existingToken ? "Editar token" : "Novo token";
+    tokenDeleteBtn.hidden = !existingToken;
+
+    tokenNameInput.value = existingToken?.name || "";
+    tokenKindInput.value = existingToken?.kind === "player" ? "player" : "npc";
+    populateOwnerOptions(existingToken?.ownerId || "");
+    tokenColorInput.value = isValidHexColor(existingToken?.color) ? existingToken.color : "#b87a4e";
+    tokenUrlInput.value = existingToken?.imageUrl || "";
+    tokenVisibleInput.checked = existingToken?.visible !== false;
+
+    tokenModal.hidden = false;
+    tokenNameInput.focus();
+  }
+
+  function syncFromSnapshot(data) {
+    const prevMapId = activeMapId;
+    maps = data?.maps || {};
+    tokens = data?.tokens || {};
+    activeMapId = data?.activeMapId && maps[data.activeMapId]
+      ? data.activeMapId
+      : Object.keys(maps)[0] || null;
+
+    renderMapsList();
+    renderTokensList();
+    if (prevMapId !== activeMapId) {
+      centerView();
+    } else {
+      render();
+    }
+  }
+
+  function connect() {
+    disconnect();
+    const { db, isGm } = getContext();
+    mapAddBtn.hidden = !isGm;
+    tokenAddBtn.hidden = !isGm;
+    if (!db) {
+      syncFromSnapshot(localState);
+      resizeCanvas();
+      return;
+    }
+
+    const boardRef = ref(db, getBoardPath());
+    unsubscribeBoard = onValue(
+      boardRef,
+      (snapshot) => {
+        syncFromSnapshot(snapshot.val() || {});
+      },
+      (err) => {
+        console.warn("Erro ao ler tabuleiro:", err);
+      }
+    );
+    resizeCanvas();
+  }
+
+  function disconnect() {
+    if (typeof unsubscribeBoard === "function") {
+      unsubscribeBoard();
+      unsubscribeBoard = null;
+    }
+    maps = {};
+    tokens = {};
+    activeMapId = null;
+    selectedTokenId = null;
+    hoveredTokenId = null;
+    draggingToken = null;
+    dragTargetHex = null;
+    dragTrail = [];
+    closeContextMenu();
+  }
+
+  mapGridOpacityInput.addEventListener("input", () => {
+    mapGridOpacityVal.textContent = `${Math.round(Number(mapGridOpacityInput.value) * 100)}%`;
+  });
+
+  mapAddBtn.addEventListener("click", () => openMapModal(null));
+  mapEditBtn.addEventListener("click", () => {
+    const map = getActiveMap();
+    if (map) openMapModal(map);
+  });
+  mapCloseBtn.addEventListener("click", () => {
+    mapModal.hidden = true;
+    centerView();
+  });
+  mapModal.addEventListener("click", (event) => {
+    if (event.target === mapModal) mapModal.hidden = true;
+  });
+
+  mapDeleteBtn.addEventListener("click", async () => {
+    if (!editingMapId) return;
+    const { db } = getContext();
+    const toRemove = editingMapId;
+    mapModal.hidden = true;
+    if (db) {
+      await remove(ref(db, getBoardPath(`maps/${toRemove}`))).catch(() => {});
+      for (const [tid, t] of Object.entries(tokens)) {
+        if (t?.mapId === toRemove) {
+          remove(ref(db, getBoardPath(`tokens/${tid}`))).catch(() => {});
+        }
+      }
+      if (activeMapId === toRemove) {
+        update(ref(db, getBoardPath()), { activeMapId: "" }).catch(() => {});
+      }
+    } else {
+      delete localState.maps[toRemove];
+      for (const [tid, t] of Object.entries(localState.tokens)) {
+        if (t?.mapId === toRemove) delete localState.tokens[tid];
+      }
+      if (localState.activeMapId === toRemove) localState.activeMapId = null;
+      syncFromSnapshot(localState);
+    }
+  });
+
+  mapForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    mapErrorEl.hidden = true;
+
+    const name = mapNameInput.value.trim().slice(0, 40);
+    const orientation = mapOrientInput.value === "flat-top" ? "flat-top" : "pointy-top";
+    const viewMode = mapViewModeInput.value === "iso" || mapViewModeInput.value === "iso34" ? mapViewModeInput.value : "topdown";
+    const cols = Math.max(4, Math.min(60, Math.round(Number(mapColsInput.value) || 18)));
+    const rows = Math.max(4, Math.min(60, Math.round(Number(mapRowsInput.value) || 12)));
+    const distPerHex = Math.max(0.1, Math.min(10000, Number(mapDistInput.value) || 1));
+    const distUnit = mapUnitInput.value.trim().slice(0, 8) || "m";
+    const showGrid = mapShowGridInput.checked;
+    const gridOpacity = Math.max(0, Math.min(1, Number(mapGridOpacityInput.value)));
+    const bgUrl = normalizeUrl(mapBgInput.value);
+
+    if (!name) {
+      mapErrorEl.textContent = "Informe o nome do mapa.";
+      mapErrorEl.hidden = false;
+      return;
+    }
+    if (bgUrl === null) {
+      mapErrorEl.textContent = "Link de imagem inválido (use http:// ou https://).";
+      mapErrorEl.hidden = false;
+      return;
+    }
+
+    const payload = {
+      name,
+      orientation,
+      viewMode,
+      cols,
+      rows,
+      distPerHex,
+      distUnit,
+      showGrid,
+      gridOpacity,
+      bgUrl
+    };
+
+    const { db } = getContext();
+    if (db) {
+      try {
+        if (editingMapId) {
+          await update(ref(db, getBoardPath(`maps/${editingMapId}`)), payload);
+        } else {
+          const newRef = push(ref(db, getBoardPath("maps")));
+          await set(newRef, { ...payload, createdAt: serverTimestamp() });
+          await update(ref(db, getBoardPath()), { activeMapId: newRef.key });
+        }
+      } catch {
+        mapErrorEl.textContent = "Não foi possível salvar o mapa. Verifique as regras do Firebase.";
+        mapErrorEl.hidden = false;
+        return;
+      }
+    } else {
+      const id = editingMapId || `map_${Date.now()}`;
+      localState.maps[id] = {
+        ...payload,
+        createdAt: localState.maps[id]?.createdAt || Date.now()
+      };
+      localState.activeMapId = id;
+      syncFromSnapshot(localState);
+    }
+
+    mapModal.hidden = true;
+    centerView();
+  });
+
+  tokenAddBtn.addEventListener("click", () => {
+    if (!getActiveMap()) return;
+    openTokenModal(null);
+  });
+  tokenCloseBtn.addEventListener("click", () => {
+    tokenModal.hidden = true;
+  });
+  tokenModal.addEventListener("click", (event) => {
+    if (event.target === tokenModal) tokenModal.hidden = true;
+  });
+  tokenDeleteBtn.addEventListener("click", () => {
+    if (!editingTokenId) return;
+    deleteToken(editingTokenId);
+    tokenModal.hidden = true;
+  });
+
+  tokenForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    tokenErrorEl.hidden = true;
+    const map = getActiveMap();
+    if (!map) return;
+
+    const name = tokenNameInput.value.trim().slice(0, 32);
+    const kind = tokenKindInput.value === "player" ? "player" : "npc";
+    const ownerId = tokenOwnerInput.value || "";
+    const color = isValidHexColor(tokenColorInput.value) ? tokenColorInput.value : "#b87a4e";
+    const imageUrl = normalizeUrl(tokenUrlInput.value);
+    const visible = tokenVisibleInput.checked;
+
+    if (!name) {
+      tokenErrorEl.textContent = "Informe o nome do token.";
+      tokenErrorEl.hidden = false;
+      return;
+    }
+    if (imageUrl === null) {
+      tokenErrorEl.textContent = "Link de imagem inválido (use http:// ou https://).";
+      tokenErrorEl.hidden = false;
+      return;
+    }
+
+    const { db } = getContext();
+    if (db) {
+      try {
+        if (editingTokenId) {
+          await update(ref(db, getBoardPath(`tokens/${editingTokenId}`)), {
+            name,
+            kind,
+            ownerId,
+            color,
+            imageUrl,
+            visible,
+            updatedAt: serverTimestamp()
+          });
+        } else {
+          const freeHex = findFreeHex(map);
+          const newRef = push(ref(db, getBoardPath("tokens")));
+          await set(newRef, {
+            mapId: map.id,
+            name,
+            kind,
+            ownerId,
+            color,
+            imageUrl,
+            q: freeHex.q,
+            r: freeHex.r,
+            visible,
+            statuses: [],
+            updatedAt: serverTimestamp()
+          });
+        }
+      } catch {
+        tokenErrorEl.textContent = "Não foi possível salvar o token. Verifique as regras do Firebase.";
+        tokenErrorEl.hidden = false;
+        return;
+      }
+    } else {
+      const id = editingTokenId || `tok_${Date.now()}`;
+      const existing = localState.tokens[id];
+      const freeHex = existing ? { q: existing.q, r: existing.r } : findFreeHex(map);
+      localState.tokens[id] = {
+        mapId: map.id,
+        name,
+        kind,
+        ownerId,
+        color,
+        imageUrl,
+        q: freeHex.q,
+        r: freeHex.r,
+        visible,
+        statuses: existing?.statuses || [],
+        updatedAt: Date.now()
+      };
+      tokens = localState.tokens;
+      renderTokensList();
+      render();
+    }
+
+    tokenModal.hidden = true;
+  });
+
+  canvas.addEventListener("pointerdown", (event) => {
+    closeContextMenu();
+    const map = getActiveMap();
+    if (!map) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const sx = event.clientX - rect.left;
+    const sy = event.clientY - rect.top;
+    const world = screenToWorld(sx, sy);
+    const { orientation } = getMapCells(map);
+
+    if (event.button === 1 || event.button === 0) {
+      const token = event.button === 0 ? findTokenAtWorld(world.x, world.y, orientation, map) : null;
+      if (token && canMoveToken(token)) {
+        selectedTokenId = token.id;
+        draggingToken = token;
+        dragTargetHex = { q: Number(token.q) || 0, r: Number(token.r) || 0 };
+        dragTrail = [dragTargetHex];
+        canvas.setPointerCapture(event.pointerId);
+        renderTokensList();
+        render();
+        return;
+      }
+      if (token) {
+        selectedTokenId = token.id;
+        renderTokensList();
+      }
+      isPanning = true;
+      panStartX = event.clientX;
+      panStartY = event.clientY;
+      panOriginX = camX;
+      panOriginY = camY;
+      canvas.setPointerCapture(event.pointerId);
+    }
+  });
+
+  canvas.addEventListener("pointermove", (event) => {
+    const map = getActiveMap();
+    if (!map) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = event.clientX - rect.left;
+    const sy = event.clientY - rect.top;
+    const world = screenToWorld(sx, sy);
+    const { cellSet, orientation } = getMapCells(map);
+
+    if (draggingToken) {
+      const plane = worldToPlane(world.x, world.y, map);
+      const hex = pixelToAxial(plane.x, plane.y, HEX_SIZE, orientation);
+      if (cellSet.has(`${hex.q},${hex.r}`) && !isHexOccupied(map.id, hex.q, hex.r, draggingToken.id)) {
+        dragTargetHex = hex;
+        const origin = { q: Number(draggingToken.q) || 0, r: Number(draggingToken.r) || 0 };
+        dragTrail = hexLine(origin, hex);
+        render();
+      }
+      return;
+    }
+
+    if (isPanning) {
+      const dx = (event.clientX - panStartX) / zoom;
+      const dy = (event.clientY - panStartY) / zoom;
+      camX = panOriginX - dx;
+      camY = panOriginY - dy;
+      render();
+      return;
+    }
+
+    const token = findTokenAtWorld(world.x, world.y, orientation, map);
+    const nextHover = token ? token.id : null;
+    if (nextHover !== hoveredTokenId) {
+      hoveredTokenId = nextHover;
+      canvas.style.cursor = token ? (canMoveToken(token) ? "grab" : "pointer") : "default";
+      render();
+    }
+  });
+
+  canvas.addEventListener("pointerup", () => {
+    const map = getActiveMap();
+    if (draggingToken && dragTargetHex && map) {
+      const moved =
+        dragTargetHex.q !== (Number(draggingToken.q) || 0) ||
+        dragTargetHex.r !== (Number(draggingToken.r) || 0);
+      if (moved && !isHexOccupied(map.id, dragTargetHex.q, dragTargetHex.r, draggingToken.id)) {
+        saveTokenPatch(draggingToken.id, { q: dragTargetHex.q, r: dragTargetHex.r });
+      }
+    }
+    draggingToken = null;
+    dragTargetHex = null;
+    dragTrail = [];
+    isPanning = false;
+    render();
+  });
+
+  canvas.addEventListener("wheel", (event) => {
+    if (!getActiveMap()) return;
+    event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const sx = event.clientX - rect.left;
+    const sy = event.clientY - rect.top;
+    const before = screenToWorld(sx, sy);
+
+    const factor = event.deltaY < 0 ? 1.12 : 0.89;
+    zoom = Math.max(0.35, Math.min(2.5, zoom * factor));
+
+    const after = screenToWorld(sx, sy);
+    camX += before.x - after.x;
+    camY += before.y - after.y;
+    render();
+  }, { passive: false });
+
+  canvas.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    const map = getActiveMap();
+    if (!map) return;
+    const rect = canvas.getBoundingClientRect();
+    const world = screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
+    const { orientation } = getMapCells(map);
+    const token = findTokenAtWorld(world.x, world.y, orientation, map);
+    if (token) {
+      selectedTokenId = token.id;
+      renderTokensList();
+      render();
+      openContextMenu(token, event.clientX, event.clientY);
+    } else {
+      closeContextMenu();
+    }
+  });
+
+  zoomInBtn.addEventListener("click", () => {
+    zoom = Math.min(2.5, zoom * 1.18);
+    render();
+  });
+  zoomOutBtn.addEventListener("click", () => {
+    zoom = Math.max(0.35, zoom * 0.85);
+    render();
+  });
+  resetViewBtn.addEventListener("click", centerView);
+
+  document.addEventListener("click", (event) => {
+    if (!ctxMenu.hidden && !ctxMenu.contains(event.target)) {
+      closeContextMenu();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeContextMenu();
+      mapModal.hidden = true;
+      tokenModal.hidden = true;
+    }
+  });
+
+  window.addEventListener("resize", resizeCanvas);
+
+  return {
+    connect,
+    disconnect,
+    resize: resizeCanvas
+  };
+}

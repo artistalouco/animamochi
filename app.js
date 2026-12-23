@@ -16,6 +16,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js";
 import { rollExpression } from "./dice.js";
+import { createBoardController } from "./board.js";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -126,6 +127,15 @@ let unsubscribeRoomsMeta = null;
 let knownRooms = [];
 let localHandouts = [];
 let currentPin = null;
+let roomUsersList = [];
+
+const boardController = createBoardController(() => ({
+  db,
+  roomKey: currentSession?.roomKey || "",
+  isGm: Boolean(currentSession?.isGm),
+  authorId: currentSession?.authorId || "",
+  users: roomUsersList
+}));
 let currentUserRef = null;
 let currentTypingRef = null;
 let knownUsers = null;
@@ -1002,7 +1012,9 @@ function disconnectRoom() {
     unsubscribePin = null;
   }
   currentPin = null;
+  roomUsersList = [];
   pinDot.hidden = true;
+  boardController.disconnect();
   if (currentTypingRef) {
     remove(currentTypingRef).catch(() => {});
     currentTypingRef = null;
@@ -1150,8 +1162,10 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
   chatView.hidden = false;
 
   if (!database) {
-    renderUsers([{ id: authorId, name, color, isGm, avatarUrl: safeAvatar, sheet: safeSheet }]);
+    roomUsersList = [{ id: authorId, name, color, isGm, avatarUrl: safeAvatar, sheet: safeSheet }];
+    renderUsers(roomUsersList);
     renderHandouts(localHandouts);
+    boardController.connect();
     appendSystemMessage("Modo de demonstração local", [
       "Preencha o arquivo config.js com as credenciais do Firebase para sincronizar em tempo real.",
       "Você ainda pode testar /help, /r 2d10+3 e os botões rápidos abaixo."
@@ -1204,8 +1218,11 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
     knownUsers = nextMap;
 
     const list = Object.entries(data).map(([id, value]) => ({ id, ...value }));
+    roomUsersList = list;
     renderUsers(list);
   });
+
+  boardController.connect();
 
   const pinRef = ref(database, `rooms/${roomKey}/pin`);
   unsubscribePin = onValue(pinRef, (snapshot) => {
@@ -1522,6 +1539,9 @@ boardToggleBtn.addEventListener("click", () => {
   const hidden = workspaceBottom.classList.toggle("is-hidden");
   boardToggleBtn.setAttribute("aria-expanded", String(!hidden));
   localStorage.setItem(BOARD_HIDDEN_KEY, hidden ? "1" : "0");
+  if (!hidden) {
+    requestAnimationFrame(() => boardController.resize());
+  }
 });
 
 notesFontSelect.addEventListener("change", () => {

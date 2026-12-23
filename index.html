@@ -169,19 +169,39 @@
         </div>
 
         <div id="workspace-bottom" class="workspace-bottom">
-          <aside class="future-vertical-panel" aria-label="Espaço futuro">
+          <aside class="board-side-panel" aria-label="Mapas do tabuleiro">
             <div class="users-header">
-              <span>Em breve</span>
+              <span>Mapas</span>
+              <span id="board-maps-count" class="users-count">0</span>
             </div>
-            <div class="future-vertical-body">Espaço reservado na vertical para futuras ferramentas.</div>
+            <div class="board-side-actions">
+              <button id="board-map-add-btn" type="button" class="btn btn-primary board-small-btn" hidden>+ Mapa</button>
+              <button id="board-map-edit-btn" type="button" class="btn btn-ghost board-small-btn" hidden>Config</button>
+            </div>
+            <ul id="board-maps-list" class="board-side-list"></ul>
           </aside>
 
-          <section class="board-placeholder" aria-label="Tabuleiro em breve">
-            <div class="board-placeholder-content">
-              <span class="board-placeholder-title">Tabuleiro · Em breve</span>
-              <span class="board-placeholder-sub">Visão top-down · Grade hexagonal (8 direções)</span>
+          <section id="board-canvas-wrap" class="board-canvas-wrap" aria-label="Tabuleiro hexagonal">
+            <canvas id="board-canvas" class="board-canvas"></canvas>
+            <div id="board-empty-hint" class="board-empty-hint">
+              <span class="board-placeholder-title">Tabuleiro hexagonal</span>
+              <span class="board-placeholder-sub">Aguardando o Mestre criar ou selecionar um mapa.</span>
+            </div>
+            <div class="board-zoom-controls">
+              <button id="board-zoom-in" type="button" class="board-zoom-btn" title="Aumentar zoom">+</button>
+              <button id="board-zoom-out" type="button" class="board-zoom-btn" title="Diminuir zoom">−</button>
+              <button id="board-reset-view" type="button" class="board-zoom-btn" title="Centralizar mapa">⌂</button>
             </div>
           </section>
+
+          <aside class="board-side-panel board-tokens-panel" aria-label="Tokens do tabuleiro">
+            <div class="users-header">
+              <span>Tokens</span>
+              <span id="board-tokens-count" class="users-count">0</span>
+            </div>
+            <button id="board-token-add-btn" type="button" class="btn btn-primary board-small-btn board-token-add" hidden>+ Token</button>
+            <ul id="board-tokens-list" class="board-side-list"></ul>
+          </aside>
         </div>
       </div>
 
@@ -298,6 +318,122 @@
       </form>
     </div>
   </div>
+
+  <div id="board-map-modal" class="modal-backdrop" hidden>
+    <div class="modal-card board-modal-card" role="dialog" aria-modal="true" aria-labelledby="board-map-modal-title">
+      <div class="modal-header">
+        <h3 id="board-map-modal-title">Novo mapa</h3>
+        <button id="board-map-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <form id="board-map-form" class="avatar-form" autocomplete="off">
+        <label class="field">
+          <span>Nome do mapa</span>
+          <input id="board-map-name" type="text" maxlength="40" placeholder="ex.: Taverna do Javali" required>
+        </label>
+        <div class="board-form-row">
+          <label class="field">
+            <span>Orientação</span>
+            <select id="board-map-orientation" class="notes-select">
+              <option value="pointy-top">Ponta pra cima</option>
+              <option value="flat-top">Topo reto</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Visão</span>
+            <select id="board-map-view-mode" class="notes-select">
+              <option value="topdown">Top-down</option>
+              <option value="iso">Isométrico</option>
+              <option value="iso34">Isométrico 3/4</option>
+            </select>
+          </label>
+        </div>
+        <div class="board-form-row">
+          <label class="field">
+            <span>Colunas</span>
+            <input id="board-map-cols" type="number" min="4" max="60" value="18">
+          </label>
+          <label class="field">
+            <span>Linhas</span>
+            <input id="board-map-rows" type="number" min="4" max="60" value="12">
+          </label>
+        </div>
+        <div class="board-form-row">
+          <label class="field">
+            <span>Distância por hex</span>
+            <input id="board-map-dist" type="number" min="0.1" max="10000" step="any" value="1">
+          </label>
+          <label class="field">
+            <span>Unidade</span>
+            <input id="board-map-unit" type="text" maxlength="8" value="m" placeholder="m, km...">
+          </label>
+        </div>
+        <label class="checkbox-field">
+          <input id="board-map-show-grid" type="checkbox" checked>
+          <span>Mostrar linhas da grade</span>
+        </label>
+        <label class="field">
+          <span>Opacidade das linhas: <strong id="board-map-grid-opacity-val">35%</strong></span>
+          <input id="board-map-grid-opacity" type="range" min="0" max="1" step="0.05" value="0.35">
+        </label>
+        <label class="field">
+          <span>Link da imagem de fundo <small>(opcional)</small></span>
+          <input id="board-map-bg" type="text" maxlength="500" placeholder="https://exemplo.com/mapa.png">
+        </label>
+        <div id="board-map-error" class="alert alert-error" hidden></div>
+        <div class="modal-actions">
+          <button id="board-map-delete-btn" type="button" class="btn btn-ghost ctx-danger" hidden>Excluir mapa</button>
+          <button type="submit" class="btn btn-primary">Salvar mapa</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="board-token-modal" class="modal-backdrop" hidden>
+    <div class="modal-card board-modal-card" role="dialog" aria-modal="true" aria-labelledby="board-token-modal-title">
+      <div class="modal-header">
+        <h3 id="board-token-modal-title">Novo token</h3>
+        <button id="board-token-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <form id="board-token-form" class="avatar-form" autocomplete="off">
+        <label class="field">
+          <span>Nome</span>
+          <input id="board-token-name" type="text" maxlength="32" placeholder="ex.: Goblin" required>
+        </label>
+        <div class="board-form-row">
+          <label class="field">
+            <span>Tipo</span>
+            <select id="board-token-kind" class="notes-select">
+              <option value="npc">NPC</option>
+              <option value="player">Player</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Dono</span>
+            <select id="board-token-owner" class="notes-select"></select>
+          </label>
+          <label class="field">
+            <span>Borda</span>
+            <input id="board-token-color" type="color" value="#b87a4e" class="board-color-input">
+          </label>
+        </div>
+        <label class="field">
+          <span>Link da imagem <small>(opcional)</small></span>
+          <input id="board-token-url" type="text" maxlength="500" placeholder="https://exemplo.com/token.png">
+        </label>
+        <label class="checkbox-field">
+          <input id="board-token-visible" type="checkbox" checked>
+          <span>Visível para jogadores</span>
+        </label>
+        <div id="board-token-error" class="alert alert-error" hidden></div>
+        <div class="modal-actions">
+          <button id="board-token-delete-btn" type="button" class="btn btn-ghost ctx-danger" hidden>Remover</button>
+          <button type="submit" class="btn btn-primary">Salvar token</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="board-context-menu" class="board-context-menu" hidden></div>
 
   <div id="toast" class="toast" hidden></div>
 
