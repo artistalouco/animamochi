@@ -440,6 +440,7 @@
               <option value="npc">NPC</option>
               <option value="player">Player</option>
               <option value="prop">Prop</option>
+              <option value="info">Informação (!)</option>
             </select>
           </label>
           <label class="field">
@@ -461,6 +462,10 @@
           <span>Link da imagem <small>(opcional)</small></span>
           <input id="board-token-url" type="text" maxlength="500" placeholder="https://exemplo.com/token.png">
         </label>
+        <label id="board-token-note-field" class="field" hidden>
+          <span>Texto da nota (!)</span>
+          <textarea id="board-token-note" class="handout-desc-input" rows="4" maxlength="1000" placeholder="Texto exibido ao clicar no token !"></textarea>
+        </label>
         <label class="checkbox-field">
           <input id="board-token-visible" type="checkbox" checked>
           <span>Visível para jogadores</span>
@@ -471,6 +476,16 @@
           <button type="submit" class="btn btn-primary">Salvar token</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="board-info-modal" class="modal-backdrop" hidden>
+    <div class="modal-card board-info-card" role="dialog" aria-modal="true" aria-labelledby="board-info-title">
+      <div class="modal-header">
+        <h3 id="board-info-title">!</h3>
+        <button id="board-info-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <div id="board-info-text" class="board-info-text"></div>
     </div>
   </div>
 

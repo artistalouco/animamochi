@@ -199,9 +199,16 @@ export function createBoardController(getContext) {
   const tokenOwnerInput = document.getElementById("board-token-owner");
   const tokenColorInput = document.getElementById("board-token-color");
   const tokenUrlInput = document.getElementById("board-token-url");
+  const tokenNoteField = document.getElementById("board-token-note-field");
+  const tokenNoteInput = document.getElementById("board-token-note");
   const tokenVisibleInput = document.getElementById("board-token-visible");
   const tokenErrorEl = document.getElementById("board-token-error");
   const tokenDeleteBtn = document.getElementById("board-token-delete-btn");
+
+  const infoModal = document.getElementById("board-info-modal");
+  const infoTitleEl = document.getElementById("board-info-title");
+  const infoTextEl = document.getElementById("board-info-text");
+  const infoCloseBtn = document.getElementById("board-info-close-btn");
 
   const ctxMenu = document.getElementById("board-context-menu");
 
@@ -231,6 +238,7 @@ export function createBoardController(getContext) {
   let panOriginY = 0;
 
   let draggingToken = null;
+  let dragMoved = false;
   let dragTargetHex = null;
   let dragTrail = [];
 
@@ -714,25 +722,33 @@ export function createBoardController(getContext) {
     }
 
     traceTokenShape(token.kind, x, drawY, radius);
-    ctx.fillStyle = "#191614";
+    ctx.fillStyle = token.kind === "info" ? "#26201c" : "#191614";
     ctx.fill();
 
-    const img = loadImage(token.imageUrl);
-    if (img) {
-      ctx.save();
-      traceTokenShape(token.kind, x, drawY, Math.max(4, radius - 1.5));
-      ctx.clip();
-      const ratio = Math.max((radius * 2.2) / img.width, (radius * 2.2) / img.height);
-      const dw = img.width * ratio;
-      const dh = img.height * ratio;
-      ctx.drawImage(img, x - dw / 2, drawY - dh / 2, dw, dh);
-      ctx.restore();
-    } else {
+    if (token.kind === "info") {
       ctx.fillStyle = borderColor;
-      ctx.font = `700 ${Math.round(radius * 0.6)}px system-ui, sans-serif`;
+      ctx.font = `900 ${Math.round(radius * 1.15)}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(getInitials(token.name), x, token.kind === "prop" ? drawY + radius * 0.22 : drawY + 1);
+      ctx.fillText("!", x, drawY + 1);
+    } else {
+      const img = loadImage(token.imageUrl);
+      if (img) {
+        ctx.save();
+        traceTokenShape(token.kind, x, drawY, Math.max(4, radius - 1.5));
+        ctx.clip();
+        const ratio = Math.max((radius * 2.2) / img.width, (radius * 2.2) / img.height);
+        const dw = img.width * ratio;
+        const dh = img.height * ratio;
+        ctx.drawImage(img, x - dw / 2, drawY - dh / 2, dw, dh);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = borderColor;
+        ctx.font = `700 ${Math.round(radius * 0.6)}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(getInitials(token.name), x, token.kind === "prop" ? drawY + radius * 0.22 : drawY + 1);
+      }
     }
 
     traceTokenShape(token.kind, x, drawY, radius);
@@ -1298,8 +1314,15 @@ export function createBoardController(getContext) {
 
   function defaultFolderForKind(kind) {
     if (kind === "player") return "players";
-    if (kind === "prop") return "props";
+    if (kind === "prop" || kind === "info") return "props";
     return "npcs";
+  }
+
+  function openInfoNoteModal(token) {
+    if (!token) return;
+    infoTitleEl.textContent = `! ${token.name || "Nota"}`;
+    infoTextEl.textContent = String(token.note || "").trim() || "(Sem anotação)";
+    infoModal.hidden = false;
   }
 
   function getTokenFolderId(token) {
@@ -1359,14 +1382,16 @@ export function createBoardController(getContext) {
     const map = getActiveMap();
     if (!map || !sourceToken) return;
     const freeHex = findFreeHex(map);
+    const kind = ["player", "prop", "info"].includes(sourceToken.kind) ? sourceToken.kind : "npc";
     const payload = {
       mapId: map.id,
       name: String(sourceToken.name || "Token").slice(0, 32),
-      kind: sourceToken.kind === "player" || sourceToken.kind === "prop" ? sourceToken.kind : "npc",
+      kind,
       folder: getTokenFolderId(sourceToken),
       ownerId: sourceToken.ownerId || "",
       color: isValidHexColor(sourceToken.color) ? sourceToken.color : "#b87a4e",
       imageUrl: normalizeUrl(sourceToken.imageUrl) || "",
+      note: String(sourceToken.note || "").slice(0, 1000),
       q: freeHex.q,
       r: freeHex.r,
       onMap: true,
@@ -1626,8 +1651,10 @@ export function createBoardController(getContext) {
     if (visField) visField.hidden = !isGm;
 
     tokenNameInput.value = existingToken?.name || "";
-    const kind = existingToken?.kind === "player" || existingToken?.kind === "prop" ? existingToken.kind : "npc";
+    const kind = ["player", "prop", "info"].includes(existingToken?.kind) ? existingToken.kind : "npc";
     tokenKindInput.value = kind;
+    tokenNoteField.hidden = kind !== "info";
+    tokenNoteInput.value = existingToken?.note || "";
     populateFolderOptions(existingToken ? getTokenFolderId(existingToken) : defaultFolderForKind(kind));
     populateOwnerOptions(existingToken?.ownerId || "");
     tokenColorInput.value = isValidHexColor(existingToken?.color) ? existingToken.color : "#b87a4e";
@@ -1867,9 +1894,17 @@ export function createBoardController(getContext) {
   });
 
   tokenKindInput.addEventListener("change", () => {
+    tokenNoteField.hidden = tokenKindInput.value !== "info";
     if (!editingTokenId) {
       tokenFolderInput.value = defaultFolderForKind(tokenKindInput.value);
     }
+  });
+
+  infoCloseBtn.addEventListener("click", () => {
+    infoModal.hidden = true;
+  });
+  infoModal.addEventListener("click", (event) => {
+    if (event.target === infoModal) infoModal.hidden = true;
   });
 
   folderAddBtn.addEventListener("click", () => promptCreateFolder(""));
@@ -1897,11 +1932,12 @@ export function createBoardController(getContext) {
     if (!map) return;
 
     const name = tokenNameInput.value.trim().slice(0, 32);
-    const kind = tokenKindInput.value === "player" || tokenKindInput.value === "prop" ? tokenKindInput.value : "npc";
+    const kind = ["player", "prop", "info"].includes(tokenKindInput.value) ? tokenKindInput.value : "npc";
     const folder = tokenFolderInput.value || defaultFolderForKind(kind);
     const ownerId = tokenOwnerInput.value || "";
     const color = isValidHexColor(tokenColorInput.value) ? tokenColorInput.value : "#b87a4e";
     const imageUrl = normalizeUrl(tokenUrlInput.value);
+    const note = kind === "info" ? tokenNoteInput.value.trim().slice(0, 1000) : "";
     const visible = tokenVisibleInput.checked;
 
     if (!name) {
@@ -1925,6 +1961,7 @@ export function createBoardController(getContext) {
             folder,
             color,
             imageUrl,
+            note,
             updatedAt: serverTimestamp()
           };
           if (isGm) {
@@ -1943,6 +1980,7 @@ export function createBoardController(getContext) {
             ownerId,
             color,
             imageUrl,
+            note,
             q: freeHex.q,
             r: freeHex.r,
             onMap: false,
@@ -1968,6 +2006,7 @@ export function createBoardController(getContext) {
         ownerId: isGm ? ownerId : existing?.ownerId || "",
         color,
         imageUrl,
+        note,
         q: freeHex.q,
         r: freeHex.r,
         onMap: existing ? existing.onMap !== false : false,
@@ -2032,6 +2071,7 @@ export function createBoardController(getContext) {
       if (token && canMoveToken(token)) {
         selectedTokenId = token.id;
         draggingToken = token;
+        dragMoved = false;
         dragTargetHex = { q: Number(token.q) || 0, r: Number(token.r) || 0 };
         dragTrail = [dragTargetHex];
         canvas.setPointerCapture(event.pointerId);
@@ -2042,6 +2082,10 @@ export function createBoardController(getContext) {
       if (token) {
         selectedTokenId = token.id;
         renderTokensList();
+        if (token.kind === "info") {
+          openInfoNoteModal(token);
+          return;
+        }
       }
       isPanning = true;
       panStartX = event.clientX;
@@ -2098,6 +2142,7 @@ export function createBoardController(getContext) {
         const origin = { q: Number(draggingToken.q) || 0, r: Number(draggingToken.r) || 0 };
         const path = findCellPath(origin, cell, cellSet, map);
         if (path) {
+          if (path.length > 1) dragMoved = true;
           dragTargetHex = cell;
           dragTrail = path;
           render();
@@ -2155,9 +2200,12 @@ export function createBoardController(getContext) {
         !isHexOccupied(map.id, dragTargetHex.q, dragTargetHex.r, draggingToken.id)
       ) {
         saveTokenPatch(draggingToken.id, { q: dragTargetHex.q, r: dragTargetHex.r });
+      } else if (!dragMoved && draggingToken.kind === "info") {
+        openInfoNoteModal(draggingToken);
       }
     }
     draggingToken = null;
+    dragMoved = false;
     dragTargetHex = null;
     dragTrail = [];
     isPanning = false;
@@ -2223,6 +2271,7 @@ export function createBoardController(getContext) {
       closeContextMenu();
       mapModal.hidden = true;
       tokenModal.hidden = true;
+      infoModal.hidden = true;
       return;
     }
 
