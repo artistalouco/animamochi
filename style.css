@@ -1155,7 +1155,7 @@ code {
 }
 
 .users-panel {
-  width: 262px;
+  width: 312px;
   flex-shrink: 0;
   background: var(--surface);
   display: flex;
@@ -1257,40 +1257,64 @@ code {
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-rows: repeat(3, 1fr);
-  gap: 4px;
+  grid-template-rows: repeat(5, 1fr);
+  gap: 3px;
 }
 
 .stat-row {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
+  justify-content: space-between;
+  gap: 4px;
   background: var(--bg);
-  padding: 3px 4px;
-  font-size: 0.72rem;
+  padding: 2px 4px;
+  font-size: 0.7rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .stat-label {
-  font-size: 0.64rem;
+  font-size: 0.66rem;
   font-weight: 700;
   color: var(--accent);
   line-height: 1;
+  width: 42px;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-label-input {
+  width: 42px;
+  flex-shrink: 0;
+  padding: 2px 3px;
+  background: var(--surface-elevated);
+  color: var(--accent);
+  border: none;
+  font-family: inherit;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  outline: none;
+}
+
+.stat-label-input:focus {
+  background: #2c2621;
 }
 
 .stat-pair {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 2px;
   color: var(--text-muted);
 }
 
 .stat-input {
-  width: 100%;
+  width: 34px;
   min-width: 0;
   padding: 2px 1px;
   background: var(--surface-elevated);
@@ -1310,7 +1334,7 @@ code {
 
 .stat-readonly {
   color: var(--text);
-  font-size: 0.74rem;
+  font-size: 0.7rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -2034,7 +2058,7 @@ code {
   .notes-panel {
     position: absolute;
     top: 0;
-    right: 262px;
+    right: 312px;
     bottom: 0;
     width: 220px;
     max-width: 85vw;
@@ -2064,8 +2088,8 @@ code {
     top: 0;
     right: 0;
     bottom: 0;
-    width: 262px;
-    max-width: 90vw;
+    width: 312px;
+    max-width: 92vw;
     z-index: 15;
     display: none;
   }

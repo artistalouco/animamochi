@@ -178,6 +178,12 @@ function defaultSheet() {
     pmMax: "0",
     peCur: "0",
     peMax: "0",
+    c1Label: "",
+    c1Cur: "0",
+    c1Max: "0",
+    c2Label: "",
+    c2Cur: "0",
+    c2Max: "0",
     note: ""
   };
 }
@@ -185,9 +191,12 @@ function defaultSheet() {
 function normalizeSheet(raw) {
   const base = defaultSheet();
   if (!raw || typeof raw !== "object") return base;
-  for (const key of ["pvCur", "pvMax", "pmCur", "pmMax", "peCur", "peMax"]) {
+  for (const key of ["pvCur", "pvMax", "pmCur", "pmMax", "peCur", "peMax", "c1Cur", "c1Max", "c2Cur", "c2Max"]) {
     const val = raw[key];
     base[key] = val === undefined || val === null ? "0" : String(val).slice(0, 8);
+  }
+  for (const key of ["c1Label", "c2Label"]) {
+    base[key] = typeof raw[key] === "string" ? raw[key].slice(0, 6) : "";
   }
   base.note = typeof raw.note === "string" ? raw.note.slice(0, 200) : "";
   return base;
@@ -595,14 +604,30 @@ function scheduleSheetSave() {
   }, 350);
 }
 
-function buildStatRow(label, curKey, maxKey, sheet, isSelf) {
+function buildStatRow(label, curKey, maxKey, sheet, isSelf, labelKey = null) {
   const row = document.createElement("div");
   row.className = "stat-row";
 
-  const labelEl = document.createElement("span");
-  labelEl.className = "stat-label";
-  labelEl.textContent = label;
-  row.appendChild(labelEl);
+  if (labelKey && isSelf) {
+    const labelInput = document.createElement("input");
+    labelInput.type = "text";
+    labelInput.maxLength = 6;
+    labelInput.className = "stat-label-input";
+    labelInput.placeholder = "---";
+    labelInput.value = sheet[labelKey];
+    labelInput.setAttribute("aria-label", "Nome do marcador");
+    labelInput.addEventListener("input", () => {
+      currentSession.sheet[labelKey] = labelInput.value.slice(0, 6);
+      scheduleSheetSave();
+    });
+    row.appendChild(labelInput);
+  } else {
+    const labelEl = document.createElement("span");
+    labelEl.className = "stat-label";
+    labelEl.textContent = labelKey ? (sheet[labelKey] || "--") : label;
+    if (labelKey && sheet[labelKey]) labelEl.title = sheet[labelKey];
+    row.appendChild(labelEl);
+  }
 
   const pair = document.createElement("div");
   pair.className = "stat-pair";
@@ -717,7 +742,9 @@ function renderUsers(users) {
     stats.append(
       buildStatRow("PV", "pvCur", "pvMax", sheet, isSelf),
       buildStatRow("PM", "pmCur", "pmMax", sheet, isSelf),
-      buildStatRow("PE", "peCur", "peMax", sheet, isSelf)
+      buildStatRow("PE", "peCur", "peMax", sheet, isSelf),
+      buildStatRow("Extra 1", "c1Cur", "c1Max", sheet, isSelf, "c1Label"),
+      buildStatRow("Extra 2", "c2Cur", "c2Max", sheet, isSelf, "c2Label")
     );
 
     mainRow.append(avatar, stats);

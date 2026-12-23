@@ -38,6 +38,12 @@
               "pmMax": { ".validate": "newData.isString() && newData.val().length <= 8" },
               "peCur": { ".validate": "newData.isString() && newData.val().length <= 8" },
               "peMax": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "c1Label": { ".validate": "newData.isString() && newData.val().length <= 6" },
+              "c1Cur": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "c1Max": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "c2Label": { ".validate": "newData.isString() && newData.val().length <= 6" },
+              "c2Cur": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "c2Max": { ".validate": "newData.isString() && newData.val().length <= 8" },
               "note": { ".validate": "newData.isString() && newData.val().length <= 200" }
             }
           }
