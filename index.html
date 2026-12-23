@@ -200,8 +200,11 @@
               <span>Tokens</span>
               <span id="board-tokens-count" class="users-count">0</span>
             </div>
-            <button id="board-token-add-btn" type="button" class="btn btn-primary board-small-btn board-token-add" hidden>+ Token</button>
-            <ul id="board-tokens-list" class="board-side-list"></ul>
+            <div class="board-side-actions">
+              <button id="board-token-add-btn" type="button" class="btn btn-primary board-small-btn" hidden>+ Token</button>
+              <button id="board-folder-add-btn" type="button" class="btn btn-ghost board-small-btn" hidden>+ Pasta</button>
+            </div>
+            <div id="board-tokens-list" class="board-folders-wrap"></div>
           </aside>
         </div>
       </div>
@@ -406,8 +409,15 @@
             <select id="board-token-kind" class="notes-select">
               <option value="npc">NPC</option>
               <option value="player">Player</option>
+              <option value="prop">Prop</option>
             </select>
           </label>
+          <label class="field">
+            <span>Pasta</span>
+            <select id="board-token-folder" class="notes-select"></select>
+          </label>
+        </div>
+        <div class="board-form-row">
           <label class="field">
             <span>Dono</span>
             <select id="board-token-owner" class="notes-select"></select>

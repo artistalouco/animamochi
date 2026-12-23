@@ -161,6 +161,7 @@ export function createBoardController(getContext) {
   const zoomOutBtn = document.getElementById("board-zoom-out");
   const resetViewBtn = document.getElementById("board-reset-view");
   const tokenAddBtn = document.getElementById("board-token-add-btn");
+  const folderAddBtn = document.getElementById("board-folder-add-btn");
   const tokensListEl = document.getElementById("board-tokens-list");
   const tokensCountEl = document.getElementById("board-tokens-count");
 
@@ -188,6 +189,7 @@ export function createBoardController(getContext) {
   const tokenForm = document.getElementById("board-token-form");
   const tokenNameInput = document.getElementById("board-token-name");
   const tokenKindInput = document.getElementById("board-token-kind");
+  const tokenFolderInput = document.getElementById("board-token-folder");
   const tokenOwnerInput = document.getElementById("board-token-owner");
   const tokenColorInput = document.getElementById("board-token-color");
   const tokenUrlInput = document.getElementById("board-token-url");
@@ -204,10 +206,13 @@ export function createBoardController(getContext) {
   let activeMapId = null;
   let maps = {};
   let tokens = {};
+  let customFolders = {};
+  const collapsedFolders = new Set();
   let editingMapId = null;
   let editingTokenId = null;
   let selectedTokenId = null;
   let hoveredTokenId = null;
+  let copiedTokenTemplate = null;
 
   let camX = 0;
   let camY = 0;
@@ -225,7 +230,8 @@ export function createBoardController(getContext) {
   let localState = {
     activeMapId: null,
     maps: {},
-    tokens: {}
+    tokens: {},
+    folders: {}
   };
 
   function getActiveMap() {
@@ -379,12 +385,22 @@ export function createBoardController(getContext) {
     render();
   }
 
+  function getMapLibraryTokens() {
+    const map = getActiveMap();
+    if (!map) return [];
+    const { isGm } = getContext();
+    return Object.entries(tokens)
+      .filter(([, t]) => t && t.mapId === map.id && t.isClone !== true)
+      .filter(([, t]) => isGm || (t.visible !== false && t.onMap !== false))
+      .map(([id, t]) => ({ id, ...t }));
+  }
+
   function getVisibleMapTokens() {
     const map = getActiveMap();
     if (!map) return [];
     const { isGm } = getContext();
     return Object.entries(tokens)
-      .filter(([, t]) => t && t.mapId === map.id)
+      .filter(([, t]) => t && t.mapId === map.id && t.onMap !== false)
       .filter(([, t]) => isGm || t.visible !== false)
       .map(([id, t]) => ({ id, ...t }));
   }
@@ -395,6 +411,7 @@ export function createBoardController(getContext) {
         t &&
         id !== ignoreTokenId &&
         t.mapId === mapId &&
+        t.onMap !== false &&
         Number(t.q) === q &&
         Number(t.r) === r
     );
@@ -434,6 +451,22 @@ export function createBoardController(getContext) {
     return null;
   }
 
+  function traceTokenShape(kind, cx, cy, radius) {
+    ctx.beginPath();
+    if (kind === "npc") {
+      const s = radius * 0.92;
+      ctx.rect(cx - s, cy - s, s * 2, s * 2);
+    } else if (kind === "prop") {
+      const r = radius * 1.1;
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx + r * 0.95, cy + r * 0.78);
+      ctx.lineTo(cx - r * 0.95, cy + r * 0.78);
+      ctx.closePath();
+    } else {
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    }
+  }
+
   function drawToken(token, x, y, alphaOverride = 1, isIso = false) {
     const { isGm } = getContext();
     const hiddenForPlayers = token.visible === false;
@@ -469,32 +502,29 @@ export function createBoardController(getContext) {
       ctx.fill();
     }
 
-    ctx.beginPath();
-    ctx.arc(x, drawY, radius, 0, Math.PI * 2);
+    traceTokenShape(token.kind, x, drawY, radius);
     ctx.fillStyle = "#191614";
     ctx.fill();
 
     const img = loadImage(token.imageUrl);
     if (img) {
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(x, drawY, radius - 1.5, 0, Math.PI * 2);
+      traceTokenShape(token.kind, x, drawY, Math.max(4, radius - 1.5));
       ctx.clip();
-      const ratio = Math.max((radius * 2) / img.width, (radius * 2) / img.height);
+      const ratio = Math.max((radius * 2.2) / img.width, (radius * 2.2) / img.height);
       const dw = img.width * ratio;
       const dh = img.height * ratio;
       ctx.drawImage(img, x - dw / 2, drawY - dh / 2, dw, dh);
       ctx.restore();
     } else {
       ctx.fillStyle = borderColor;
-      ctx.font = `700 ${Math.round(radius * 0.68)}px system-ui, sans-serif`;
+      ctx.font = `700 ${Math.round(radius * 0.6)}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(getInitials(token.name), x, drawY + 1);
+      ctx.fillText(getInitials(token.name), x, token.kind === "prop" ? drawY + radius * 0.22 : drawY + 1);
     }
 
-    ctx.beginPath();
-    ctx.arc(x, drawY, radius, 0, Math.PI * 2);
+    traceTokenShape(token.kind, x, drawY, radius);
     ctx.lineWidth = token.id === selectedTokenId ? 3.5 : 2.5;
     ctx.strokeStyle = borderColor;
     ctx.stroke();
@@ -742,86 +772,243 @@ export function createBoardController(getContext) {
     }
   }
 
+  const DEFAULT_FOLDERS = [
+    { id: "npcs", name: "NPCs", builtin: true },
+    { id: "players", name: "Jogadores", builtin: true },
+    { id: "props", name: "Props", builtin: true }
+  ];
+
+  function getAllFolders() {
+    const extras = Object.entries(customFolders || {})
+      .filter(([, f]) => f && f.name)
+      .map(([id, f]) => ({
+        id,
+        name: String(f.name),
+        parentId: f.parentId ? String(f.parentId) : "",
+        builtin: false
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+    return [...DEFAULT_FOLDERS.map((f) => ({ ...f, parentId: "" })), ...extras];
+  }
+
+  function getFolderPathLabel(folder, allById) {
+    const parts = [folder.name];
+    let cur = folder.parentId ? allById.get(folder.parentId) : null;
+    let guard = 0;
+    while (cur && guard < 10) {
+      parts.unshift(cur.name);
+      cur = cur.parentId ? allById.get(cur.parentId) : null;
+      guard++;
+    }
+    return parts.join(" / ");
+  }
+
+  function promptCreateFolder(parentId = "") {
+    const label = parentId ? "Nome da subpasta (máx. 24 caracteres):" : "Nome da nova pasta (máx. 24 caracteres):";
+    const name = window.prompt(label, "");
+    if (!name) return;
+    const clean = name.trim().slice(0, 24);
+    if (!clean) return;
+    const { db } = getContext();
+    if (db) {
+      push(ref(db, getBoardPath("folders")), { name: clean, parentId }).catch(() => {});
+    } else {
+      const id = `fld_${Date.now()}`;
+      localState.folders[id] = { name: clean, parentId };
+      customFolders = localState.folders;
+      renderTokensList();
+    }
+  }
+
+  function countTokensRecursive(folderId, tokensByFolder, childrenByParent) {
+    let total = (tokensByFolder.get(folderId) || []).length;
+    for (const child of childrenByParent.get(folderId) || []) {
+      total += countTokensRecursive(child.id, tokensByFolder, childrenByParent);
+    }
+    return total;
+  }
+
+  function renderFolderNode(folder, tokensByFolder, childrenByParent, isGm) {
+    const wrap = document.createElement("div");
+    wrap.className = "board-folder";
+
+    const head = document.createElement("div");
+    head.className = "board-folder-head";
+
+    const isCollapsed = collapsedFolders.has(folder.id);
+    const totalCount = countTokensRecursive(folder.id, tokensByFolder, childrenByParent);
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "board-folder-toggle";
+    toggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
+
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "board-folder-label";
+    labelSpan.textContent = `${isCollapsed ? "📁" : "📂"} ${folder.name}`;
+
+    const countSpan = document.createElement("span");
+    countSpan.className = "board-folder-count";
+    countSpan.textContent = `(${totalCount})`;
+
+    toggleBtn.append(labelSpan, countSpan);
+    toggleBtn.addEventListener("click", () => {
+      if (collapsedFolders.has(folder.id)) collapsedFolders.delete(folder.id);
+      else collapsedFolders.add(folder.id);
+      renderTokensList();
+    });
+    head.appendChild(toggleBtn);
+
+    if (isGm) {
+      const addSubBtn = document.createElement("button");
+      addSubBtn.type = "button";
+      addSubBtn.className = "board-folder-mini-btn";
+      addSubBtn.textContent = "+";
+      addSubBtn.title = `Criar subpasta em "${folder.name}"`;
+      addSubBtn.addEventListener("click", () => promptCreateFolder(folder.id));
+      head.appendChild(addSubBtn);
+    }
+
+    if (isGm && !folder.builtin) {
+      const delFolderBtn = document.createElement("button");
+      delFolderBtn.type = "button";
+      delFolderBtn.className = "board-folder-mini-btn board-folder-del-btn";
+      delFolderBtn.textContent = "×";
+      delFolderBtn.title = `Remover pasta "${folder.name}"`;
+      delFolderBtn.addEventListener("click", () => {
+        const { db } = getContext();
+        if (db) {
+          remove(ref(db, getBoardPath(`folders/${folder.id}`))).catch(() => {});
+        } else {
+          delete localState.folders[folder.id];
+          customFolders = localState.folders;
+          renderTokensList();
+        }
+      });
+      head.appendChild(delFolderBtn);
+    }
+
+    const body = document.createElement("div");
+    body.className = isCollapsed ? "board-folder-children is-collapsed" : "board-folder-children";
+
+    const subFolders = childrenByParent.get(folder.id) || [];
+    for (const sub of subFolders) {
+      body.appendChild(renderFolderNode(sub, tokensByFolder, childrenByParent, isGm));
+    }
+
+    const items = tokensByFolder.get(folder.id) || [];
+    if (items.length > 0) {
+      const ul = document.createElement("ul");
+      ul.className = "board-folder-list";
+      for (const token of items) {
+        const li = document.createElement("li");
+        li.className = "board-tree-row";
+        const isOnMap = token.onMap !== false;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "board-tree-token";
+        if (token.id === selectedTokenId) btn.classList.add("is-selected");
+        if (token.visible === false && isGm) btn.classList.add("is-hidden-token");
+        if (!isOnMap) btn.classList.add("is-off-map");
+        btn.textContent = token.visible === false && isGm ? `🙈 ${token.name}` : token.name;
+        btn.title = isOnMap ? token.name : `${token.name} (fora do mapa)`;
+        btn.addEventListener("click", () => {
+          selectedTokenId = token.id;
+          const map = getActiveMap();
+          if (map && isOnMap) {
+            const orientation = map.orientation === "flat-top" ? "flat-top" : "pointy-top";
+            const pPos = axialToPixel(Number(token.q) || 0, Number(token.r) || 0, HEX_SIZE, orientation);
+            const wPos = planeToWorld(pPos.x, pPos.y, map);
+            camX = wPos.x;
+            camY = wPos.y;
+          }
+          renderTokensList();
+          render();
+        });
+        btn.addEventListener("contextmenu", (event) => {
+          event.preventDefault();
+          openContextMenu(token, event.clientX, event.clientY);
+        });
+        li.appendChild(btn);
+
+        if (isGm) {
+          const deployBtn = document.createElement("button");
+          deployBtn.type = "button";
+          deployBtn.className = isOnMap ? "board-token-deploy-btn is-on-map" : "board-token-deploy-btn";
+          deployBtn.textContent = isOnMap ? "−" : "+";
+          deployBtn.title = isOnMap ? "Recolher do mapa" : "Adicionar ao mapa";
+          deployBtn.addEventListener("click", () => {
+            const map = getActiveMap();
+            if (!map) return;
+            if (isOnMap) {
+              saveTokenPatch(token.id, { onMap: false });
+            } else {
+              const freeHex = findFreeHex(map);
+              saveTokenPatch(token.id, { onMap: true, q: freeHex.q, r: freeHex.r });
+            }
+          });
+          li.appendChild(deployBtn);
+        }
+
+        ul.appendChild(li);
+      }
+      body.appendChild(ul);
+    } else if (subFolders.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "board-tree-empty";
+      empty.textContent = "(vazia)";
+      body.appendChild(empty);
+    }
+
+    wrap.append(head, body);
+    return wrap;
+  }
+
+  function defaultFolderForKind(kind) {
+    if (kind === "player") return "players";
+    if (kind === "prop") return "props";
+    return "npcs";
+  }
+
+  function getTokenFolderId(token) {
+    const allIds = new Set(getAllFolders().map((f) => f.id));
+    if (token.folder && allIds.has(token.folder)) return token.folder;
+    return defaultFolderForKind(token.kind);
+  }
+
   function renderTokensList() {
     const { isGm } = getContext();
-    const list = getVisibleMapTokens().sort((a, b) => String(a.name).localeCompare(String(b.name), "pt-BR"));
+    const list = getMapLibraryTokens().sort((a, b) => String(a.name).localeCompare(String(b.name), "pt-BR"));
     tokensCountEl.textContent = String(list.length);
     tokenAddBtn.hidden = !isGm || !getActiveMap();
+    folderAddBtn.hidden = !isGm;
     tokensListEl.textContent = "";
 
-    if (!getActiveMap()) {
-      const empty = document.createElement("li");
-      empty.className = "handouts-empty";
-      empty.textContent = "Selecione um mapa.";
-      tokensListEl.appendChild(empty);
-      return;
-    }
+    const folders = getAllFolders();
+    const allIds = new Set(folders.map((f) => f.id));
+    const childrenByParent = new Map();
+    const rootFolders = [];
 
-    if (list.length === 0) {
-      const empty = document.createElement("li");
-      empty.className = "handouts-empty";
-      empty.textContent = isGm ? "Adicione tokens abaixo." : "Sem tokens no mapa.";
-      tokensListEl.appendChild(empty);
-      return;
-    }
-
-    for (const token of list) {
-      const li = document.createElement("li");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "board-list-btn board-token-row";
-      if (token.id === selectedTokenId) btn.classList.add("is-selected");
-      if (token.visible === false && isGm) btn.classList.add("is-hidden-token");
-
-      const thumb = document.createElement("span");
-      thumb.className = "board-token-thumb";
-      const safeColor = isValidHexColor(token.color) ? token.color : "#b87a4e";
-      thumb.style.backgroundColor = `${safeColor}26`;
-      thumb.style.color = safeColor;
-      const safeUrl = normalizeUrl(token.imageUrl);
-      if (safeUrl) {
-        const img = document.createElement("img");
-        img.className = "board-token-thumb-img";
-        img.src = safeUrl;
-        img.alt = "";
-        img.referrerPolicy = "no-referrer";
-        img.addEventListener("error", () => {
-          thumb.textContent = getInitials(token.name);
-        });
-        thumb.appendChild(img);
+    for (const f of folders) {
+      const pid = f.parentId && allIds.has(f.parentId) && f.parentId !== f.id ? f.parentId : "";
+      if (!pid) {
+        rootFolders.push(f);
       } else {
-        thumb.textContent = getInitials(token.name);
+        if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+        childrenByParent.get(pid).push(f);
       }
+    }
 
-      const label = document.createElement("span");
-      label.className = "board-token-name";
-      label.textContent = token.visible === false && isGm ? `🙈 ${token.name}` : token.name;
+    const tokensByFolder = new Map();
+    for (const token of list) {
+      const fid = getTokenFolderId(token);
+      if (!tokensByFolder.has(fid)) tokensByFolder.set(fid, []);
+      tokensByFolder.get(fid).push(token);
+    }
 
-      const kindTag = document.createElement("span");
-      kindTag.className = "board-token-kind";
-      kindTag.textContent = token.kind === "player" ? "PJ" : "NPC";
-
-      btn.append(thumb, label, kindTag);
-      btn.addEventListener("click", () => {
-        selectedTokenId = token.id;
-        const map = getActiveMap();
-        if (map) {
-          const orientation = map.orientation === "flat-top" ? "flat-top" : "pointy-top";
-          const pPos = axialToPixel(Number(token.q) || 0, Number(token.r) || 0, HEX_SIZE, orientation);
-          const wPos = planeToWorld(pPos.x, pPos.y, map);
-          camX = wPos.x;
-          camY = wPos.y;
-        }
-        renderTokensList();
-        render();
-      });
-      btn.addEventListener("contextmenu", (event) => {
-        event.preventDefault();
-        openContextMenu(token, event.clientX, event.clientY);
-      });
-
-      li.appendChild(btn);
-      tokensListEl.appendChild(li);
+    for (const root of rootFolders) {
+      tokensListEl.appendChild(renderFolderNode(root, tokensByFolder, childrenByParent, isGm));
     }
   }
 
@@ -835,6 +1022,41 @@ export function createBoardController(getContext) {
     if (idx >= 0) current.splice(idx, 1);
     else current.push(statusId);
     saveTokenPatch(token.id, { statuses: current });
+  }
+
+  async function duplicateToken(sourceToken) {
+    const map = getActiveMap();
+    if (!map || !sourceToken) return;
+    const freeHex = findFreeHex(map);
+    const payload = {
+      mapId: map.id,
+      name: String(sourceToken.name || "Token").slice(0, 32),
+      kind: sourceToken.kind === "player" || sourceToken.kind === "prop" ? sourceToken.kind : "npc",
+      folder: getTokenFolderId(sourceToken),
+      ownerId: sourceToken.ownerId || "",
+      color: isValidHexColor(sourceToken.color) ? sourceToken.color : "#b87a4e",
+      imageUrl: normalizeUrl(sourceToken.imageUrl) || "",
+      q: freeHex.q,
+      r: freeHex.r,
+      onMap: true,
+      isClone: true,
+      visible: sourceToken.visible !== false,
+      elevation: clampElevation(sourceToken.elevation),
+      statuses: Array.isArray(sourceToken.statuses) ? [...sourceToken.statuses] : []
+    };
+    const { db } = getContext();
+    if (db) {
+      await push(ref(db, getBoardPath("tokens")), {
+        ...payload,
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+    } else {
+      const id = `tok_${Date.now()}`;
+      localState.tokens[id] = { ...payload, updatedAt: Date.now() };
+      tokens = localState.tokens;
+      renderTokensList();
+      render();
+    }
   }
 
   function openContextMenu(token, clientX, clientY) {
@@ -933,6 +1155,15 @@ export function createBoardController(getContext) {
     }
 
     if (isGm) {
+      const dupBtn = document.createElement("button");
+      dupBtn.type = "button";
+      dupBtn.className = "ctx-item";
+      dupBtn.textContent = "Duplicar no mapa";
+      dupBtn.addEventListener("click", () => {
+        closeContextMenu();
+        duplicateToken(token);
+      });
+
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.className = "ctx-item";
@@ -945,13 +1176,13 @@ export function createBoardController(getContext) {
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "ctx-item ctx-danger";
-      delBtn.textContent = "Remover token";
+      delBtn.textContent = token.isClone ? "Remover cópia do mapa" : "Remover token";
       delBtn.addEventListener("click", () => {
         closeContextMenu();
         deleteToken(token.id);
       });
 
-      ctxMenu.append(editBtn, delBtn);
+      ctxMenu.append(dupBtn, editBtn, delBtn);
     }
 
     ctxMenu.hidden = false;
@@ -1030,6 +1261,19 @@ export function createBoardController(getContext) {
     tokenOwnerInput.value = selectedOwnerId || "";
   }
 
+  function populateFolderOptions(selectedFolderId) {
+    tokenFolderInput.textContent = "";
+    const all = getAllFolders();
+    const byId = new Map(all.map((f) => [f.id, f]));
+    for (const f of all) {
+      const opt = document.createElement("option");
+      opt.value = f.id;
+      opt.textContent = getFolderPathLabel(f, byId);
+      tokenFolderInput.appendChild(opt);
+    }
+    tokenFolderInput.value = selectedFolderId || "npcs";
+  }
+
   function openTokenModal(existingToken = null) {
     tokenErrorEl.hidden = true;
     editingTokenId = existingToken ? existingToken.id : null;
@@ -1037,7 +1281,9 @@ export function createBoardController(getContext) {
     tokenDeleteBtn.hidden = !existingToken;
 
     tokenNameInput.value = existingToken?.name || "";
-    tokenKindInput.value = existingToken?.kind === "player" ? "player" : "npc";
+    const kind = existingToken?.kind === "player" || existingToken?.kind === "prop" ? existingToken.kind : "npc";
+    tokenKindInput.value = kind;
+    populateFolderOptions(existingToken ? getTokenFolderId(existingToken) : defaultFolderForKind(kind));
     populateOwnerOptions(existingToken?.ownerId || "");
     tokenColorInput.value = isValidHexColor(existingToken?.color) ? existingToken.color : "#b87a4e";
     tokenUrlInput.value = existingToken?.imageUrl || "";
@@ -1051,6 +1297,7 @@ export function createBoardController(getContext) {
     const prevMapId = activeMapId;
     maps = data?.maps || {};
     tokens = data?.tokens || {};
+    customFolders = data?.folders || {};
     activeMapId = data?.activeMapId && maps[data.activeMapId]
       ? data.activeMapId
       : Object.keys(maps)[0] || null;
@@ -1214,6 +1461,14 @@ export function createBoardController(getContext) {
     centerView();
   });
 
+  tokenKindInput.addEventListener("change", () => {
+    if (!editingTokenId) {
+      tokenFolderInput.value = defaultFolderForKind(tokenKindInput.value);
+    }
+  });
+
+  folderAddBtn.addEventListener("click", () => promptCreateFolder(""));
+
   tokenAddBtn.addEventListener("click", () => {
     if (!getActiveMap()) return;
     openTokenModal(null);
@@ -1237,7 +1492,8 @@ export function createBoardController(getContext) {
     if (!map) return;
 
     const name = tokenNameInput.value.trim().slice(0, 32);
-    const kind = tokenKindInput.value === "player" ? "player" : "npc";
+    const kind = tokenKindInput.value === "player" || tokenKindInput.value === "prop" ? tokenKindInput.value : "npc";
+    const folder = tokenFolderInput.value || defaultFolderForKind(kind);
     const ownerId = tokenOwnerInput.value || "";
     const color = isValidHexColor(tokenColorInput.value) ? tokenColorInput.value : "#b87a4e";
     const imageUrl = normalizeUrl(tokenUrlInput.value);
@@ -1261,6 +1517,7 @@ export function createBoardController(getContext) {
           await update(ref(db, getBoardPath(`tokens/${editingTokenId}`)), {
             name,
             kind,
+            folder,
             ownerId,
             color,
             imageUrl,
@@ -1274,11 +1531,13 @@ export function createBoardController(getContext) {
             mapId: map.id,
             name,
             kind,
+            folder,
             ownerId,
             color,
             imageUrl,
             q: freeHex.q,
             r: freeHex.r,
+            onMap: false,
             visible,
             statuses: [],
             updatedAt: serverTimestamp()
@@ -1297,11 +1556,13 @@ export function createBoardController(getContext) {
         mapId: map.id,
         name,
         kind,
+        folder,
         ownerId,
         color,
         imageUrl,
         q: freeHex.q,
         r: freeHex.r,
+        onMap: existing ? existing.onMap !== false : false,
         visible,
         statuses: existing?.statuses || [],
         updatedAt: Date.now()
@@ -1457,10 +1718,25 @@ export function createBoardController(getContext) {
     }
   });
   document.addEventListener("keydown", (event) => {
+    const active = document.activeElement;
+    const isTyping = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
+    const { isGm } = getContext();
+
     if (event.key === "Escape") {
       closeContextMenu();
       mapModal.hidden = true;
       tokenModal.hidden = true;
+      return;
+    }
+
+    if (isGm && !isTyping && (event.ctrlKey || event.metaKey)) {
+      const k = event.key.toLowerCase();
+      if (k === "c" && selectedTokenId && tokens[selectedTokenId]) {
+        copiedTokenTemplate = { ...tokens[selectedTokenId] };
+      } else if (k === "v" && copiedTokenTemplate) {
+        event.preventDefault();
+        duplicateToken(copiedTokenTemplate);
+      }
     }
   });
 

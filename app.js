@@ -1036,7 +1036,7 @@ function buildLogPlainText(log) {
     ""
   ];
   const entries = Array.isArray(log.entries) ? log.entries : [];
-  lines.push(entries.map((e) => formatLogEntryLine(e)).join(" | "));
+  lines.push(entries.map((e) => formatLogEntryLine(e)).join("\n"));
   return lines.join("\n");
 }
 
@@ -1119,46 +1119,40 @@ function renderLogViewer() {
   dateEl.textContent = formatFullDate(log.savedAt);
   logDiaryPage.appendChild(dateEl);
 
-  const body = document.createElement("p");
+  const body = document.createElement("div");
   body.className = "log-diary-text";
 
-  entries.forEach((msg, idx) => {
-    if (idx > 0) {
-      const sep = document.createElement("span");
-      sep.className = "log-diary-sep";
-      sep.textContent = "  •  ";
-      body.appendChild(sep);
-    }
-    const span = document.createElement("span");
-    span.className = "log-diary-entry";
+  entries.forEach((msg) => {
+    const line = document.createElement("div");
+    line.className = "log-diary-entry";
 
     const timeEl = document.createElement("span");
     timeEl.className = "log-diary-time";
     timeEl.textContent = `${formatTime(msg.timestamp)} `;
-    span.appendChild(timeEl);
+    line.appendChild(timeEl);
 
     const authorEl = document.createElement("span");
     authorEl.className = "log-diary-author";
     authorEl.textContent = msg.type === "me" ? `${msg.author} ` : `${msg.author}: `;
-    span.appendChild(authorEl);
+    line.appendChild(authorEl);
 
     if (msg.type === "me") {
       const em = document.createElement("em");
       em.textContent = String(msg.text || "");
-      span.appendChild(em);
+      line.appendChild(em);
     } else if (msg.type === "roll" || msg.type === "gmroll") {
       const tag = msg.type === "gmroll" ? "[Secreta] " : "";
       const reason = msg.reason ? ` (${msg.reason})` : "";
       const vals = (msg.rolls || []).map((r) => (r.sign < 0 ? `-${r.value}` : String(r.value)));
       for (const mod of extractModifiers(msg.formula)) vals.push(mod);
-      span.appendChild(
+      line.appendChild(
         document.createTextNode(`${tag}${msg.formula} = ${msg.total} (${vals.join(",")})${reason}`)
       );
     } else {
-      span.appendChild(document.createTextNode(String(msg.text || "")));
+      line.appendChild(document.createTextNode(String(msg.text || "")));
     }
 
-    body.appendChild(span);
+    body.appendChild(line);
   });
 
   logDiaryPage.appendChild(body);
@@ -1191,30 +1185,31 @@ function buildLogHtmlDocument(log) {
       const t = escapeHtml(formatTime(msg.timestamp));
       const a = escapeHtml(msg.author || "?");
       if (msg.type === "me") {
-        return `<span><small>${t}</small> <strong>${a}</strong> <em>${escapeHtml(msg.text)}</em></span>`;
+        return `<div class="entry"><small>${t}</small> <strong>${a}</strong> <em>${escapeHtml(msg.text)}</em></div>`;
       }
       if (msg.type === "roll" || msg.type === "gmroll") {
         const tag = msg.type === "gmroll" ? "[Secreta] " : "";
         const reason = msg.reason ? ` (${escapeHtml(msg.reason)})` : "";
         const vals = (msg.rolls || []).map((r) => (r.sign < 0 ? `-${r.value}` : String(r.value)));
         for (const mod of extractModifiers(msg.formula)) vals.push(mod);
-        return `<span><small>${t}</small> <strong>${a}:</strong> ${tag}${escapeHtml(msg.formula)} = <strong>${escapeHtml(msg.total)}</strong> (${escapeHtml(vals.join(","))})${reason}</span>`;
+        return `<div class="entry"><small>${t}</small> <strong>${a}:</strong> ${tag}${escapeHtml(msg.formula)} = <strong>${escapeHtml(msg.total)}</strong> (${escapeHtml(vals.join(","))})${reason}</div>`;
       }
-      return `<span><small>${t}</small> <strong>${a}:</strong> ${escapeHtml(msg.text)}</span>`;
+      return `<div class="entry"><small>${t}</small> <strong>${a}:</strong> ${escapeHtml(msg.text)}</div>`;
     })
-    .join(" &bull; ");
+    .join("\n");
 
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${escapeHtml(log.title)}</title>
 <style>
-  body { background: #f1e8d6; color: #3b2a1a; font-family: Georgia, serif; padding: 28px; line-height: 1.4; font-size: 11pt; }
+  body { background: #f1e8d6; color: #3b2a1a; font-family: Georgia, serif; padding: 28px; line-height: 1.38; font-size: 10.5pt; }
   h1 { margin: 0 0 4px; font-size: 18pt; color: #2c1e12; }
   .date { margin: 0 0 14px; font-size: 9pt; color: #6b523b; }
+  .entry { margin: 0 0 3px; white-space: pre-wrap; }
   small { color: #7c6047; font-family: monospace; font-size: 8.5pt; }
   @media print { body { padding: 14mm; } }
 </style></head><body>
 <h1>${escapeHtml(log.title)}</h1>
 <p class="date">${escapeHtml(formatFullDate(log.savedAt))}</p>
-<p>${joined}</p>
+${joined}
 </body></html>`;
 }
 
@@ -1483,17 +1478,25 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
   });
 
   const logsRef = ref(database, `rooms/${roomKey}/logs`);
-  unsubscribeLogs = onValue(logsRef, (snapshot) => {
-    const data = snapshot.val() || {};
-    roomLogs = Object.entries(data)
-      .map(([id, value]) => ({ id, ...value }))
-      .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
-    if (!selectedLogId || !roomLogs.some((l) => l.id === selectedLogId)) {
-      selectedLogId = roomLogs[0]?.id || null;
+  unsubscribeLogs = onValue(
+    logsRef,
+    (snapshot) => {
+      const data = snapshot.val() || {};
+      roomLogs = Object.entries(data)
+        .map(([id, value]) => ({ id, ...value }))
+        .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+      if (!selectedLogId || !roomLogs.some((l) => l.id === selectedLogId)) {
+        selectedLogId = roomLogs[0]?.id || null;
+      }
+      renderLogList();
+      renderLogViewer();
+    },
+    (err) => {
+      console.warn("Erro ao ler logs:", err);
+      logErrorEl.textContent = "Sem permissão para ler os logs. Publique o database.rules.json atualizado.";
+      logErrorEl.hidden = false;
     }
-    renderLogList();
-    renderLogViewer();
-  });
+  );
 
   const messagesRef = ref(database, `rooms/${roomKey}/messages`);
   const recentQuery = query(messagesRef, limitToLast(MESSAGE_LIMIT));
@@ -1983,12 +1986,26 @@ pinClearBtn.addEventListener("click", async () => {
   showToast("Pin removido");
 });
 
-logBtn.addEventListener("click", () => {
+logBtn.addEventListener("click", async () => {
   logErrorEl.hidden = true;
   logSaveForm.hidden = !currentSession?.isGm;
+  logModal.hidden = false;
+  if (db && currentSession) {
+    try {
+      const snap = await get(ref(db, `rooms/${currentSession.roomKey}/logs`));
+      const data = snap.val() || {};
+      roomLogs = Object.entries(data)
+        .map(([id, value]) => ({ id, ...value }))
+        .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+      if (!selectedLogId || !roomLogs.some((l) => l.id === selectedLogId)) {
+        selectedLogId = roomLogs[0]?.id || null;
+      }
+    } catch (err) {
+      console.warn("Erro ao atualizar logs:", err);
+    }
+  }
   renderLogList();
   renderLogViewer();
-  logModal.hidden = false;
 });
 
 logCloseBtn.addEventListener("click", () => {
@@ -2040,9 +2057,15 @@ logSaveForm.addEventListener("submit", async (event) => {
       });
       await remove(msgRef);
       selectedLogId = newLogRef.key;
+      roomLogs = [
+        { id: newLogRef.key, title, savedAt: Date.now(), entries },
+        ...roomLogs.filter((l) => l.id !== newLogRef.key)
+      ];
       messagesEl.textContent = "";
       lastGroup = null;
       logTitleInput.value = "";
+      renderLogList();
+      renderLogViewer();
       appendSystemMessage("Log salvo", [`Sessão "${title}" arquivada e chat limpo.`]);
       showToast("Log salvo");
     } catch {

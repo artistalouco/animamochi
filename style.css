@@ -472,6 +472,178 @@ code {
   margin: 0 10px 6px;
 }
 
+.board-folders-wrap {
+  padding: 0 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  font-family: "Courier New", Courier, monospace;
+}
+
+.board-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.board-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.board-folder-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 3px 4px;
+  background: transparent;
+  color: var(--text);
+  border: none;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-folder-toggle:hover {
+  background: #241f1b;
+}
+
+.board-folder-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-folder-count {
+  font-size: 0.7rem;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.board-folder-mini-btn {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 0.8rem;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+
+.board-folder-mini-btn:hover {
+  background: #241f1b;
+  color: var(--accent);
+}
+
+.board-folder-del-btn:hover {
+  background: rgba(212, 106, 106, 0.25);
+  color: #f2bebe;
+}
+
+.board-folder-children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 12px;
+}
+
+.board-folder-children.is-collapsed {
+  display: none;
+}
+
+.board-folder-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.board-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.board-tree-token {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  background: transparent;
+  color: var(--text);
+  border: none;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-tree-token.is-off-map {
+  color: var(--text-muted);
+}
+
+.board-token-deploy-btn {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+
+.board-token-deploy-btn:hover {
+  background: #241f1b;
+  color: var(--accent);
+}
+
+.board-token-deploy-btn.is-on-map {
+  color: var(--accent);
+}
+
+.board-tree-token:hover {
+  background: #241f1b;
+  color: #f0be96;
+}
+
+.board-tree-token.is-selected {
+  background: rgba(184, 122, 78, 0.24);
+  color: #f0be96;
+  font-weight: 700;
+}
+
+.board-tree-token.is-hidden-token {
+  opacity: 0.6;
+}
+
+.board-tree-empty {
+  font-family: "Courier New", Courier, monospace;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  padding: 1px 4px;
+}
+
 .board-side-list {
   list-style: none;
   margin: 0;
@@ -1776,7 +1948,8 @@ code {
 }
 
 .log-diary-entry {
-  display: inline;
+  display: block;
+  margin: 0 0 3px;
 }
 
 .log-diary-time {
@@ -1788,10 +1961,6 @@ code {
 .log-diary-author {
   font-weight: 700;
   color: #2c1e12;
-}
-
-.log-diary-sep {
-  color: #9e866c;
 }
 
 .log-diary-empty {
