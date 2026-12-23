@@ -24,7 +24,7 @@ const BOARD_HIDDEN_KEY = "mesarpg_board_hidden_v1";
 const GATE_STORAGE_KEY = "mesarpg_gate_ok_v1";
 const SITE_PASSWORD = "cds8";
 const BASE_TITLE = document.title;
-const MESSAGE_LIMIT = 50;
+const MESSAGE_LIMIT = 500;
 const MAX_ROOMS = 5;
 const PRESET_COLORS = [
   "#60a5fa",
