@@ -492,8 +492,22 @@ export function createBoardController(getContext) {
       .map(([id, t]) => ({ id, ...t }));
   }
 
+  function getTokenInstancesOnMap(templateToken, map = getActiveMap()) {
+    if (!templateToken || !map) return [];
+    const list = [];
+    if (templateToken.onMap !== false && templateToken.mapId === map.id) {
+      list.push(templateToken.id);
+    }
+    for (const [id, t] of Object.entries(tokens)) {
+      if (t && t.isClone === true && t.templateId === templateToken.id && t.mapId === map.id && t.onMap !== false) {
+        list.push(id);
+      }
+    }
+    return list;
+  }
+
   function isTokenOnActiveMap(token, map = getActiveMap()) {
-    return Boolean(token && map && token.onMap !== false && token.mapId === map.id);
+    return getTokenInstancesOnMap(token, map).length > 0;
   }
 
   function getVisibleMapTokens() {
@@ -1132,14 +1146,18 @@ export function createBoardController(getContext) {
         btn.textContent = token.visible === false && isGm ? `🙈 ${token.name}` : token.name;
         btn.title = isOnMap ? token.name : `${token.name} (fora do mapa atual)`;
         btn.addEventListener("click", () => {
-          selectedTokenId = token.id;
           const map = getActiveMap();
           if (map && isOnMap) {
+            const instIds = getTokenInstancesOnMap(token, map);
+            const targetToken = (instIds.length > 0 && tokens[instIds[0]]) ? { id: instIds[0], ...tokens[instIds[0]] } : token;
+            selectedTokenId = targetToken.id;
             const orientation = map.orientation === "flat-top" ? "flat-top" : "pointy-top";
-            const pPos = cellToPlane(Number(token.q) || 0, Number(token.r) || 0, map);
+            const pPos = cellToPlane(Number(targetToken.q) || 0, Number(targetToken.r) || 0, map);
             const wPos = planeToWorld(pPos.x, pPos.y, map);
             camX = wPos.x;
             camY = wPos.y;
+          } else {
+            selectedTokenId = token.id;
           }
           renderTokensList();
           render();
@@ -1160,10 +1178,17 @@ export function createBoardController(getContext) {
             const map = getActiveMap();
             if (!map) return;
             if (isOnMap) {
-              saveTokenPatch(token.id, { onMap: false });
+              const ids = getTokenInstancesOnMap(token, map);
+              for (const id of ids) {
+                const inst = tokens[id];
+                if (inst && inst.isClone) {
+                  deleteToken(id);
+                } else {
+                  saveTokenPatch(id, { onMap: false });
+                }
+              }
             } else {
-              const freeHex = findFreeHex(map);
-              saveTokenPatch(token.id, { mapId: map.id, onMap: true, q: freeHex.q, r: freeHex.r });
+              duplicateToken(token);
             }
           });
           li.appendChild(deployBtn);
@@ -1258,6 +1283,7 @@ export function createBoardController(getContext) {
       r: freeHex.r,
       onMap: true,
       isClone: true,
+      templateId: sourceToken.isClone ? (sourceToken.templateId || sourceToken.id) : sourceToken.id,
       visible: sourceToken.visible !== false,
       elevation: clampElevation(sourceToken.elevation),
       statuses: Array.isArray(sourceToken.statuses) ? [...sourceToken.statuses] : []
