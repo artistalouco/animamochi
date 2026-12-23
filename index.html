@@ -1,1 +1,154 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>MesaRPG — Chat & Dados</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <section id="gate-view" class="setup-view">
+    <div class="setup-card gate-card">
+      <form id="gate-form" class="setup-form" autocomplete="off">
+        <label class="field">
+          <span>Digite a senha</span>
+          <input id="gate-input" type="password" placeholder="Senha" autofocus required>
+        </label>
+        <div id="gate-error" class="alert alert-error" hidden></div>
+        <button type="submit" class="btn btn-primary">Entrar</button>
+      </form>
+    </div>
+  </section>
 
+  <section id="setup-view" class="setup-view" hidden>
+    <div class="setup-card">
+      <header class="setup-header">
+        <h1>MesaRPG</h1>
+        <p>Chat leve em tempo real com rolagem de dados.</p>
+      </header>
+
+      <div id="setup-error" class="alert alert-error" hidden></div>
+
+      <form id="setup-form" class="setup-form" autocomplete="off">
+        <label class="field">
+          <span>Nome da sala</span>
+          <input id="room-input" type="text" maxlength="40" placeholder="ex.: campanha-sexta" required>
+        </label>
+
+        <label class="field">
+          <span>Seu nome</span>
+          <input id="name-input" type="text" maxlength="32" placeholder="ex.: Alex" required>
+        </label>
+
+        <div class="field">
+          <span>Cor de destaque</span>
+          <div class="color-controls">
+            <div id="color-picker" class="color-picker" role="radiogroup" aria-label="Cores rápidas"></div>
+            <label class="custom-color-label" title="Abrir quadro de cores com matizes">
+              <input id="custom-color-input" type="color" value="#60a5fa" aria-label="Escolher qualquer cor">
+              <span id="custom-color-hex">#60a5fa</span>
+            </label>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Senha da sala <small>(opcional)</small></span>
+          <input id="password-input" type="password" maxlength="40" placeholder="Deixe vazio se a sala for aberta">
+        </label>
+
+        <label class="checkbox-field">
+          <input id="gm-input" type="checkbox">
+          <span>Sou Mestre (GM)</span>
+        </label>
+
+        <button type="submit" class="btn btn-primary">Entrar na sala</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="chat-view" class="chat-view" hidden>
+    <header class="chat-header">
+      <div class="room-info">
+        <h2 id="room-title">Sala</h2>
+        <span id="profile-badge" class="profile-badge"></span>
+      </div>
+      <div class="header-actions">
+        <button id="users-toggle-btn" type="button" class="btn btn-ghost users-toggle-btn" aria-expanded="false" aria-controls="users-panel">Jogadores</button>
+        <button id="copy-link-btn" type="button" class="btn btn-ghost" title="Copiar link da sala">Copiar link</button>
+        <button id="switch-btn" type="button" class="btn btn-ghost" title="Trocar perfil ou sala">Perfil</button>
+      </div>
+    </header>
+
+    <div id="config-banner" class="alert alert-warning banner" hidden>
+      Firebase não configurado. Edite o arquivo <code>config.js</code> com as credenciais do seu projeto.
+    </div>
+
+    <div class="chat-layout">
+      <main id="messages" class="messages" aria-live="polite"></main>
+
+      <aside id="users-panel" class="users-panel" aria-label="Jogadores na sala">
+        <div class="users-header">
+          <span>Na sala</span>
+          <span id="users-count" class="users-count">0</span>
+        </div>
+        <ul id="users-list" class="users-list"></ul>
+      </aside>
+    </div>
+
+    <footer class="chat-footer">
+      <div class="quick-bar" aria-label="Rolagens rápidas">
+        <div class="quick-dice">
+          <button type="button" class="chip" data-dice="2d10">2d10</button>
+          <button type="button" class="chip" data-dice="1d10">1d10</button>
+          <button type="button" class="chip" data-dice="1d20">1d20</button>
+          <button type="button" class="chip" data-dice="1d6">1d6</button>
+        </div>
+        <div class="mod-control" aria-label="Modificador rápido">
+          <button id="mod-dec" type="button" class="mod-btn" aria-label="Diminuir modificador">-</button>
+          <input id="mod-input" type="number" min="-5" max="10" value="0" aria-label="Modificador">
+          <button id="mod-inc" type="button" class="mod-btn" aria-label="Aumentar modificador">+</button>
+        </div>
+      </div>
+
+      <form id="message-form" class="message-form" autocomplete="off">
+        <input
+          id="message-input"
+          type="text"
+          maxlength="500"
+          placeholder="Mensagem, /d fala, /me ação, /r 2d10+3 ou /help"
+          enterkeyhint="send"
+        >
+        <button type="submit" class="btn btn-send">Enviar</button>
+      </form>
+    </footer>
+  </section>
+
+  <div id="avatar-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="avatar-modal-title">
+      <div class="modal-header">
+        <h3 id="avatar-modal-title">Imagem do perfil</h3>
+        <button id="avatar-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <div class="avatar-preview-box">
+        <img id="avatar-preview-img" class="avatar-preview-img" alt="Prévia 150x150" hidden>
+        <span id="avatar-preview-fallback" class="avatar-preview-fallback">?</span>
+      </div>
+      <form id="avatar-form" class="avatar-form" autocomplete="off">
+        <label class="field">
+          <span>Link da imagem (http:// ou https://)</span>
+          <input id="avatar-url-input" type="text" maxlength="500" placeholder="https://exemplo.com/imagem.png">
+        </label>
+        <div id="avatar-error" class="alert alert-error" hidden></div>
+        <div class="modal-actions">
+          <button id="avatar-remove-btn" type="button" class="btn btn-ghost">Remover</button>
+          <button type="submit" class="btn btn-primary">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$roomId": {
+        "users": {
+          ".read": true,
+          "$userId": {
+            ".write": true,
+            ".validate": "!newData.exists() || newData.hasChildren(['name', 'color', 'isGm', 'joinedAt'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 32"
+            },
+            "color": {
+              ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+            },
+            "isGm": {
+              ".validate": "newData.isBoolean()"
+            },
+            "joinedAt": {
+              ".validate": "newData.val() === now"
+            },
+            "avatarUrl": {
+              ".validate": "newData.isString() && newData.val().length <= 500 && (newData.val() === '' || newData.val().matches(/^https?:\\/\\//))"
+            },
+            "sheet": {
+              "pvCur": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "pvMax": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "pmCur": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "pmMax": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "peCur": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "peMax": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "note": { ".validate": "newData.isString() && newData.val().length <= 200" }
+            }
+          }
+        },
+        "messages": {
+          ".read": true,
+          ".indexOn": ["timestamp"],
+          "$msgId": {
+            ".write": "!data.exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['type', 'author', 'authorId', 'color', 'isGm', 'timestamp'])",
+            "type": {
+              ".validate": "newData.isString() && (newData.val() === 'chat' || newData.val() === 'me' || newData.val() === 'roll' || newData.val() === 'gmroll')"
+            },
+            "author": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 32"
+            },
+            "authorId": {
+              ".validate": "newData.isString() && newData.val().length >= 8 && newData.val().length <= 32"
+            },
+            "color": {
+              ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+            },
+            "isGm": {
+              ".validate": "newData.isBoolean()"
+            },
+            "timestamp": {
+              ".validate": "newData.val() === now"
+            },
+            "text": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 500"
+            },
+            "formula": {
+              ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 120"
+            },
+            "reason": {
+              ".validate": "newData.isString() && newData.val().length <= 120"
+            },
+            "total": {
+              ".validate": "newData.isNumber()"
+            },
+            "rolls": {
+              ".validate": "newData.hasChildren()"
+            }
+          }
+        }
+      }
+    }
+  }
+}
