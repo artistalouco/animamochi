@@ -56,6 +56,11 @@
             ".validate": "!newData.exists() || (newData.hasChildren(['title', 'imageUrl', 'createdAt']) && newData.child('title').isString() && newData.child('title').val().length >= 1 && newData.child('title').val().length <= 40 && newData.child('imageUrl').isString() && newData.child('imageUrl').val().length <= 500 && newData.child('imageUrl').val().matches(/^https?:\\/\\//) && (!newData.child('description').exists() || (newData.child('description').isString() && newData.child('description').val().length <= 500)) && newData.child('createdAt').val() === now)"
           }
         },
+        "pin": {
+          ".read": true,
+          ".write": true,
+          ".validate": "!newData.exists() || (newData.hasChildren(['title', 'text', 'updatedAt']) && newData.child('title').isString() && newData.child('title').val().length <= 60 && newData.child('text').isString() && newData.child('text').val().length <= 2000 && newData.child('updatedAt').val() === now)"
+        },
         "messages": {
           ".read": true,
           ".indexOn": ["timestamp"],

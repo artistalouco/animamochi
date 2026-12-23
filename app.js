@@ -19,6 +19,7 @@ import { rollExpression } from "./dice.js";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
+const BOARD_HIDDEN_KEY = "mesarpg_board_hidden_v1";
 const GATE_STORAGE_KEY = "mesarpg_gate_ok_v1";
 const SITE_PASSWORD = "cds8";
 const BASE_TITLE = document.title;
@@ -57,6 +58,21 @@ const copyLinkBtn = document.getElementById("copy-link-btn");
 const switchBtn = document.getElementById("switch-btn");
 const notesBtn = document.getElementById("notes-btn");
 const notesPanel = document.getElementById("notes-panel");
+const boardToggleBtn = document.getElementById("board-toggle-btn");
+const workspaceBottom = document.getElementById("workspace-bottom");
+const pinBtn = document.getElementById("pin-btn");
+const pinDot = document.getElementById("pin-dot");
+const pinModal = document.getElementById("pin-modal");
+const pinEditToggleBtn = document.getElementById("pin-edit-toggle-btn");
+const pinCloseBtn = document.getElementById("pin-close-btn");
+const pinViewBody = document.getElementById("pin-view-body");
+const pinDisplayTitle = document.getElementById("pin-display-title");
+const pinDisplayText = document.getElementById("pin-display-text");
+const pinForm = document.getElementById("pin-form");
+const pinTitleInput = document.getElementById("pin-title-input");
+const pinTextInput = document.getElementById("pin-text-input");
+const pinError = document.getElementById("pin-error");
+const pinClearBtn = document.getElementById("pin-clear-btn");
 const notesFontSelect = document.getElementById("notes-font");
 const notesSizeSelect = document.getElementById("notes-size");
 const privateNotesEditor = document.getElementById("private-notes-editor");
@@ -105,9 +121,11 @@ let unsubscribeMessages = null;
 let unsubscribeUsers = null;
 let unsubscribeTyping = null;
 let unsubscribeHandouts = null;
+let unsubscribePin = null;
 let unsubscribeRoomsMeta = null;
 let knownRooms = [];
 let localHandouts = [];
+let currentPin = null;
 let currentUserRef = null;
 let currentTypingRef = null;
 let knownUsers = null;
@@ -835,6 +853,127 @@ function renderHandouts(items) {
   }
 }
 
+function appendFormattedInline(parent, text) {
+  const tokenRegex = /(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*]+\*)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    const token = match[0];
+    let el;
+    if (token.startsWith("**")) {
+      el = document.createElement("strong");
+      el.textContent = token.slice(2, -2);
+    } else if (token.startsWith("__")) {
+      el = document.createElement("u");
+      el.textContent = token.slice(2, -2);
+    } else if (token.startsWith("~~")) {
+      el = document.createElement("s");
+      el.textContent = token.slice(2, -2);
+    } else {
+      el = document.createElement("em");
+      el.textContent = token.slice(1, -1);
+    }
+    parent.appendChild(el);
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+function renderPinView() {
+  const hasPin = Boolean(currentPin && (currentPin.title || currentPin.text));
+  pinDot.hidden = !hasPin;
+  pinDisplayText.textContent = "";
+
+  if (!hasPin) {
+    pinDisplayTitle.textContent = "";
+    pinDisplayTitle.hidden = true;
+    const empty = document.createElement("div");
+    empty.className = "pin-empty";
+    empty.textContent = currentSession?.isGm
+      ? "Nenhuma mensagem fixada ainda. Clique em Editar para criar um anúncio."
+      : "Nenhuma mensagem fixada pelo Mestre.";
+    pinDisplayText.appendChild(empty);
+    return;
+  }
+
+  if (currentPin.title) {
+    pinDisplayTitle.textContent = currentPin.title;
+    pinDisplayTitle.hidden = false;
+  } else {
+    pinDisplayTitle.textContent = "";
+    pinDisplayTitle.hidden = true;
+  }
+
+  const lines = String(currentPin.text || "").split("\n");
+  let activeList = null;
+
+  for (const line of lines) {
+    const bulletMatch = line.match(/^\s*[-*]\s+(.*)$/);
+    if (bulletMatch) {
+      if (!activeList) {
+        activeList = document.createElement("ul");
+        pinDisplayText.appendChild(activeList);
+      }
+      const li = document.createElement("li");
+      appendFormattedInline(li, bulletMatch[1]);
+      activeList.appendChild(li);
+    } else {
+      activeList = null;
+      const p = document.createElement("p");
+      if (line === "") {
+        p.appendChild(document.createElement("br"));
+      } else {
+        appendFormattedInline(p, line);
+      }
+      pinDisplayText.appendChild(p);
+    }
+  }
+}
+
+function setPinEditMode(editing) {
+  pinError.hidden = true;
+  if (editing && currentSession?.isGm) {
+    pinTitleInput.value = currentPin?.title || "";
+    pinTextInput.value = currentPin?.text || "";
+    pinViewBody.hidden = true;
+    pinForm.hidden = false;
+    pinEditToggleBtn.textContent = "Ver";
+    pinTitleInput.focus();
+  } else {
+    pinViewBody.hidden = false;
+    pinForm.hidden = true;
+    pinEditToggleBtn.textContent = "Editar";
+  }
+}
+
+function applyPinFormatting(kind) {
+  const start = pinTextInput.selectionStart;
+  const end = pinTextInput.selectionEnd;
+  const value = pinTextInput.value;
+  const selected = value.slice(start, end);
+
+  let replacement = selected;
+  if (kind === "bold") replacement = `**${selected || "texto"}**`;
+  else if (kind === "italic") replacement = `*${selected || "texto"}*`;
+  else if (kind === "underline") replacement = `__${selected || "texto"}__`;
+  else if (kind === "strike") replacement = `~~${selected || "texto"}~~`;
+  else if (kind === "list") {
+    replacement = selected
+      ? selected.split("\n").map((l) => (l.startsWith("- ") ? l : `- ${l}`)).join("\n")
+      : "- item";
+  }
+
+  pinTextInput.value = value.slice(0, start) + replacement + value.slice(end);
+  pinTextInput.focus();
+  pinTextInput.selectionStart = start;
+  pinTextInput.selectionEnd = start + replacement.length;
+}
+
 function disconnectRoom() {
   clearTimeout(typingStopTimer);
   clearUnreadState(0);
@@ -858,6 +997,12 @@ function disconnectRoom() {
     unsubscribeHandouts();
     unsubscribeHandouts = null;
   }
+  if (typeof unsubscribePin === "function") {
+    unsubscribePin();
+    unsubscribePin = null;
+  }
+  currentPin = null;
+  pinDot.hidden = true;
   if (currentTypingRef) {
     remove(currentTypingRef).catch(() => {});
     currentTypingRef = null;
@@ -999,6 +1144,8 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
   roomTitle.textContent = roomSlug;
   profileBadge.textContent = isGm ? `${name} [GM]` : name;
   handoutAddOpenBtn.hidden = !isGm;
+  pinEditToggleBtn.hidden = !isGm;
+  renderPinView();
   setupView.hidden = true;
   chatView.hidden = false;
 
@@ -1058,6 +1205,12 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
 
     const list = Object.entries(data).map(([id, value]) => ({ id, ...value }));
     renderUsers(list);
+  });
+
+  const pinRef = ref(database, `rooms/${roomKey}/pin`);
+  unsubscribePin = onValue(pinRef, (snapshot) => {
+    currentPin = snapshot.val() || null;
+    renderPinView();
   });
 
   const handoutsRef = ref(database, `rooms/${roomKey}/handouts`);
@@ -1365,6 +1518,12 @@ notesBtn.addEventListener("click", () => {
   notesBtn.setAttribute("aria-expanded", String(!hidden));
 });
 
+boardToggleBtn.addEventListener("click", () => {
+  const hidden = workspaceBottom.classList.toggle("is-hidden");
+  boardToggleBtn.setAttribute("aria-expanded", String(!hidden));
+  localStorage.setItem(BOARD_HIDDEN_KEY, hidden ? "1" : "0");
+});
+
 notesFontSelect.addEventListener("change", () => {
   privateNotesEditor.focus();
   document.execCommand("fontName", false, notesFontSelect.value);
@@ -1468,11 +1627,90 @@ handoutAddForm.addEventListener("submit", async (event) => {
   showToast("Pista criada");
 });
 
+pinBtn.addEventListener("click", () => {
+  pinEditToggleBtn.hidden = !currentSession?.isGm;
+  renderPinView();
+  setPinEditMode(false);
+  pinModal.hidden = false;
+});
+
+pinEditToggleBtn.addEventListener("click", () => {
+  setPinEditMode(pinForm.hidden);
+});
+
+pinCloseBtn.addEventListener("click", () => {
+  pinModal.hidden = true;
+});
+
+pinModal.addEventListener("click", (event) => {
+  if (event.target === pinModal) pinModal.hidden = true;
+});
+
+document.querySelectorAll(".note-fmt-btn[data-pin-fmt]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applyPinFormatting(btn.dataset.pinFmt);
+  });
+});
+
+pinForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  pinError.hidden = true;
+  if (!currentSession?.isGm) return;
+
+  const title = pinTitleInput.value.trim().slice(0, 60);
+  const text = pinTextInput.value.trim().slice(0, 2000);
+
+  if (!title && !text) {
+    pinError.textContent = "Preencha um título ou texto para o Pin.";
+    pinError.hidden = false;
+    return;
+  }
+
+  if (db) {
+    try {
+      await set(ref(db, `rooms/${currentSession.roomKey}/pin`), {
+        title,
+        text,
+        updatedAt: serverTimestamp()
+      });
+    } catch {
+      pinError.textContent = "Não foi possível salvar o Pin. Verifique as regras do Firebase.";
+      pinError.hidden = false;
+      return;
+    }
+  } else {
+    currentPin = { title, text, updatedAt: Date.now() };
+    renderPinView();
+  }
+
+  setPinEditMode(false);
+  showToast("Pin atualizado");
+});
+
+pinClearBtn.addEventListener("click", async () => {
+  if (!currentSession?.isGm) return;
+  if (db) {
+    try {
+      await remove(ref(db, `rooms/${currentSession.roomKey}/pin`));
+    } catch {
+      pinError.textContent = "Não foi possível limpar o Pin. Verifique as regras do Firebase.";
+      pinError.hidden = false;
+      return;
+    }
+  } else {
+    currentPin = null;
+    renderPinView();
+  }
+  setPinEditMode(false);
+  showToast("Pin removido");
+});
+
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     handoutViewModal.hidden = true;
     handoutAddModal.hidden = true;
     avatarModal.hidden = true;
+    pinModal.hidden = true;
   }
 });
 
@@ -1528,6 +1766,10 @@ function init() {
   if (window.innerWidth < 1120) {
     handoutsPanel.classList.add("is-hidden");
     handoutsToggleBtn.setAttribute("aria-expanded", "false");
+  }
+  if (localStorage.getItem(BOARD_HIDDEN_KEY) === "1") {
+    workspaceBottom.classList.add("is-hidden");
+    boardToggleBtn.setAttribute("aria-expanded", "false");
   }
 
   if (sessionStorage.getItem(GATE_STORAGE_KEY) === "1") {

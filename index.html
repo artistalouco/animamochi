@@ -76,6 +76,8 @@
         <span id="profile-badge" class="profile-badge"></span>
       </div>
       <div class="header-actions">
+        <button id="pin-btn" type="button" class="btn btn-ghost pin-btn" title="Ver mensagem fixada pelo GM">Pin<span id="pin-dot" class="pin-dot" hidden></span></button>
+        <button id="board-toggle-btn" type="button" class="btn btn-ghost" aria-expanded="true" aria-controls="workspace-bottom" title="Mostrar ou ocultar o tabuleiro">Tabuleiro</button>
         <button id="handouts-toggle-btn" type="button" class="btn btn-ghost handouts-toggle-btn" aria-expanded="true" aria-controls="handouts-panel">Pistas</button>
         <button id="notes-btn" type="button" class="btn btn-ghost" aria-expanded="true" aria-controls="notes-panel" title="Mostrar ou ocultar suas anotações privadas">Notas</button>
         <button id="users-toggle-btn" type="button" class="btn btn-ghost users-toggle-btn" aria-expanded="false" aria-controls="users-panel">Jogadores</button>
@@ -89,49 +91,99 @@
     </div>
 
     <div class="chat-layout">
-      <aside id="handouts-panel" class="handouts-panel" aria-label="Pistas e imagens">
-        <div class="users-header">
-          <span>Pistas</span>
-          <span id="handouts-count" class="users-count">0</span>
-        </div>
-        <button id="handout-add-open-btn" type="button" class="btn btn-primary handout-add-btn" hidden>+ Adicionar</button>
-        <ul id="handouts-list" class="handouts-list"></ul>
-      </aside>
+      <div class="workspace-main">
+        <div class="workspace-top">
+          <aside id="handouts-panel" class="handouts-panel" aria-label="Pistas e imagens">
+            <div class="users-header">
+              <span>Pistas</span>
+              <span id="handouts-count" class="users-count">0</span>
+            </div>
+            <button id="handout-add-open-btn" type="button" class="btn btn-primary handout-add-btn" hidden>+ Adicionar</button>
+            <ul id="handouts-list" class="handouts-list"></ul>
+          </aside>
 
-      <main id="messages" class="messages" aria-live="polite"></main>
+          <div class="chat-column">
+            <main id="messages" class="messages" aria-live="polite"></main>
 
-      <aside id="notes-panel" class="notes-panel" aria-label="Anotações privadas">
-        <div class="users-header">
-          <span>Notas privadas</span>
-        </div>
-        <div class="notes-toolbar" role="toolbar" aria-label="Formatação de texto">
-          <select id="notes-font" class="notes-select" aria-label="Fonte" title="Fonte">
-            <option value="system-ui, sans-serif">Sans</option>
-            <option value="Georgia, serif">Serif</option>
-            <option value="ui-monospace, monospace">Mono</option>
-          </select>
-          <select id="notes-size" class="notes-select" aria-label="Tamanho" title="Tamanho">
-            <option value="2">P</option>
-            <option value="3" selected>M</option>
-            <option value="4">G</option>
-            <option value="5">GG</option>
-          </select>
-          <div class="notes-buttons">
-            <button type="button" class="note-fmt-btn" data-cmd="bold" title="Negrito"><strong>N</strong></button>
-            <button type="button" class="note-fmt-btn" data-cmd="italic" title="Itálico"><em>I</em></button>
-            <button type="button" class="note-fmt-btn" data-cmd="underline" title="Sublinhado"><u>S</u></button>
-            <button type="button" class="note-fmt-btn" data-cmd="strikeThrough" title="Tachado"><s>T</s></button>
-            <button type="button" class="note-fmt-btn" data-cmd="insertUnorderedList" title="Lista">•</button>
+            <footer class="chat-footer">
+              <div id="typing-indicator" class="typing-indicator" aria-live="polite"></div>
+
+              <div class="quick-bar" aria-label="Rolagens rápidas">
+                <div class="quick-dice">
+                  <button type="button" class="chip" data-dice="2d10">2d10</button>
+                  <button type="button" class="chip" data-dice="1d10">1d10</button>
+                  <button type="button" class="chip" data-dice="1d20">1d20</button>
+                  <button type="button" class="chip" data-dice="1d6">1d6</button>
+                </div>
+                <div class="mod-control" aria-label="Modificador rápido">
+                  <button id="mod-dec" type="button" class="mod-btn" aria-label="Diminuir modificador">-</button>
+                  <input id="mod-input" type="number" min="-5" max="10" value="0" aria-label="Modificador">
+                  <button id="mod-inc" type="button" class="mod-btn" aria-label="Aumentar modificador">+</button>
+                </div>
+              </div>
+
+              <form id="message-form" class="message-form" autocomplete="off">
+                <textarea
+                  id="message-input"
+                  rows="1"
+                  maxlength="500"
+                  placeholder="Mensagem, /d fala, /me ação, /r 2d10+3 ou /help (Shift+Enter para linha)"
+                ></textarea>
+                <button type="submit" class="btn btn-send">Enviar</button>
+              </form>
+            </footer>
           </div>
+
+          <aside id="notes-panel" class="notes-panel" aria-label="Anotações privadas">
+            <div class="users-header">
+              <span>Notas privadas</span>
+            </div>
+            <div class="notes-toolbar" role="toolbar" aria-label="Formatação de texto">
+              <select id="notes-font" class="notes-select" aria-label="Fonte" title="Fonte">
+                <option value="system-ui, sans-serif">Sans</option>
+                <option value="Georgia, serif">Serif</option>
+                <option value="ui-monospace, monospace">Mono</option>
+              </select>
+              <select id="notes-size" class="notes-select" aria-label="Tamanho" title="Tamanho">
+                <option value="2">P</option>
+                <option value="3" selected>M</option>
+                <option value="4">G</option>
+                <option value="5">GG</option>
+              </select>
+              <div class="notes-buttons">
+                <button type="button" class="note-fmt-btn" data-cmd="bold" title="Negrito"><strong>N</strong></button>
+                <button type="button" class="note-fmt-btn" data-cmd="italic" title="Itálico"><em>I</em></button>
+                <button type="button" class="note-fmt-btn" data-cmd="underline" title="Sublinhado"><u>S</u></button>
+                <button type="button" class="note-fmt-btn" data-cmd="strikeThrough" title="Tachado"><s>T</s></button>
+                <button type="button" class="note-fmt-btn" data-cmd="insertUnorderedList" title="Lista">•</button>
+              </div>
+            </div>
+            <div
+              id="private-notes-editor"
+              class="private-notes-editor"
+              contenteditable="true"
+              data-placeholder="Só você pode ver estas anotações..."
+              aria-label="Editor de anotações privadas"
+            ></div>
+          </aside>
         </div>
-        <div
-          id="private-notes-editor"
-          class="private-notes-editor"
-          contenteditable="true"
-          data-placeholder="Só você pode ver estas anotações..."
-          aria-label="Editor de anotações privadas"
-        ></div>
-      </aside>
+
+        <div id="workspace-bottom" class="workspace-bottom">
+          <aside class="future-vertical-panel" aria-label="Espaço futuro">
+            <div class="users-header">
+              <span>Em breve</span>
+            </div>
+            <div class="future-vertical-body">Espaço reservado na vertical para futuras ferramentas.</div>
+          </aside>
+
+          <section class="board-placeholder" aria-label="Tabuleiro em breve">
+            <div class="board-placeholder-content">
+              <span class="board-placeholder-title">Tabuleiro · Em breve</span>
+              <span class="board-placeholder-sub">Visão top-down · Grade hexagonal (8 direções)</span>
+            </div>
+          </section>
+        </div>
+      </div>
 
       <aside id="users-panel" class="users-panel" aria-label="Jogadores na sala">
         <div class="users-header">
@@ -141,34 +193,6 @@
         <ul id="users-list" class="users-list"></ul>
       </aside>
     </div>
-
-    <footer class="chat-footer">
-      <div id="typing-indicator" class="typing-indicator" aria-live="polite"></div>
-
-      <div class="quick-bar" aria-label="Rolagens rápidas">
-        <div class="quick-dice">
-          <button type="button" class="chip" data-dice="2d10">2d10</button>
-          <button type="button" class="chip" data-dice="1d10">1d10</button>
-          <button type="button" class="chip" data-dice="1d20">1d20</button>
-          <button type="button" class="chip" data-dice="1d6">1d6</button>
-        </div>
-        <div class="mod-control" aria-label="Modificador rápido">
-          <button id="mod-dec" type="button" class="mod-btn" aria-label="Diminuir modificador">-</button>
-          <input id="mod-input" type="number" min="-5" max="10" value="0" aria-label="Modificador">
-          <button id="mod-inc" type="button" class="mod-btn" aria-label="Aumentar modificador">+</button>
-        </div>
-      </div>
-
-      <form id="message-form" class="message-form" autocomplete="off">
-        <textarea
-          id="message-input"
-          rows="1"
-          maxlength="500"
-          placeholder="Mensagem, /d fala, /me ação, /r 2d10+3 ou /help (Shift+Enter para linha)"
-        ></textarea>
-        <button type="submit" class="btn btn-send">Enviar</button>
-      </form>
-    </footer>
   </section>
 
   <div id="avatar-modal" class="modal-backdrop" hidden>
@@ -232,6 +256,46 @@
         <img id="handout-view-img" class="handout-view-img" alt="">
       </div>
       <p id="handout-view-desc" class="handout-view-desc" hidden></p>
+    </div>
+  </div>
+
+  <div id="pin-modal" class="modal-backdrop" hidden>
+    <div class="modal-card pin-modal-card" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
+      <div class="modal-header">
+        <h3 id="pin-modal-title">Pin</h3>
+        <div class="pin-header-actions">
+          <button id="pin-edit-toggle-btn" type="button" class="btn btn-ghost" hidden>Editar</button>
+          <button id="pin-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+        </div>
+      </div>
+
+      <div id="pin-view-body" class="pin-view-body">
+        <div id="pin-display-title" class="pin-display-title"></div>
+        <div id="pin-display-text" class="pin-display-text"></div>
+      </div>
+
+      <form id="pin-form" class="avatar-form" autocomplete="off" hidden>
+        <label class="field">
+          <span>Título</span>
+          <input id="pin-title-input" type="text" maxlength="60" placeholder="ex.: Aviso da sessão">
+        </label>
+        <div class="field">
+          <span>Texto</span>
+          <div class="notes-buttons pin-fmt-bar" role="toolbar" aria-label="Formatação do Pin">
+            <button type="button" class="note-fmt-btn" data-pin-fmt="bold" title="Negrito"><strong>N</strong></button>
+            <button type="button" class="note-fmt-btn" data-pin-fmt="italic" title="Itálico"><em>I</em></button>
+            <button type="button" class="note-fmt-btn" data-pin-fmt="underline" title="Sublinhado"><u>S</u></button>
+            <button type="button" class="note-fmt-btn" data-pin-fmt="strike" title="Tachado"><s>T</s></button>
+            <button type="button" class="note-fmt-btn" data-pin-fmt="list" title="Lista">•</button>
+          </div>
+          <textarea id="pin-text-input" class="pin-text-input" rows="8" maxlength="2000" placeholder="Use **negrito**, *itálico*, __sublinhado__, ~~tachado~~ ou - lista"></textarea>
+        </div>
+        <div id="pin-error" class="alert alert-error" hidden></div>
+        <div class="modal-actions">
+          <button id="pin-clear-btn" type="button" class="btn btn-ghost">Limpar Pin</button>
+          <button type="submit" class="btn btn-primary">Salvar Pin</button>
+        </div>
+      </form>
     </div>
   </div>
 
