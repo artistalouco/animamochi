@@ -472,6 +472,11 @@ code {
   margin: 0 10px 6px;
 }
 
+.board-small-btn.is-active {
+  background: var(--accent);
+  color: #120d0a;
+}
+
 .board-folders-wrap {
   padding: 0 8px 10px;
   display: flex;

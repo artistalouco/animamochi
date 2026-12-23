@@ -154,6 +154,7 @@ export function createBoardController(getContext) {
   const mapsCountEl = document.getElementById("board-maps-count");
   const mapAddBtn = document.getElementById("board-map-add-btn");
   const mapEditBtn = document.getElementById("board-map-edit-btn");
+  const editTilesBtn = document.getElementById("board-edit-tiles-btn");
   const canvas = document.getElementById("board-canvas");
   const canvasWrap = document.getElementById("board-canvas-wrap");
   const emptyHintEl = document.getElementById("board-empty-hint");
@@ -230,6 +231,12 @@ export function createBoardController(getContext) {
   let draggingToken = null;
   let dragTargetHex = null;
   let dragTrail = [];
+
+  let isEditingTiles = false;
+  let isPaintingTiles = false;
+  let paintActionBlock = true;
+  let paintedKeysDirty = false;
+  let draftBlockedCells = null;
 
   let localState = {
     activeMapId: null,
@@ -508,6 +515,84 @@ export function createBoardController(getContext) {
     );
   }
 
+  function getBlockedCellsObj(map) {
+    if (!map) return {};
+    if (isPaintingTiles && draftBlockedCells) return draftBlockedCells;
+    return map.blockedCells && typeof map.blockedCells === "object" ? map.blockedCells : {};
+  }
+
+  function isCellBlocked(map, q, r) {
+    const obj = getBlockedCellsObj(map);
+    return Boolean(obj[`${q},${r}`]);
+  }
+
+  function getNeighbors(q, r, map) {
+    const dirs = isSquareGrid(map)
+      ? [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+      : [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+    return dirs.map(([dq, dr]) => ({ q: q + dq, r: r + dr }));
+  }
+
+  function findCellPath(origin, target, cellSet, map) {
+    const targetKey = `${target.q},${target.r}`;
+    if (!cellSet.has(targetKey) || isCellBlocked(map, target.q, target.r)) {
+      return null;
+    }
+    const startKey = `${origin.q},${origin.r}`;
+    if (startKey === targetKey) {
+      return [{ q: origin.q, r: origin.r }];
+    }
+
+    const queue = [{ q: origin.q, r: origin.r }];
+    const cameFrom = new Map();
+    cameFrom.set(startKey, null);
+
+    let head = 0;
+    while (head < queue.length) {
+      const current = queue[head++];
+      const curKey = `${current.q},${current.r}`;
+      if (curKey === targetKey) {
+        const path = [];
+        let node = current;
+        while (node) {
+          path.push(node);
+          node = cameFrom.get(`${node.q},${node.r}`);
+        }
+        path.reverse();
+        return path;
+      }
+
+      for (const next of getNeighbors(current.q, current.r, map)) {
+        const nextKey = `${next.q},${next.r}`;
+        if (!cellSet.has(nextKey) || cameFrom.has(nextKey)) continue;
+        if (isCellBlocked(map, next.q, next.r)) continue;
+        cameFrom.set(nextKey, current);
+        queue.push(next);
+      }
+    }
+
+    return null;
+  }
+
+  function commitBlockedCells(mapId, blockedObj) {
+    const cleaned = {};
+    for (const [k, v] of Object.entries(blockedObj || {})) {
+      if (v) cleaned[k] = true;
+    }
+    const { db } = getContext();
+    if (maps[mapId]) {
+      maps[mapId].blockedCells = Object.keys(cleaned).length > 0 ? cleaned : null;
+    }
+    if (db) {
+      set(
+        ref(db, getBoardPath(`maps/${mapId}/blockedCells`)),
+        Object.keys(cleaned).length > 0 ? cleaned : null
+      ).catch(() => {});
+    } else if (localState.maps[mapId]) {
+      localState.maps[mapId].blockedCells = Object.keys(cleaned).length > 0 ? cleaned : null;
+    }
+  }
+
   function findFreeHex(map) {
     const { cells, cols, rows, orientation } = getMapCells(map);
     const center = isSquareGrid(map)
@@ -515,7 +600,7 @@ export function createBoardController(getContext) {
       : offsetToAxial(Math.floor(cols / 2), Math.floor(rows / 2), orientation);
     const sorted = [...cells].sort((a, b) => cellDistance(center, a, map) - cellDistance(center, b, map));
     for (const cell of sorted) {
-      if (!isHexOccupied(map.id, cell.q, cell.r)) {
+      if (!isCellBlocked(map, cell.q, cell.r) && !isHexOccupied(map.id, cell.q, cell.r)) {
         return cell;
       }
     }
@@ -768,10 +853,22 @@ export function createBoardController(getContext) {
       ? Math.max(0, Math.min(1, Number(map.gridOpacity)))
       : 0.35;
 
+    const { isGm } = getContext();
+    if (isGm && isEditingTiles) {
+      ctx.fillStyle = "rgba(212, 106, 106, 0.28)";
+      for (const cell of cells) {
+        if (!isCellBlocked(map, cell.q, cell.r)) continue;
+        const pos = cellToPlane(cell.q, cell.r, map);
+        traceCellPath(pos.x, pos.y, 1, map);
+        ctx.fill();
+      }
+    }
+
     if (showGrid && opacity > 0) {
       ctx.strokeStyle = `rgba(232, 226, 220, ${opacity})`;
       ctx.lineWidth = 1;
       for (const cell of cells) {
+        if (isCellBlocked(map, cell.q, cell.r)) continue;
         const pos = cellToPlane(cell.q, cell.r, map);
         traceCellPath(pos.x, pos.y, 0, map);
         ctx.stroke();
@@ -822,11 +919,7 @@ export function createBoardController(getContext) {
       const destPos = planeToWorld(destPlane.x, destPlane.y, map);
       drawToken(draggingToken, destPos.x, destPos.y, 0.92, isIso);
 
-      const steps = cellDistance(
-        { q: Number(draggingToken.q) || 0, r: Number(draggingToken.r) || 0 },
-        dragTargetHex,
-        map
-      );
+      const steps = dragTrail.length > 0 ? dragTrail.length - 1 : 0;
       const distLabel = `${steps} · ${formatDistance(steps, map)}`;
       ctx.save();
       ctx.font = "700 12px ui-monospace, monospace";
@@ -853,6 +946,11 @@ export function createBoardController(getContext) {
     mapsCountEl.textContent = String(list.length);
     mapAddBtn.hidden = !isGm;
     mapEditBtn.hidden = !isGm || !getActiveMap();
+    editTilesBtn.hidden = !isGm || !getActiveMap();
+    if (!isGm || !getActiveMap()) {
+      isEditingTiles = false;
+      editTilesBtn.classList.remove("is-active");
+    }
     mapsListEl.textContent = "";
 
     if (list.length === 0) {
@@ -1437,6 +1535,7 @@ export function createBoardController(getContext) {
     const { db, isGm } = getContext();
     mapAddBtn.hidden = !isGm;
     tokenAddBtn.hidden = !isGm;
+    editTilesBtn.hidden = !isGm;
     if (!db) {
       syncFromSnapshot(localState);
       resizeCanvas();
@@ -1469,6 +1568,10 @@ export function createBoardController(getContext) {
     draggingToken = null;
     dragTargetHex = null;
     dragTrail = [];
+    isEditingTiles = false;
+    isPaintingTiles = false;
+    draftBlockedCells = null;
+    editTilesBtn.classList.remove("is-active");
     closeContextMenu();
   }
 
@@ -1480,6 +1583,13 @@ export function createBoardController(getContext) {
   mapEditBtn.addEventListener("click", () => {
     const map = getActiveMap();
     if (map) openMapModal(map);
+  });
+  editTilesBtn.addEventListener("click", () => {
+    if (!getActiveMap()) return;
+    isEditingTiles = !isEditingTiles;
+    editTilesBtn.classList.toggle("is-active", isEditingTiles);
+    canvas.style.cursor = isEditingTiles ? "crosshair" : "default";
+    render();
   });
   mapCloseBtn.addEventListener("click", () => {
     mapModal.hidden = true;
@@ -1715,6 +1825,24 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { orientation } = getMapCells(map);
 
+    if (event.button === 0 && isEditingTiles && getContext().isGm) {
+      const { cellSet } = getMapCells(map);
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      const key = `${cell.q},${cell.r}`;
+      if (cellSet.has(key)) {
+        isPaintingTiles = true;
+        paintedKeysDirty = true;
+        draftBlockedCells = { ...(map.blockedCells || {}) };
+        paintActionBlock = !draftBlockedCells[key];
+        if (paintActionBlock) draftBlockedCells[key] = true;
+        else delete draftBlockedCells[key];
+        canvas.setPointerCapture(event.pointerId);
+        render();
+      }
+      return;
+    }
+
     if (event.button === 1 || event.button === 0) {
       const token = event.button === 0 ? findTokenAtWorld(world.x, world.y, orientation, map) : null;
       if (token && canMoveToken(token)) {
@@ -1749,14 +1877,36 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { cellSet, orientation } = getMapCells(map);
 
+    if (isPaintingTiles && draftBlockedCells) {
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      const key = `${cell.q},${cell.r}`;
+      if (cellSet.has(key)) {
+        const currentlyBlocked = Boolean(draftBlockedCells[key]);
+        if (paintActionBlock && !currentlyBlocked) {
+          draftBlockedCells[key] = true;
+          paintedKeysDirty = true;
+          render();
+        } else if (!paintActionBlock && currentlyBlocked) {
+          delete draftBlockedCells[key];
+          paintedKeysDirty = true;
+          render();
+        }
+      }
+      return;
+    }
+
     if (draggingToken) {
       const plane = worldToPlane(world.x, world.y, map);
       const cell = planeToCell(plane.x, plane.y, map);
       if (cellSet.has(`${cell.q},${cell.r}`) && !isHexOccupied(map.id, cell.q, cell.r, draggingToken.id)) {
-        dragTargetHex = cell;
         const origin = { q: Number(draggingToken.q) || 0, r: Number(draggingToken.r) || 0 };
-        dragTrail = cellLine(origin, cell, map);
-        render();
+        const path = findCellPath(origin, cell, cellSet, map);
+        if (path) {
+          dragTargetHex = cell;
+          dragTrail = path;
+          render();
+        }
       }
       return;
     }
@@ -1781,11 +1931,26 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("pointerup", () => {
     const map = getActiveMap();
+    if (isPaintingTiles && map) {
+      const toCommit = draftBlockedCells;
+      isPaintingTiles = false;
+      draftBlockedCells = null;
+      if (paintedKeysDirty && toCommit) {
+        paintedKeysDirty = false;
+        commitBlockedCells(map.id, toCommit);
+      }
+      render();
+      return;
+    }
     if (draggingToken && dragTargetHex && map) {
       const moved =
         dragTargetHex.q !== (Number(draggingToken.q) || 0) ||
         dragTargetHex.r !== (Number(draggingToken.r) || 0);
-      if (moved && !isHexOccupied(map.id, dragTargetHex.q, dragTargetHex.r, draggingToken.id)) {
+      if (
+        moved &&
+        !isCellBlocked(map, dragTargetHex.q, dragTargetHex.r) &&
+        !isHexOccupied(map.id, dragTargetHex.q, dragTargetHex.r, draggingToken.id)
+      ) {
         saveTokenPatch(draggingToken.id, { q: dragTargetHex.q, r: dragTargetHex.r });
       }
     }
