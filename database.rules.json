@@ -80,11 +80,19 @@
             }
           }
         },
+        "logs": {
+          ".read": true,
+          "$logId": {
+            ".write": true,
+            ".validate": "!newData.exists() || (newData.hasChildren(['title', 'savedAt']) && newData.child('title').isString() && newData.child('title').val().length >= 1 && newData.child('title').val().length <= 60 && newData.child('savedAt').val() === now)"
+          }
+        },
         "messages": {
           ".read": true,
+          ".write": "!newData.exists()",
           ".indexOn": ["timestamp"],
           "$msgId": {
-            ".write": "!data.exists() && newData.exists()",
+            ".write": "!data.exists() || !newData.exists()",
             ".validate": "newData.hasChildren(['type', 'author', 'authorId', 'color', 'isGm', 'timestamp'])",
             "type": {
               ".validate": "newData.isString() && (newData.val() === 'chat' || newData.val() === 'me' || newData.val() === 'roll' || newData.val() === 'gmroll')"
