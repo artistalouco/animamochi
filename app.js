@@ -513,12 +513,6 @@ function appendMessage(msg, msgId = null) {
     const body = document.createElement("div");
     body.className = "msg-line msg-me";
     appendTextWithLinks(body, `${msg.author} ${msg.text}`);
-    if (msg.edited) {
-      const ed = document.createElement("span");
-      ed.className = "msg-edited-tag";
-      ed.textContent = "(editado)";
-      body.appendChild(ed);
-    }
     groupEl.appendChild(body);
     targetEl = body;
   } else if (msg.type === "roll" || msg.type === "gmroll") {
@@ -589,12 +583,6 @@ function appendMessage(msg, msgId = null) {
     const body = document.createElement("div");
     body.className = "msg-line";
     appendTextWithLinks(body, String(msg.text || ""));
-    if (msg.edited) {
-      const ed = document.createElement("span");
-      ed.className = "msg-edited-tag";
-      ed.textContent = "(editado)";
-      body.appendChild(ed);
-    }
     groupEl.appendChild(body);
     targetEl = body;
   }
@@ -1344,10 +1332,6 @@ function applyEditedMessage(msgId, msg) {
   } else {
     appendTextWithLinks(el, String(msg.text || ""));
   }
-  const ed = document.createElement("span");
-  ed.className = "msg-edited-tag";
-  ed.textContent = "(editado)";
-  el.appendChild(ed);
   if (lastOwnMessage && lastOwnMessage.id === msgId) {
     lastOwnMessage.text = String(msg.text || "");
   }
