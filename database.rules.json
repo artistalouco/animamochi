@@ -49,6 +49,13 @@
             ".validate": "!newData.exists() || (newData.hasChildren(['name', 'ts']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 32 && newData.child('ts').val() === now)"
           }
         },
+        "handouts": {
+          ".read": true,
+          "$handoutId": {
+            ".write": true,
+            ".validate": "!newData.exists() || (newData.hasChildren(['title', 'imageUrl', 'createdAt']) && newData.child('title').isString() && newData.child('title').val().length >= 1 && newData.child('title').val().length <= 40 && newData.child('imageUrl').isString() && newData.child('imageUrl').val().length <= 500 && newData.child('imageUrl').val().matches(/^https?:\\/\\//) && (!newData.child('description').exists() || (newData.child('description').isString() && newData.child('description').val().length <= 500)) && newData.child('createdAt').val() === now)"
+          }
+        },
         "messages": {
           ".read": true,
           ".indexOn": ["timestamp"],

@@ -60,6 +60,23 @@ const notesPanel = document.getElementById("notes-panel");
 const notesFontSelect = document.getElementById("notes-font");
 const notesSizeSelect = document.getElementById("notes-size");
 const privateNotesEditor = document.getElementById("private-notes-editor");
+const handoutsToggleBtn = document.getElementById("handouts-toggle-btn");
+const handoutsPanel = document.getElementById("handouts-panel");
+const handoutsCountEl = document.getElementById("handouts-count");
+const handoutsListEl = document.getElementById("handouts-list");
+const handoutAddOpenBtn = document.getElementById("handout-add-open-btn");
+const handoutAddModal = document.getElementById("handout-add-modal");
+const handoutAddCloseBtn = document.getElementById("handout-add-close-btn");
+const handoutAddForm = document.getElementById("handout-add-form");
+const handoutTitleInput = document.getElementById("handout-title-input");
+const handoutUrlInput = document.getElementById("handout-url-input");
+const handoutDescInput = document.getElementById("handout-desc-input");
+const handoutAddError = document.getElementById("handout-add-error");
+const handoutViewModal = document.getElementById("handout-view-modal");
+const handoutViewCloseBtn = document.getElementById("handout-view-close-btn");
+const handoutViewTitle = document.getElementById("handout-view-title");
+const handoutViewImg = document.getElementById("handout-view-img");
+const handoutViewDesc = document.getElementById("handout-view-desc");
 const usersToggleBtn = document.getElementById("users-toggle-btn");
 const usersPanel = document.getElementById("users-panel");
 const usersListEl = document.getElementById("users-list");
@@ -87,8 +104,10 @@ let db = null;
 let unsubscribeMessages = null;
 let unsubscribeUsers = null;
 let unsubscribeTyping = null;
+let unsubscribeHandouts = null;
 let unsubscribeRoomsMeta = null;
 let knownRooms = [];
+let localHandouts = [];
 let currentUserRef = null;
 let currentTypingRef = null;
 let knownUsers = null;
@@ -751,6 +770,71 @@ function autoResizeMessageInput() {
   messageInput.style.height = `${Math.min(messageInput.scrollHeight, 120)}px`;
 }
 
+function openHandoutView(item) {
+  const safeUrl = normalizeImageUrl(item.imageUrl);
+  if (!safeUrl) return;
+  handoutViewTitle.textContent = item.title || "Pista";
+  handoutViewImg.src = safeUrl;
+  handoutViewImg.alt = item.title || "Pista";
+  handoutViewImg.referrerPolicy = "no-referrer";
+  const desc = String(item.description || "").trim();
+  if (desc) {
+    handoutViewDesc.textContent = desc;
+    handoutViewDesc.hidden = false;
+  } else {
+    handoutViewDesc.textContent = "";
+    handoutViewDesc.hidden = true;
+  }
+  handoutViewModal.hidden = false;
+}
+
+function renderHandouts(items) {
+  handoutsCountEl.textContent = String(items.length);
+  handoutsListEl.textContent = "";
+
+  if (items.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "handouts-empty";
+    empty.textContent = currentSession?.isGm
+      ? "Nenhuma pista ainda."
+      : "Sem pistas no momento.";
+    handoutsListEl.appendChild(empty);
+    return;
+  }
+
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.className = "handout-item";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "handout-open-btn";
+    openBtn.textContent = item.title;
+    openBtn.title = item.title;
+    openBtn.addEventListener("click", () => openHandoutView(item));
+    li.appendChild(openBtn);
+
+    if (currentSession?.isGm) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "handout-del-btn";
+      delBtn.textContent = "×";
+      delBtn.title = `Remover "${item.title}"`;
+      delBtn.addEventListener("click", () => {
+        if (db) {
+          remove(ref(db, `rooms/${currentSession.roomKey}/handouts/${item.id}`)).catch(() => {});
+        } else {
+          localHandouts = localHandouts.filter((h) => h.id !== item.id);
+          renderHandouts(localHandouts);
+        }
+      });
+      li.appendChild(delBtn);
+    }
+
+    handoutsListEl.appendChild(li);
+  }
+}
+
 function disconnectRoom() {
   clearTimeout(typingStopTimer);
   clearUnreadState(0);
@@ -769,6 +853,10 @@ function disconnectRoom() {
   if (typeof unsubscribeTyping === "function") {
     unsubscribeTyping();
     unsubscribeTyping = null;
+  }
+  if (typeof unsubscribeHandouts === "function") {
+    unsubscribeHandouts();
+    unsubscribeHandouts = null;
   }
   if (currentTypingRef) {
     remove(currentTypingRef).catch(() => {});
@@ -910,11 +998,13 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
 
   roomTitle.textContent = roomSlug;
   profileBadge.textContent = isGm ? `${name} [GM]` : name;
+  handoutAddOpenBtn.hidden = !isGm;
   setupView.hidden = true;
   chatView.hidden = false;
 
   if (!database) {
     renderUsers([{ id: authorId, name, color, isGm, avatarUrl: safeAvatar, sheet: safeSheet }]);
+    renderHandouts(localHandouts);
     appendSystemMessage("Modo de demonstração local", [
       "Preencha o arquivo config.js com as credenciais do Firebase para sincronizar em tempo real.",
       "Você ainda pode testar /help, /r 2d10+3 e os botões rápidos abaixo."
@@ -968,6 +1058,15 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
 
     const list = Object.entries(data).map(([id, value]) => ({ id, ...value }));
     renderUsers(list);
+  });
+
+  const handoutsRef = ref(database, `rooms/${roomKey}/handouts`);
+  unsubscribeHandouts = onValue(handoutsRef, (snapshot) => {
+    const data = snapshot.val() || {};
+    const list = Object.entries(data)
+      .map(([id, value]) => ({ id, ...value }))
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    renderHandouts(list);
   });
 
   const messagesRef = ref(database, `rooms/${roomKey}/messages`);
@@ -1293,6 +1392,90 @@ privateNotesEditor.addEventListener("input", () => {
   localStorage.setItem(PRIVATE_NOTES_KEY, privateNotesEditor.innerHTML);
 });
 
+handoutsToggleBtn.addEventListener("click", () => {
+  const hidden = handoutsPanel.classList.toggle("is-hidden");
+  handoutsToggleBtn.setAttribute("aria-expanded", String(!hidden));
+});
+
+handoutAddOpenBtn.addEventListener("click", () => {
+  handoutAddError.hidden = true;
+  handoutAddForm.reset();
+  handoutAddModal.hidden = false;
+  handoutTitleInput.focus();
+});
+
+handoutAddCloseBtn.addEventListener("click", () => {
+  handoutAddModal.hidden = true;
+});
+
+handoutAddModal.addEventListener("click", (event) => {
+  if (event.target === handoutAddModal) handoutAddModal.hidden = true;
+});
+
+handoutViewCloseBtn.addEventListener("click", () => {
+  handoutViewModal.hidden = true;
+});
+
+handoutViewModal.addEventListener("click", (event) => {
+  if (event.target === handoutViewModal) handoutViewModal.hidden = true;
+});
+
+handoutAddForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  handoutAddError.hidden = true;
+  if (!currentSession?.isGm) return;
+
+  const title = handoutTitleInput.value.trim().slice(0, 40);
+  const imageUrl = normalizeImageUrl(handoutUrlInput.value);
+  const description = handoutDescInput.value.trim().slice(0, 500);
+
+  if (!title) {
+    handoutAddError.textContent = "Informe o nome do botão.";
+    handoutAddError.hidden = false;
+    return;
+  }
+  if (!imageUrl) {
+    handoutAddError.textContent = "Informe um link válido começando com http:// ou https://.";
+    handoutAddError.hidden = false;
+    return;
+  }
+
+  if (db) {
+    try {
+      await push(ref(db, `rooms/${currentSession.roomKey}/handouts`), {
+        title,
+        imageUrl,
+        description,
+        createdAt: serverTimestamp()
+      });
+    } catch {
+      handoutAddError.textContent = "Não foi possível salvar. Verifique as regras do Firebase.";
+      handoutAddError.hidden = false;
+      return;
+    }
+  } else {
+    localHandouts.push({
+      id: String(Date.now()),
+      title,
+      imageUrl,
+      description,
+      createdAt: Date.now()
+    });
+    renderHandouts(localHandouts);
+  }
+
+  handoutAddModal.hidden = true;
+  showToast("Pista criada");
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    handoutViewModal.hidden = true;
+    handoutAddModal.hidden = true;
+    avatarModal.hidden = true;
+  }
+});
+
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && unreadCount > 0) {
     clearUnreadState(2200);
@@ -1341,6 +1524,10 @@ function init() {
   if (window.innerWidth < 960) {
     notesPanel.classList.add("is-hidden");
     notesBtn.setAttribute("aria-expanded", "false");
+  }
+  if (window.innerWidth < 1120) {
+    handoutsPanel.classList.add("is-hidden");
+    handoutsToggleBtn.setAttribute("aria-expanded", "false");
   }
 
   if (sessionStorage.getItem(GATE_STORAGE_KEY) === "1") {

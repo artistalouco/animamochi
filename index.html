@@ -76,6 +76,7 @@
         <span id="profile-badge" class="profile-badge"></span>
       </div>
       <div class="header-actions">
+        <button id="handouts-toggle-btn" type="button" class="btn btn-ghost handouts-toggle-btn" aria-expanded="true" aria-controls="handouts-panel">Pistas</button>
         <button id="notes-btn" type="button" class="btn btn-ghost" aria-expanded="true" aria-controls="notes-panel" title="Mostrar ou ocultar suas anotações privadas">Notas</button>
         <button id="users-toggle-btn" type="button" class="btn btn-ghost users-toggle-btn" aria-expanded="false" aria-controls="users-panel">Jogadores</button>
         <button id="copy-link-btn" type="button" class="btn btn-ghost" title="Copiar link da sala">Copiar link</button>
@@ -88,6 +89,15 @@
     </div>
 
     <div class="chat-layout">
+      <aside id="handouts-panel" class="handouts-panel" aria-label="Pistas e imagens">
+        <div class="users-header">
+          <span>Pistas</span>
+          <span id="handouts-count" class="users-count">0</span>
+        </div>
+        <button id="handout-add-open-btn" type="button" class="btn btn-primary handout-add-btn" hidden>+ Adicionar</button>
+        <ul id="handouts-list" class="handouts-list"></ul>
+      </aside>
+
       <main id="messages" class="messages" aria-live="polite"></main>
 
       <aside id="notes-panel" class="notes-panel" aria-label="Anotações privadas">
@@ -182,6 +192,46 @@
           <button type="submit" class="btn btn-primary">Salvar</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="handout-add-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="handout-add-title">
+      <div class="modal-header">
+        <h3 id="handout-add-title">Nova pista / imagem</h3>
+        <button id="handout-add-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <form id="handout-add-form" class="avatar-form" autocomplete="off">
+        <label class="field">
+          <span>Nome do botão</span>
+          <input id="handout-title-input" type="text" maxlength="40" placeholder="ex.: Carta rasgada" required>
+        </label>
+        <label class="field">
+          <span>Link da imagem (http:// ou https://)</span>
+          <input id="handout-url-input" type="text" maxlength="500" placeholder="https://exemplo.com/imagem.png" required>
+        </label>
+        <label class="field">
+          <span>Descrição <small>(opcional)</small></span>
+          <textarea id="handout-desc-input" class="handout-desc-input" rows="3" maxlength="500" placeholder="Texto exibido abaixo da imagem..."></textarea>
+        </label>
+        <div id="handout-add-error" class="alert alert-error" hidden></div>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary">Criar botão</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="handout-view-modal" class="modal-backdrop" hidden>
+    <div class="modal-card handout-view-card" role="dialog" aria-modal="true" aria-labelledby="handout-view-title">
+      <div class="modal-header">
+        <h3 id="handout-view-title">Pista</h3>
+        <button id="handout-view-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <div class="handout-view-media">
+        <img id="handout-view-img" class="handout-view-img" alt="">
+      </div>
+      <p id="handout-view-desc" class="handout-view-desc" hidden></p>
     </div>
   </div>
 
