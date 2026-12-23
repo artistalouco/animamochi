@@ -1369,6 +1369,18 @@ export function createBoardController(getContext) {
       ctxMenu.appendChild(elevBox);
     }
 
+    if (isGm || canMove) {
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "ctx-item";
+      editBtn.textContent = "Editar token";
+      editBtn.addEventListener("click", () => {
+        closeContextMenu();
+        openTokenModal(token);
+      });
+      ctxMenu.appendChild(editBtn);
+    }
+
     if (isGm) {
       const dupBtn = document.createElement("button");
       dupBtn.type = "button";
@@ -1377,15 +1389,6 @@ export function createBoardController(getContext) {
       dupBtn.addEventListener("click", () => {
         closeContextMenu();
         duplicateToken(token);
-      });
-
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "ctx-item";
-      editBtn.textContent = "Editar token";
-      editBtn.addEventListener("click", () => {
-        closeContextMenu();
-        openTokenModal(token);
       });
 
       const delBtn = document.createElement("button");
@@ -1397,7 +1400,7 @@ export function createBoardController(getContext) {
         deleteToken(token.id);
       });
 
-      ctxMenu.append(dupBtn, editBtn, delBtn);
+      ctxMenu.append(dupBtn, delBtn);
     }
 
     ctxMenu.hidden = false;
@@ -1494,10 +1497,16 @@ export function createBoardController(getContext) {
   }
 
   function openTokenModal(existingToken = null) {
+    const { isGm } = getContext();
     tokenErrorEl.hidden = true;
     editingTokenId = existingToken ? existingToken.id : null;
     tokenModalTitle.textContent = existingToken ? "Editar token" : "Novo token";
-    tokenDeleteBtn.hidden = !existingToken;
+    tokenDeleteBtn.hidden = !existingToken || !isGm;
+
+    const ownerField = tokenOwnerInput.closest(".field");
+    if (ownerField) ownerField.hidden = !isGm;
+    const visField = tokenVisibleInput.closest("label");
+    if (visField) visField.hidden = !isGm;
 
     tokenNameInput.value = existingToken?.name || "";
     const kind = existingToken?.kind === "player" || existingToken?.kind === "prop" ? existingToken.kind : "npc";
@@ -1749,20 +1758,23 @@ export function createBoardController(getContext) {
       return;
     }
 
-    const { db } = getContext();
+    const { db, isGm } = getContext();
     if (db) {
       try {
         if (editingTokenId) {
-          await update(ref(db, getBoardPath(`tokens/${editingTokenId}`)), {
+          const patch = {
             name,
             kind,
             folder,
-            ownerId,
             color,
             imageUrl,
-            visible,
             updatedAt: serverTimestamp()
-          });
+          };
+          if (isGm) {
+            patch.ownerId = ownerId;
+            patch.visible = visible;
+          }
+          await update(ref(db, getBoardPath(`tokens/${editingTokenId}`)), patch);
         } else {
           const freeHex = findFreeHex(map);
           const newRef = push(ref(db, getBoardPath("tokens")));
@@ -1796,13 +1808,13 @@ export function createBoardController(getContext) {
         name,
         kind,
         folder,
-        ownerId,
+        ownerId: isGm ? ownerId : existing?.ownerId || "",
         color,
         imageUrl,
         q: freeHex.q,
         r: freeHex.r,
         onMap: existing ? existing.onMap !== false : false,
-        visible,
+        visible: isGm ? visible : existing?.visible !== false,
         statuses: existing?.statuses || [],
         updatedAt: Date.now()
       };
