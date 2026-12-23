@@ -170,12 +170,70 @@ let lastOwnMessage = null;
 const messageElements = new Map();
 let roomUsersList = [];
 
+async function executeTokenRoll({ tokenName, title, formula, costPm, costPe, costDc }) {
+  if (!currentSession) return;
+  if (isChatLocked && !currentSession.isGm) {
+    showToast("Chat bloqueado pelo Mestre");
+    return;
+  }
+
+  const result = rollExpression(formula);
+  if (result.error) {
+    appendSystemMessage("Rolagem inválida", [result.error]);
+    return;
+  }
+
+  const costParts = [];
+  let sheetChanged = false;
+
+  if (costPm > 0) {
+    const cur = Number(currentSession.sheet.pmCur) || 0;
+    currentSession.sheet.pmCur = String(cur - costPm);
+    costParts.push(`PM -${costPm}`);
+    sheetChanged = true;
+  }
+  if (costPe > 0) {
+    const cur = Number(currentSession.sheet.peCur) || 0;
+    currentSession.sheet.peCur = String(cur - costPe);
+    costParts.push(`PE -${costPe}`);
+    sheetChanged = true;
+  }
+  if (costDc > 0) {
+    const cur = Number(currentSession.sheet.c1Cur) || 0;
+    currentSession.sheet.c1Cur = String(cur - costDc);
+    costParts.push(`DC -${costDc}`);
+    sheetChanged = true;
+  }
+
+  if (sheetChanged) {
+    scheduleSheetSave();
+    renderUsers(
+      roomUsersList.map((u) =>
+        u.id === currentSession.authorId ? { ...u, sheet: currentSession.sheet } : u
+      )
+    );
+  }
+
+  const reasonBase = tokenName ? `${tokenName} — ${title}` : title;
+  const reasonText = costParts.length > 0 ? `${reasonBase} (${costParts.join(", ")})` : reasonBase;
+
+  await sendPayload({
+    type: "roll",
+    formula: result.formula,
+    reason: reasonText.slice(0, 120),
+    rolls: result.rolls,
+    total: result.total
+  });
+  scrollToBottom(true);
+}
+
 const boardController = createBoardController(() => ({
   db,
   roomKey: currentSession?.roomKey || "",
   isGm: Boolean(currentSession?.isGm),
   authorId: currentSession?.authorId || "",
-  users: roomUsersList
+  users: roomUsersList,
+  onExecuteTokenRoll: executeTokenRoll
 }));
 let currentUserRef = null;
 let currentTypingRef = null;
@@ -548,19 +606,30 @@ function appendMessage(msg, msgId = null) {
     breakdown.appendChild(document.createTextNode("("));
 
     const parts = [];
+    const dieNodes = [];
+    const modNodes = [];
+    const isFreshRoll = (msg.timestamp || Date.now()) >= roomEnteredAt;
+
     for (const r of msg.rolls || []) {
       const span = document.createElement("span");
-      if (r.value === r.sides) span.className = "die-max";
-      else if (r.value === 1) span.className = "die-min";
-      span.textContent = r.sign < 0 ? `-${r.value}` : String(r.value);
+      if (!isFreshRoll) {
+        if (r.value === r.sides) span.className = "die-max";
+        else if (r.value === 1) span.className = "die-min";
+        span.textContent = r.sign < 0 ? `-${r.value}` : String(r.value);
+      } else {
+        const fake = Math.floor(Math.random() * Math.max(2, Number(r.sides) || 10)) + 1;
+        span.textContent = r.sign < 0 ? `-${fake}` : String(fake);
+      }
       span.title = `d${r.sides}`;
       parts.push(span);
+      dieNodes.push({ span, data: r });
     }
     for (const mod of extractModifiers(msg.formula)) {
       const span = document.createElement("span");
-      span.className = "die-mod";
+      span.className = isFreshRoll ? "die-mod roll-mod-hidden" : "die-mod";
       span.textContent = mod;
       parts.push(span);
+      modNodes.push(span);
     }
 
     parts.forEach((node, index) => {
@@ -573,12 +642,47 @@ function appendMessage(msg, msgId = null) {
     info.appendChild(line);
 
     const totalBox = document.createElement("div");
-    totalBox.className = "roll-total-box";
-    totalBox.textContent = String(msg.total);
+    totalBox.className = isFreshRoll ? "roll-total-box is-pending" : "roll-total-box";
+    totalBox.textContent = isFreshRoll ? "?" : String(msg.total);
 
     card.append(info, totalBox);
     groupEl.appendChild(card);
     targetEl = card;
+
+    if (isFreshRoll) {
+      const spinTimer = setInterval(() => {
+        for (const item of dieNodes) {
+          const sides = Math.max(2, Number(item.data.sides) || 10);
+          const fake = Math.floor(Math.random() * sides) + 1;
+          item.span.textContent = item.data.sign < 0 ? `-${fake}` : String(fake);
+        }
+      }, 55);
+
+      setTimeout(() => {
+        clearInterval(spinTimer);
+        for (const item of dieNodes) {
+          const r = item.data;
+          item.span.textContent = r.sign < 0 ? `-${r.value}` : String(r.value);
+          if (r.value === r.sides) item.span.className = "die-max";
+          else if (r.value === 1) item.span.className = "die-min";
+        }
+
+        const revealDelay = modNodes.length > 0 ? 620 : 420;
+        if (modNodes.length > 0) {
+          setTimeout(() => {
+            for (const m of modNodes) {
+              m.classList.add("roll-mod-shown");
+            }
+          }, 160);
+        }
+
+        setTimeout(() => {
+          totalBox.classList.remove("is-pending");
+          totalBox.textContent = String(msg.total);
+          totalBox.classList.add("is-revealed");
+        }, revealDelay);
+      }, 750);
+    }
   } else {
     const body = document.createElement("div");
     body.className = "msg-line";

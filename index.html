@@ -195,8 +195,21 @@
               <span class="board-placeholder-sub">Aguardando o Mestre criar ou selecionar um mapa.</span>
             </div>
             <div class="board-top-controls">
+              <button id="board-combat-open-btn" type="button" class="board-ruler-btn" title="Gerar ou editar iniciativa do combate" hidden>Iniciativa</button>
               <button id="board-ruler-btn" type="button" class="board-ruler-btn" title="Medir distância do ponto A ao B arrastando">Régua</button>
             </div>
+            <button id="board-range-clear-btn" type="button" class="board-range-badge" hidden>Alcance ativo · ×</button>
+            <aside id="board-combat-panel" class="board-combat-panel" aria-label="Iniciativa e turno" hidden>
+              <div class="combat-header">
+                <span id="combat-round-label" class="combat-round">Rodada 1</span>
+                <div class="combat-header-actions">
+                  <button id="combat-prev-btn" type="button" class="combat-icon-btn" title="Turno anterior" hidden>↑</button>
+                  <button id="combat-next-btn" type="button" class="combat-icon-btn" title="Próximo turno" hidden>↓</button>
+                  <button id="combat-end-btn" type="button" class="combat-icon-btn combat-end-btn" title="Encerrar combate" hidden>×</button>
+                </div>
+              </div>
+              <ul id="combat-order-list" class="combat-order-list"></ul>
+            </aside>
             <div class="board-zoom-controls">
               <button id="board-zoom-in" type="button" class="board-zoom-btn" title="Aumentar zoom">+</button>
               <button id="board-zoom-out" type="button" class="board-zoom-btn" title="Diminuir zoom">−</button>
@@ -486,6 +499,76 @@
         <button id="board-info-close-btn" type="button" class="btn btn-ghost">Fechar</button>
       </div>
       <div id="board-info-text" class="board-info-text"></div>
+    </div>
+  </div>
+
+  <div id="board-combat-modal" class="modal-backdrop" hidden>
+    <div class="modal-card board-combat-modal-card" role="dialog" aria-modal="true" aria-labelledby="board-combat-modal-title">
+      <div class="modal-header">
+        <h3 id="board-combat-modal-title">Gerar combate</h3>
+        <button id="board-combat-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <div id="board-combat-setup-list" class="combat-setup-list"></div>
+      <div id="board-combat-error" class="alert alert-error" hidden></div>
+      <div class="modal-actions">
+        <button id="board-combat-start-btn" type="button" class="btn btn-primary">Iniciar combate</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="board-rolls-modal" class="modal-backdrop" hidden>
+    <div class="modal-card board-rolls-card" role="dialog" aria-modal="true" aria-labelledby="board-rolls-title">
+      <div class="modal-header">
+        <h3 id="board-rolls-title">Rolagens</h3>
+        <div class="pin-header-actions">
+          <button id="board-roll-new-btn" type="button" class="btn btn-primary board-small-btn">+ Nova</button>
+          <button id="board-rolls-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+        </div>
+      </div>
+      <div id="board-rolls-list" class="board-rolls-list"></div>
+    </div>
+  </div>
+
+  <div id="board-roll-edit-modal" class="modal-backdrop" hidden>
+    <div class="modal-card board-modal-card" role="dialog" aria-modal="true" aria-labelledby="board-roll-edit-title">
+      <div class="modal-header">
+        <h3 id="board-roll-edit-title">Nova rolagem</h3>
+        <button id="board-roll-edit-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <form id="board-roll-form" class="avatar-form" autocomplete="off">
+        <label class="field">
+          <span>Título</span>
+          <input id="board-roll-name" type="text" maxlength="40" placeholder="ex.: Golpe de espada" required>
+        </label>
+        <div class="board-form-row">
+          <label class="field">
+            <span>Dados + bônus</span>
+            <input id="board-roll-formula" type="text" maxlength="40" value="2d10" placeholder="ex.: 2d10+3" required>
+          </label>
+          <label class="field">
+            <span>Alcance (tiles)</span>
+            <input id="board-roll-range" type="number" min="0" max="40" value="1">
+          </label>
+        </div>
+        <div class="board-form-row">
+          <label class="field">
+            <span>Custo PM</span>
+            <input id="board-roll-pm" type="number" min="0" max="999" value="0">
+          </label>
+          <label class="field">
+            <span>Custo PE</span>
+            <input id="board-roll-pe" type="number" min="0" max="999" value="0">
+          </label>
+          <label class="field">
+            <span>Custo DC</span>
+            <input id="board-roll-dc" type="number" min="0" max="999" value="0">
+          </label>
+        </div>
+        <div id="board-roll-error" class="alert alert-error" hidden></div>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary">Salvar rolagem</button>
+        </div>
+      </form>
     </div>
   </div>
 

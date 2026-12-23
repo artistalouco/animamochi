@@ -159,6 +159,14 @@ export function createBoardController(getContext) {
   const canvasWrap = document.getElementById("board-canvas-wrap");
   const emptyHintEl = document.getElementById("board-empty-hint");
   const rulerBtn = document.getElementById("board-ruler-btn");
+  const rangeClearBtn = document.getElementById("board-range-clear-btn");
+  const combatOpenBtn = document.getElementById("board-combat-open-btn");
+  const combatPanel = document.getElementById("board-combat-panel");
+  const combatRoundLabel = document.getElementById("combat-round-label");
+  const combatPrevBtn = document.getElementById("combat-prev-btn");
+  const combatNextBtn = document.getElementById("combat-next-btn");
+  const combatEndBtn = document.getElementById("combat-end-btn");
+  const combatOrderList = document.getElementById("combat-order-list");
   const zoomInBtn = document.getElementById("board-zoom-in");
   const zoomOutBtn = document.getElementById("board-zoom-out");
   const resetViewBtn = document.getElementById("board-reset-view");
@@ -210,6 +218,30 @@ export function createBoardController(getContext) {
   const infoTextEl = document.getElementById("board-info-text");
   const infoCloseBtn = document.getElementById("board-info-close-btn");
 
+  const combatModal = document.getElementById("board-combat-modal");
+  const combatCloseBtn = document.getElementById("board-combat-close-btn");
+  const combatSetupList = document.getElementById("board-combat-setup-list");
+  const combatErrorEl = document.getElementById("board-combat-error");
+  const combatStartBtn = document.getElementById("board-combat-start-btn");
+
+  const rollsModal = document.getElementById("board-rolls-modal");
+  const rollsTitleEl = document.getElementById("board-rolls-title");
+  const rollNewBtn = document.getElementById("board-roll-new-btn");
+  const rollsCloseBtn = document.getElementById("board-rolls-close-btn");
+  const rollsListEl = document.getElementById("board-rolls-list");
+
+  const rollEditModal = document.getElementById("board-roll-edit-modal");
+  const rollEditTitleEl = document.getElementById("board-roll-edit-title");
+  const rollEditCloseBtn = document.getElementById("board-roll-edit-close-btn");
+  const rollForm = document.getElementById("board-roll-form");
+  const rollNameInput = document.getElementById("board-roll-name");
+  const rollFormulaInput = document.getElementById("board-roll-formula");
+  const rollRangeInput = document.getElementById("board-roll-range");
+  const rollPmInput = document.getElementById("board-roll-pm");
+  const rollPeInput = document.getElementById("board-roll-pe");
+  const rollDcInput = document.getElementById("board-roll-dc");
+  const rollErrorEl = document.getElementById("board-roll-error");
+
   const ctxMenu = document.getElementById("board-context-menu");
 
   const ctx = canvas.getContext("2d");
@@ -253,6 +285,12 @@ export function createBoardController(getContext) {
   let rulerOrigin = null;
   let rulerTarget = null;
   let rulerTrail = [];
+
+  let combatDraftItems = [];
+  let lastTurnSignature = "";
+  let activeRollsTokenId = null;
+  let editingRollId = null;
+  let rangePreview = null;
 
   let localState = {
     activeMapId: null,
@@ -686,6 +724,429 @@ export function createBoardController(getContext) {
     }
   }
 
+  function setRangePreview(token, rangeTiles) {
+    const map = getActiveMap();
+    const r = Math.max(0, Math.round(Number(rangeTiles) || 0));
+    if (!token || !map || r <= 0) {
+      rangePreview = null;
+      rangeClearBtn.hidden = true;
+      render();
+      return;
+    }
+    rangePreview = {
+      tokenId: token.id,
+      mapId: map.id,
+      range: r
+    };
+    rangeClearBtn.textContent = `Alcance: ${r} (${formatDistance(r, map)}) · ×`;
+    rangeClearBtn.hidden = false;
+    render();
+  }
+
+  function clearRangePreview() {
+    if (!rangePreview) return;
+    rangePreview = null;
+    rangeClearBtn.hidden = true;
+    render();
+  }
+
+  function getRollsArray(token) {
+    if (!token || !token.rolls || typeof token.rolls !== "object") return [];
+    return Object.entries(token.rolls)
+      .filter(([, r]) => r && r.title && r.formula)
+      .map(([id, r]) => ({ id, ...r }))
+      .sort((a, b) => String(a.title).localeCompare(String(b.title), "pt-BR"));
+  }
+
+  function formatRollCostsSummary(roll) {
+    const parts = [];
+    if (Number(roll.costPm) > 0) parts.push(`PM -${roll.costPm}`);
+    if (Number(roll.costPe) > 0) parts.push(`PE -${roll.costPe}`);
+    if (Number(roll.costDc) > 0) parts.push(`DC -${roll.costDc}`);
+    return parts.join(", ");
+  }
+
+  function renderRollsList() {
+    const token = activeRollsTokenId && tokens[activeRollsTokenId]
+      ? { id: activeRollsTokenId, ...tokens[activeRollsTokenId] }
+      : null;
+    rollsListEl.textContent = "";
+    if (!token) return;
+    rollsTitleEl.textContent = `Rolagens · ${token.name}`;
+
+    const list = getRollsArray(token);
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "handouts-empty";
+      empty.textContent = "Nenhuma rolagem salva neste token.";
+      rollsListEl.appendChild(empty);
+      return;
+    }
+
+    for (const r of list) {
+      const row = document.createElement("div");
+      row.className = "board-roll-item";
+
+      const meta = document.createElement("div");
+      meta.className = "board-roll-meta";
+
+      const title = document.createElement("span");
+      title.className = "board-roll-title";
+      title.textContent = r.title;
+      title.title = "Clique para editar";
+      title.addEventListener("click", () => openRollEditModal(r));
+
+      const details = [r.formula];
+      if (Number(r.range) > 0) details.push(`${r.range}t`);
+      const costStr = formatRollCostsSummary(r);
+      if (costStr) details.push(costStr);
+
+      const sub = document.createElement("span");
+      sub.className = "board-roll-sub";
+      sub.textContent = details.join(" · ");
+      meta.append(title, sub);
+
+      const actions = document.createElement("div");
+      actions.className = "board-roll-actions";
+
+      if (Number(r.range) > 0) {
+        const previewBtn = document.createElement("button");
+        previewBtn.type = "button";
+        previewBtn.className = "btn btn-ghost";
+        previewBtn.textContent = "Prever";
+        previewBtn.addEventListener("click", () => {
+          setRangePreview(token, r.range);
+          rollsModal.hidden = true;
+        });
+        actions.appendChild(previewBtn);
+      }
+
+      const rollBtn = document.createElement("button");
+      rollBtn.type = "button";
+      rollBtn.className = "btn btn-primary";
+      rollBtn.textContent = "Rolar";
+      rollBtn.addEventListener("click", () => {
+        clearRangePreview();
+        rollsModal.hidden = true;
+        const { onExecuteTokenRoll } = getContext();
+        if (typeof onExecuteTokenRoll === "function") {
+          onExecuteTokenRoll({
+            tokenName: token.name,
+            title: r.title,
+            formula: r.formula,
+            costPm: Math.max(0, Number(r.costPm) || 0),
+            costPe: Math.max(0, Number(r.costPe) || 0),
+            costDc: Math.max(0, Number(r.costDc) || 0)
+          });
+        }
+      });
+      actions.appendChild(rollBtn);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-ghost ctx-danger";
+      delBtn.textContent = "×";
+      delBtn.title = "Remover rolagem";
+      delBtn.addEventListener("click", () => {
+        const { db } = getContext();
+        if (db) {
+          remove(ref(db, getBoardPath(`tokens/${token.id}/rolls/${r.id}`))).catch(() => {});
+        } else if (localState.tokens[token.id]?.rolls) {
+          delete localState.tokens[token.id].rolls[r.id];
+          tokens = localState.tokens;
+          renderRollsList();
+        }
+      });
+      actions.appendChild(delBtn);
+
+      row.append(meta, actions);
+      rollsListEl.appendChild(row);
+    }
+  }
+
+  function openRollsModal(token) {
+    if (!token) return;
+    activeRollsTokenId = token.id;
+    renderRollsList();
+    rollsModal.hidden = false;
+  }
+
+  function openRollEditModal(existingRoll = null) {
+    rollErrorEl.hidden = true;
+    editingRollId = existingRoll ? existingRoll.id : null;
+    rollEditTitleEl.textContent = existingRoll ? "Editar rolagem" : "Nova rolagem";
+    rollNameInput.value = existingRoll?.title || "";
+    rollFormulaInput.value = existingRoll?.formula || "2d10";
+    rollRangeInput.value = String(existingRoll?.range ?? 1);
+    rollPmInput.value = String(existingRoll?.costPm ?? 0);
+    rollPeInput.value = String(existingRoll?.costPe ?? 0);
+    rollDcInput.value = String(existingRoll?.costDc ?? 0);
+    rollEditModal.hidden = false;
+    rollNameInput.focus();
+  }
+
+  function getActiveCombat(map = getActiveMap()) {
+    if (!map || !map.combat || map.combat.active !== true) return null;
+    const order = Array.isArray(map.combat.order) ? map.combat.order : [];
+    const round = Math.max(1, Math.round(Number(map.combat.round) || 1));
+    const turnIndex = order.length > 0
+      ? Math.max(0, Math.min(order.length - 1, Math.round(Number(map.combat.turnIndex) || 0)))
+      : 0;
+    const skipped = map.combat.skipped && typeof map.combat.skipped === "object" ? map.combat.skipped : {};
+    return { active: true, round, turnIndex, order, skipped };
+  }
+
+  function isTokenUnavailableInCombat(tokenId, combat, map = getActiveMap()) {
+    const t = tokens[tokenId];
+    if (!t || !map || t.onMap === false || t.mapId !== map.id) return true;
+    if (combat && combat.skipped && combat.skipped[tokenId]) return true;
+    if (Array.isArray(t.statuses) && t.statuses.includes("down")) return true;
+    return false;
+  }
+
+  function getActiveCombatTokenId(map = getActiveMap()) {
+    const combat = getActiveCombat(map);
+    if (!combat || combat.order.length === 0) return null;
+    const id = combat.order[combat.turnIndex];
+    return tokens[id] ? id : null;
+  }
+
+  function focusOnToken(token, map = getActiveMap()) {
+    if (!token || !map) return;
+    const pPos = cellToPlane(Number(token.q) || 0, Number(token.r) || 0, map);
+    const wPos = planeToWorld(pPos.x, pPos.y, map);
+    const isIso = isIsoMode(map);
+    const elev = isIso ? clampElevation(token.elevation) : 0;
+    const yLift = isIso ? HEX_SIZE * 0.72 * 0.45 : 0;
+    camX = wPos.x;
+    camY = wPos.y - yLift - elev * ELEV_STEP_PX;
+    render();
+  }
+
+  function saveCombatState(mapId, combatObj) {
+    const { db } = getContext();
+    if (maps[mapId]) {
+      maps[mapId].combat = combatObj;
+    }
+    if (db) {
+      set(ref(db, getBoardPath(`maps/${mapId}/combat`)), combatObj).catch(() => {});
+    } else if (localState.maps[mapId]) {
+      localState.maps[mapId].combat = combatObj;
+      renderCombatPanel(true);
+      render();
+    }
+  }
+
+  function stepCombatTurn(direction) {
+    const map = getActiveMap();
+    const combat = getActiveCombat(map);
+    if (!map || !combat || combat.order.length === 0) return;
+
+    const len = combat.order.length;
+    let round = combat.round;
+    let idx = combat.turnIndex;
+
+    for (let i = 0; i < len; i++) {
+      let nextIdx = idx + direction;
+      let nextRound = round;
+      if (nextIdx >= len) {
+        nextIdx = 0;
+        nextRound += 1;
+      } else if (nextIdx < 0) {
+        if (round <= 1) {
+          return;
+        }
+        nextIdx = len - 1;
+        nextRound -= 1;
+      }
+      idx = nextIdx;
+      round = nextRound;
+      const candidateId = combat.order[idx];
+      if (!isTokenUnavailableInCombat(candidateId, combat, map)) {
+        saveCombatState(map.id, {
+          active: true,
+          round,
+          turnIndex: idx,
+          order: combat.order,
+          skipped: combat.skipped
+        });
+        return;
+      }
+    }
+  }
+
+  function renderCombatPanel(allowFocus = false) {
+    const { isGm } = getContext();
+    const map = getActiveMap();
+    combatOpenBtn.hidden = !isGm || !map;
+
+    const combat = getActiveCombat(map);
+    if (!combat || !map) {
+      combatPanel.hidden = true;
+      return;
+    }
+
+    combatPanel.hidden = false;
+    combatRoundLabel.textContent = `Rodada ${combat.round}`;
+    combatPrevBtn.hidden = !isGm;
+    combatNextBtn.hidden = !isGm;
+    combatEndBtn.hidden = !isGm;
+
+    const activeTokenId = combat.order[combat.turnIndex];
+    const activeToken = activeTokenId && tokens[activeTokenId] ? { id: activeTokenId, ...tokens[activeTokenId] } : null;
+
+    combatOrderList.textContent = "";
+    combat.order.forEach((tokenId, idx) => {
+      const t = tokens[tokenId];
+      if (!t) return;
+      if (!isGm && t.visible === false) return;
+
+      const li = document.createElement("li");
+      li.className = "combat-order-item";
+      if (idx === combat.turnIndex) {
+        li.classList.add("is-current");
+        const arrow = document.createElement("span");
+        arrow.className = "combat-turn-arrow";
+        arrow.setAttribute("aria-hidden", "true");
+        li.appendChild(arrow);
+      }
+      const isSkipped = Boolean(combat.skipped[tokenId]) || (Array.isArray(t.statuses) && t.statuses.includes("down"));
+      if (isSkipped) li.classList.add("is-skipped");
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "combat-item-name";
+      nameSpan.textContent = t.name;
+      nameSpan.style.color = isValidHexColor(t.color) ? t.color : "#e8e2dc";
+      nameSpan.title = t.name;
+      nameSpan.addEventListener("click", () => {
+        selectedTokenId = tokenId;
+        focusOnToken({ id: tokenId, ...t }, map);
+        renderTokensList();
+      });
+      li.appendChild(nameSpan);
+
+      if (isGm) {
+        const skipBtn = document.createElement("button");
+        skipBtn.type = "button";
+        skipBtn.className = "combat-skip-btn";
+        skipBtn.textContent = "×";
+        skipBtn.title = combat.skipped[tokenId] ? "Reativar no combate" : "Pular/marcar caído";
+        skipBtn.addEventListener("click", () => {
+          const nextSkipped = { ...(combat.skipped || {}) };
+          if (nextSkipped[tokenId]) delete nextSkipped[tokenId];
+          else nextSkipped[tokenId] = true;
+          saveCombatState(map.id, {
+            active: true,
+            round: combat.round,
+            turnIndex: combat.turnIndex,
+            order: combat.order,
+            skipped: nextSkipped
+          });
+        });
+        li.appendChild(skipBtn);
+      }
+
+      combatOrderList.appendChild(li);
+    });
+
+    if (allowFocus && activeToken) {
+      const sig = `${map.id}|${combat.round}|${combat.turnIndex}|${activeToken.id}`;
+      if (sig !== lastTurnSignature) {
+        lastTurnSignature = sig;
+        if (isGm || activeToken.visible !== false) {
+          focusOnToken(activeToken, map);
+        }
+      }
+    }
+  }
+
+  function renderCombatSetupList() {
+    combatSetupList.textContent = "";
+    if (combatDraftItems.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "handouts-empty";
+      empty.textContent = "Coloque tokens no mapa antes de iniciar o combate.";
+      combatSetupList.appendChild(empty);
+      return;
+    }
+
+    combatDraftItems.forEach((item, idx) => {
+      const row = document.createElement("div");
+      row.className = "combat-setup-row";
+
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = item.enabled;
+      check.addEventListener("change", () => {
+        item.enabled = check.checked;
+      });
+
+      const name = document.createElement("span");
+      name.className = "combat-setup-name";
+      name.textContent = item.name;
+      name.style.color = isValidHexColor(item.color) ? item.color : "#e8e2dc";
+
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "combat-icon-btn";
+      upBtn.textContent = "↑";
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener("click", () => {
+        if (idx === 0) return;
+        const [moved] = combatDraftItems.splice(idx, 1);
+        combatDraftItems.splice(idx - 1, 0, moved);
+        renderCombatSetupList();
+      });
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "combat-icon-btn";
+      downBtn.textContent = "↓";
+      downBtn.disabled = idx === combatDraftItems.length - 1;
+      downBtn.addEventListener("click", () => {
+        if (idx === combatDraftItems.length - 1) return;
+        const [moved] = combatDraftItems.splice(idx, 1);
+        combatDraftItems.splice(idx + 1, 0, moved);
+        renderCombatSetupList();
+      });
+
+      row.append(check, name, upBtn, downBtn);
+      combatSetupList.appendChild(row);
+    });
+  }
+
+  function openCombatModal() {
+    const map = getActiveMap();
+    if (!map) return;
+    combatErrorEl.hidden = true;
+    const existing = getActiveCombat(map);
+    const onMapTokens = Object.entries(tokens)
+      .filter(([, t]) => t && t.mapId === map.id && t.onMap !== false && t.kind !== "info" && t.kind !== "prop")
+      .map(([id, t]) => ({ id, ...t }));
+
+    const orderMap = new Map();
+    if (existing) {
+      existing.order.forEach((id, i) => orderMap.set(id, i));
+    }
+
+    onMapTokens.sort((a, b) => {
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : 9999;
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : 9999;
+      if (ia !== ib) return ia - ib;
+      return String(a.name).localeCompare(String(b.name), "pt-BR");
+    });
+
+    combatDraftItems = onMapTokens.map((t) => ({
+      id: t.id,
+      name: t.name,
+      color: t.color,
+      enabled: existing ? orderMap.has(t.id) : true
+    }));
+
+    renderCombatSetupList();
+    combatModal.hidden = false;
+  }
+
   function drawToken(token, x, y, alphaOverride = 1, isIso = false) {
     const { isGm } = getContext();
     const hiddenForPlayers = token.visible === false;
@@ -698,7 +1159,7 @@ export function createBoardController(getContext) {
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    if (isIso) {
+    if (isIso && token.kind !== "info") {
       if (elev > 0) {
         ctx.save();
         ctx.setLineDash([3, 3]);
@@ -721,17 +1182,22 @@ export function createBoardController(getContext) {
       ctx.fill();
     }
 
-    traceTokenShape(token.kind, x, drawY, radius);
-    ctx.fillStyle = token.kind === "info" ? "#26201c" : "#191614";
-    ctx.fill();
-
     if (token.kind === "info") {
-      ctx.fillStyle = borderColor;
-      ctx.font = `900 ${Math.round(radius * 1.15)}px system-ui, sans-serif`;
+      ctx.save();
+      ctx.font = `900 ${Math.round(radius * 1.45)}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(18, 16, 14, 0.9)";
+      ctx.strokeText("!", x, drawY + 1);
+      ctx.fillStyle = token.id === selectedTokenId ? "#f0be96" : "#e8e2dc";
       ctx.fillText("!", x, drawY + 1);
+      ctx.restore();
     } else {
+      traceTokenShape(token.kind, x, drawY, radius);
+      ctx.fillStyle = "#191614";
+      ctx.fill();
+
       const img = loadImage(token.imageUrl);
       if (img) {
         ctx.save();
@@ -749,12 +1215,45 @@ export function createBoardController(getContext) {
         ctx.textBaseline = "middle";
         ctx.fillText(getInitials(token.name), x, token.kind === "prop" ? drawY + radius * 0.22 : drawY + 1);
       }
-    }
 
-    traceTokenShape(token.kind, x, drawY, radius);
-    ctx.lineWidth = token.id === selectedTokenId ? 3.5 : 2.5;
-    ctx.strokeStyle = borderColor;
-    ctx.stroke();
+      traceTokenShape(token.kind, x, drawY, radius);
+      ctx.lineWidth = token.id === selectedTokenId ? 3.5 : 2.5;
+      ctx.strokeStyle = borderColor;
+      ctx.stroke();
+
+      if (token.id === getActiveCombatTokenId()) {
+        ctx.save();
+        traceTokenShape(token.kind, x, drawY, radius + 5);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#f0be96";
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const activeCombat = getActiveCombat();
+      const isMarkedDown =
+        Boolean(activeCombat && activeCombat.skipped && activeCombat.skipped[token.id]) ||
+        (Array.isArray(token.statuses) && token.statuses.includes("down"));
+      if (isMarkedDown) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const xs = radius * 0.78;
+        ctx.lineCap = "square";
+        ctx.beginPath();
+        ctx.moveTo(x - xs, drawY - xs);
+        ctx.lineTo(x + xs, drawY + xs);
+        ctx.moveTo(x + xs, drawY - xs);
+        ctx.lineTo(x - xs, drawY + xs);
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "rgba(18, 16, 14, 0.75)";
+        ctx.stroke();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = "#e05252";
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
 
     ctx.restore();
 
@@ -921,6 +1420,24 @@ export function createBoardController(getContext) {
         const pos = cellToPlane(cell.q, cell.r, map);
         traceCellPath(pos.x, pos.y, 0, map);
         ctx.stroke();
+      }
+    }
+
+    if (rangePreview && rangePreview.mapId === map.id && tokens[rangePreview.tokenId]) {
+      const src = tokens[rangePreview.tokenId];
+      const origin = { q: Number(src.q) || 0, r: Number(src.r) || 0 };
+      ctx.fillStyle = "rgba(224, 110, 82, 0.24)";
+      ctx.strokeStyle = "rgba(240, 190, 150, 0.55)";
+      ctx.lineWidth = 1;
+      for (const cell of cells) {
+        if (isCellBlocked(map, cell.q, cell.r)) continue;
+        const d = cellDistance(origin, cell, map);
+        if (d > 0 && d <= rangePreview.range) {
+          const pos = cellToPlane(cell.q, cell.r, map);
+          traceCellPath(pos.x, pos.y, 1, map);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
     }
 
@@ -1098,9 +1615,11 @@ export function createBoardController(getContext) {
       btn.addEventListener("click", () => {
         localViewedMapId = map.id;
         activeMapId = map.id;
+        lastTurnSignature = "";
         setViewingMapPresence(map.id);
         renderMapsList();
         renderTokensList();
+        renderCombatPanel(false);
         centerView();
       });
       li.appendChild(btn);
@@ -1392,6 +1911,7 @@ export function createBoardController(getContext) {
       color: isValidHexColor(sourceToken.color) ? sourceToken.color : "#b87a4e",
       imageUrl: normalizeUrl(sourceToken.imageUrl) || "",
       note: String(sourceToken.note || "").slice(0, 1000),
+      rolls: sourceToken.rolls ? JSON.parse(JSON.stringify(sourceToken.rolls)) : null,
       q: freeHex.q,
       r: freeHex.r,
       onMap: true,
@@ -1512,6 +2032,18 @@ export function createBoardController(getContext) {
     }
 
     if (isGm || canMove) {
+      if (token.kind !== "info") {
+        const rollItemBtn = document.createElement("button");
+        rollItemBtn.type = "button";
+        rollItemBtn.className = "ctx-item";
+        rollItemBtn.textContent = "Rolagem";
+        rollItemBtn.addEventListener("click", () => {
+          closeContextMenu();
+          openRollsModal(token);
+        });
+        ctxMenu.appendChild(rollItemBtn);
+      }
+
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.className = "ctx-item";
@@ -1638,6 +2170,18 @@ export function createBoardController(getContext) {
     tokenFolderInput.value = selectedFolderId || "npcs";
   }
 
+  function syncTokenFormFields(kind) {
+    const { isGm } = getContext();
+    const isInfo = kind === "info";
+    tokenNoteField.hidden = !isInfo;
+    const urlField = tokenUrlInput.closest(".field");
+    if (urlField) urlField.hidden = isInfo;
+    const colorField = tokenColorInput.closest(".field");
+    if (colorField) colorField.hidden = isInfo;
+    const ownerField = tokenOwnerInput.closest(".field");
+    if (ownerField) ownerField.hidden = !isGm || isInfo;
+  }
+
   function openTokenModal(existingToken = null) {
     const { isGm } = getContext();
     tokenErrorEl.hidden = true;
@@ -1645,16 +2189,14 @@ export function createBoardController(getContext) {
     tokenModalTitle.textContent = existingToken ? "Editar token" : "Novo token";
     tokenDeleteBtn.hidden = !existingToken || !isGm;
 
-    const ownerField = tokenOwnerInput.closest(".field");
-    if (ownerField) ownerField.hidden = !isGm;
     const visField = tokenVisibleInput.closest("label");
     if (visField) visField.hidden = !isGm;
 
     tokenNameInput.value = existingToken?.name || "";
     const kind = ["player", "prop", "info"].includes(existingToken?.kind) ? existingToken.kind : "npc";
     tokenKindInput.value = kind;
-    tokenNoteField.hidden = kind !== "info";
     tokenNoteInput.value = existingToken?.note || "";
+    syncTokenFormFields(kind);
     populateFolderOptions(existingToken ? getTokenFolderId(existingToken) : defaultFolderForKind(kind));
     populateOwnerOptions(existingToken?.ownerId || "");
     tokenColorInput.value = isValidHexColor(existingToken?.color) ? existingToken.color : "#b87a4e";
@@ -1682,7 +2224,10 @@ export function createBoardController(getContext) {
 
     renderMapsList();
     renderTokensList();
+    renderCombatPanel(true);
+    if (!rollsModal.hidden && activeRollsTokenId) renderRollsList();
     if (prevMapId !== activeMapId) {
+      lastTurnSignature = "";
       setViewingMapPresence(activeMapId);
       centerView();
     } else {
@@ -1736,6 +2281,11 @@ export function createBoardController(getContext) {
     rulerOrigin = null;
     rulerTarget = null;
     rulerTrail = [];
+    lastTurnSignature = "";
+    rangePreview = null;
+    rangeClearBtn.hidden = true;
+    combatPanel.hidden = true;
+    combatOpenBtn.hidden = true;
     rulerBtn.classList.remove("is-active");
     draftBlockedCells = null;
     editTilesBtn.classList.remove("is-active");
@@ -1776,6 +2326,44 @@ export function createBoardController(getContext) {
     rulerBtn.classList.toggle("is-active", isRulerMode);
     canvas.style.cursor = isRulerMode ? "crosshair" : "default";
     render();
+  });
+
+  combatOpenBtn.addEventListener("click", openCombatModal);
+  combatCloseBtn.addEventListener("click", () => {
+    combatModal.hidden = true;
+  });
+  combatModal.addEventListener("click", (event) => {
+    if (event.target === combatModal) combatModal.hidden = true;
+  });
+
+  combatStartBtn.addEventListener("click", () => {
+    combatErrorEl.hidden = true;
+    const map = getActiveMap();
+    if (!map) return;
+    const order = combatDraftItems.filter((item) => item.enabled).map((item) => item.id);
+    if (order.length === 0) {
+      combatErrorEl.textContent = "Selecione pelo menos um token para o combate.";
+      combatErrorEl.hidden = false;
+      return;
+    }
+    lastTurnSignature = "";
+    combatModal.hidden = true;
+    saveCombatState(map.id, {
+      active: true,
+      round: 1,
+      turnIndex: 0,
+      order,
+      skipped: {}
+    });
+  });
+
+  combatNextBtn.addEventListener("click", () => stepCombatTurn(1));
+  combatPrevBtn.addEventListener("click", () => stepCombatTurn(-1));
+  combatEndBtn.addEventListener("click", () => {
+    const map = getActiveMap();
+    if (!map) return;
+    lastTurnSignature = "";
+    saveCombatState(map.id, null);
   });
   mapCloseBtn.addEventListener("click", () => {
     mapModal.hidden = true;
@@ -1894,7 +2482,7 @@ export function createBoardController(getContext) {
   });
 
   tokenKindInput.addEventListener("change", () => {
-    tokenNoteField.hidden = tokenKindInput.value !== "info";
+    syncTokenFormFields(tokenKindInput.value);
     if (!editingTokenId) {
       tokenFolderInput.value = defaultFolderForKind(tokenKindInput.value);
     }
@@ -2262,6 +2850,68 @@ export function createBoardController(getContext) {
       closeContextMenu();
     }
   });
+  rangeClearBtn.addEventListener("click", clearRangePreview);
+
+  rollNewBtn.addEventListener("click", () => openRollEditModal(null));
+  rollsCloseBtn.addEventListener("click", () => {
+    rollsModal.hidden = true;
+  });
+  rollsModal.addEventListener("click", (event) => {
+    if (event.target === rollsModal) rollsModal.hidden = true;
+  });
+
+  rollEditCloseBtn.addEventListener("click", () => {
+    rollEditModal.hidden = true;
+  });
+  rollEditModal.addEventListener("click", (event) => {
+    if (event.target === rollEditModal) rollEditModal.hidden = true;
+  });
+
+  rollForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    rollErrorEl.hidden = true;
+    if (!activeRollsTokenId || !tokens[activeRollsTokenId]) return;
+
+    const title = rollNameInput.value.trim().slice(0, 40);
+    const formula = rollFormulaInput.value.trim().slice(0, 40);
+    const range = Math.max(0, Math.min(40, Math.round(Number(rollRangeInput.value) || 0)));
+    const costPm = Math.max(0, Math.min(999, Math.round(Number(rollPmInput.value) || 0)));
+    const costPe = Math.max(0, Math.min(999, Math.round(Number(rollPeInput.value) || 0)));
+    const costDc = Math.max(0, Math.min(999, Math.round(Number(rollDcInput.value) || 0)));
+
+    if (!title || !formula) {
+      rollErrorEl.textContent = "Informe título e fórmula de dados.";
+      rollErrorEl.hidden = false;
+      return;
+    }
+
+    const payload = { title, formula, range, costPm, costPe, costDc };
+    const { db } = getContext();
+    if (db) {
+      try {
+        if (editingRollId) {
+          await set(ref(db, getBoardPath(`tokens/${activeRollsTokenId}/rolls/${editingRollId}`)), payload);
+        } else {
+          await push(ref(db, getBoardPath(`tokens/${activeRollsTokenId}/rolls`)), payload);
+        }
+      } catch {
+        rollErrorEl.textContent = "Não foi possível salvar. Verifique as regras do Firebase.";
+        rollErrorEl.hidden = false;
+        return;
+      }
+    } else {
+      if (!localState.tokens[activeRollsTokenId].rolls) {
+        localState.tokens[activeRollsTokenId].rolls = {};
+      }
+      const rid = editingRollId || `rol_${Date.now()}`;
+      localState.tokens[activeRollsTokenId].rolls[rid] = payload;
+      tokens = localState.tokens;
+      renderRollsList();
+    }
+
+    rollEditModal.hidden = true;
+  });
+
   document.addEventListener("keydown", (event) => {
     const active = document.activeElement;
     const isTyping = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
@@ -2269,9 +2919,13 @@ export function createBoardController(getContext) {
 
     if (event.key === "Escape") {
       closeContextMenu();
+      clearRangePreview();
       mapModal.hidden = true;
       tokenModal.hidden = true;
       infoModal.hidden = true;
+      combatModal.hidden = true;
+      rollsModal.hidden = true;
+      rollEditModal.hidden = true;
       return;
     }
 
