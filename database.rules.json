@@ -67,6 +67,11 @@
           ".write": true,
           ".validate": "!newData.exists() || (newData.hasChildren(['title', 'text', 'updatedAt']) && newData.child('title').isString() && newData.child('title').val().length <= 60 && newData.child('text').isString() && newData.child('text').val().length <= 2000 && newData.child('updatedAt').val() === now)"
         },
+        "chatLocked": {
+          ".read": true,
+          ".write": true,
+          ".validate": "!newData.exists() || newData.isBoolean()"
+        },
         "board": {
           ".read": true,
           "activeMapId": {

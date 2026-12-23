@@ -116,6 +116,11 @@
                   <button type="button" class="chip" data-dice="1d20">1d20</button>
                   <button type="button" class="chip" data-dice="1d6">1d6</button>
                 </div>
+                <select id="gm-speaker-select" class="gm-speaker-select" aria-label="Falar como" title="Falar como (GM / Narrador / NPC)" hidden>
+                  <option value="self">Eu (GM)</option>
+                  <option value="narrator">Narrador</option>
+                </select>
+                <button id="chat-lock-btn" type="button" class="chip chat-lock-btn" title="Bloquear ou liberar o chat para jogadores" hidden>🔓 Chat</button>
                 <div class="mod-control" aria-label="Modificador rápido">
                   <button id="mod-dec" type="button" class="mod-btn" aria-label="Diminuir modificador">-</button>
                   <input id="mod-input" type="number" min="-5" max="10" value="0" aria-label="Modificador">
@@ -128,7 +133,7 @@
                   id="message-input"
                   rows="1"
                   maxlength="500"
-                  placeholder="Mensagem, /d fala, /me ação, /r 2d10+3 ou /help (Shift+Enter para linha)"
+                  placeholder="Mensagem, /nick nome, /d fala, /me ação, /r 2d10+3 ou /help"
                 ></textarea>
                 <button type="submit" class="btn btn-send">Enviar</button>
               </form>

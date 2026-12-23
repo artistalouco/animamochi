@@ -124,7 +124,11 @@ const configBanner = document.getElementById("config-banner");
 const messagesEl = document.getElementById("messages");
 const messageForm = document.getElementById("message-form");
 const messageInput = document.getElementById("message-input");
+const messageSendBtn = messageForm.querySelector(".btn-send");
+const gmSpeakerSelect = document.getElementById("gm-speaker-select");
+const chatLockBtn = document.getElementById("chat-lock-btn");
 const typingIndicatorEl = document.getElementById("typing-indicator");
+const DEFAULT_INPUT_PLACEHOLDER = messageInput.placeholder;
 const modInput = document.getElementById("mod-input");
 const modDecBtn = document.getElementById("mod-dec");
 const modIncBtn = document.getElementById("mod-inc");
@@ -146,7 +150,10 @@ let unsubscribeTyping = null;
 let unsubscribeHandouts = null;
 let unsubscribePin = null;
 let unsubscribeLogs = null;
+let unsubscribeChatLock = null;
 let unsubscribeRoomsMeta = null;
+let isChatLocked = false;
+let chatLockInitialized = false;
 let knownRooms = [];
 let localHandouts = [];
 let localMessages = [];
@@ -441,6 +448,43 @@ function clearUnreadState(delayMs = 0) {
   }
 }
 
+function appendTextWithLinks(parent, text) {
+  const str = String(text || "");
+  const urlRegex = /https?:\/\/[^\s<>"']+/gi;
+  let lastIndex = 0;
+  let match;
+  while ((match = urlRegex.exec(str)) !== null) {
+    if (match.index > lastIndex) {
+      parent.appendChild(document.createTextNode(str.slice(lastIndex, match.index)));
+    }
+    let rawUrl = match[0];
+    let trailing = "";
+    while (/[.,;:!?)\]]$/.test(rawUrl)) {
+      trailing = rawUrl.slice(-1) + trailing;
+      rawUrl = rawUrl.slice(0, -1);
+    }
+    const safeUrl = normalizeImageUrl(rawUrl);
+    if (safeUrl) {
+      const a = document.createElement("a");
+      a.className = "msg-link";
+      a.href = safeUrl;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = rawUrl;
+      parent.appendChild(a);
+    } else {
+      parent.appendChild(document.createTextNode(rawUrl));
+    }
+    if (trailing) {
+      parent.appendChild(document.createTextNode(trailing));
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < str.length) {
+    parent.appendChild(document.createTextNode(str.slice(lastIndex)));
+  }
+}
+
 function appendMessage(msg) {
   if (
     msg.type === "gmroll" &&
@@ -462,7 +506,7 @@ function appendMessage(msg) {
   if (msg.type === "me") {
     const body = document.createElement("div");
     body.className = "msg-line msg-me";
-    body.textContent = `${msg.author} ${msg.text}`;
+    appendTextWithLinks(body, `${msg.author} ${msg.text}`);
     groupEl.appendChild(body);
     targetEl = body;
   } else if (msg.type === "roll" || msg.type === "gmroll") {
@@ -532,7 +576,7 @@ function appendMessage(msg) {
   } else {
     const body = document.createElement("div");
     body.className = "msg-line";
-    body.textContent = String(msg.text || "");
+    appendTextWithLinks(body, String(msg.text || ""));
     groupEl.appendChild(body);
     targetEl = body;
   }
@@ -548,6 +592,7 @@ function appendMessage(msg) {
 
 function showHelp() {
   appendSystemMessage("Comandos disponíveis", [
+    "/nick NovoNome — altera seu nome atual na sala",
     "/d texto — diálogo com travessão (ex.: /d Olá pessoas...)",
     "/me texto — narração indireta (ex.: /me observa a janela)",
     "/r 2d10+3 motivo — rola dados publicamente (ex.: /r 1d20+1d4+2 ataque)",
@@ -781,14 +826,18 @@ function renderUsers(users) {
   }
 }
 
-function appendLeaveNotice(name) {
+function appendNotice(text) {
   const shouldScroll = isNearBottom();
   lastGroup = null;
   const item = document.createElement("div");
   item.className = "msg-leave";
-  item.textContent = `${name} saiu da sala.`;
+  item.textContent = text;
   messagesEl.appendChild(item);
   if (shouldScroll) scrollToBottom(true);
+}
+
+function appendLeaveNotice(name) {
+  appendNotice(`${name} saiu da sala.`);
 }
 
 function renderTyping(typingData) {
@@ -915,28 +964,28 @@ function appendFormattedInline(parent, text) {
   let match;
   while ((match = tokenRegex.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      appendTextWithLinks(parent, text.slice(lastIndex, match.index));
     }
     const token = match[0];
     let el;
     if (token.startsWith("**")) {
       el = document.createElement("strong");
-      el.textContent = token.slice(2, -2);
+      appendTextWithLinks(el, token.slice(2, -2));
     } else if (token.startsWith("__")) {
       el = document.createElement("u");
-      el.textContent = token.slice(2, -2);
+      appendTextWithLinks(el, token.slice(2, -2));
     } else if (token.startsWith("~~")) {
       el = document.createElement("s");
-      el.textContent = token.slice(2, -2);
+      appendTextWithLinks(el, token.slice(2, -2));
     } else {
       el = document.createElement("em");
-      el.textContent = token.slice(1, -1);
+      appendTextWithLinks(el, token.slice(1, -1));
     }
     parent.appendChild(el);
     lastIndex = match.index + token.length;
   }
   if (lastIndex < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+    appendTextWithLinks(parent, text.slice(lastIndex));
   }
 }
 
@@ -1240,6 +1289,24 @@ ${joined}
 </body></html>`;
 }
 
+function applyChatLockUI() {
+  const isGm = Boolean(currentSession?.isGm);
+  chatLockBtn.hidden = !isGm;
+  chatLockBtn.textContent = isChatLocked ? "🔒 Travado" : "🔓 Chat";
+  chatLockBtn.classList.toggle("is-locked", isChatLocked);
+
+  const blocked = isChatLocked && !isGm;
+  messageInput.disabled = blocked;
+  messageSendBtn.disabled = blocked;
+  messageInput.placeholder = blocked
+    ? "Chat bloqueado pelo Mestre..."
+    : DEFAULT_INPUT_PLACEHOLDER;
+
+  document.querySelectorAll(".chip[data-dice]").forEach((btn) => {
+    btn.disabled = blocked;
+  });
+}
+
 function disconnectRoom() {
   clearTimeout(typingStopTimer);
   clearUnreadState(0);
@@ -1271,11 +1338,19 @@ function disconnectRoom() {
     unsubscribeLogs();
     unsubscribeLogs = null;
   }
+  if (typeof unsubscribeChatLock === "function") {
+    unsubscribeChatLock();
+    unsubscribeChatLock = null;
+  }
+  isChatLocked = false;
+  chatLockInitialized = false;
   currentPin = null;
   roomLogs = [];
   selectedLogId = null;
   roomUsersList = [];
   pinDot.hidden = true;
+  gmSpeakerSelect.hidden = true;
+  chatLockBtn.hidden = true;
   boardController.disconnect();
   if (currentTypingRef) {
     remove(currentTypingRef).catch(() => {});
@@ -1357,6 +1432,67 @@ function subscribeRoomsMeta() {
   );
 }
 
+function refreshGmSpeakers() {
+  if (!currentSession?.isGm) {
+    gmSpeakerSelect.hidden = true;
+    return;
+  }
+  gmSpeakerSelect.hidden = false;
+  const currentVal = gmSpeakerSelect.value || "self";
+  const npcs = boardController.getNpcSpeakers();
+
+  gmSpeakerSelect.textContent = "";
+  const selfOpt = document.createElement("option");
+  selfOpt.value = "self";
+  selfOpt.textContent = `Eu (${currentSession.name})`;
+  gmSpeakerSelect.appendChild(selfOpt);
+
+  const narratorOpt = document.createElement("option");
+  narratorOpt.value = "narrator";
+  narratorOpt.textContent = "Narrador";
+  gmSpeakerSelect.appendChild(narratorOpt);
+
+  for (const npc of npcs) {
+    const opt = document.createElement("option");
+    opt.value = `npc:${npc.id}`;
+    opt.textContent = npc.name;
+    opt.dataset.name = npc.name;
+    opt.dataset.color = npc.color;
+    gmSpeakerSelect.appendChild(opt);
+  }
+
+  const stillExists = Array.from(gmSpeakerSelect.options).some((o) => o.value === currentVal);
+  gmSpeakerSelect.value = stillExists ? currentVal : "self";
+}
+
+function getActiveSpeaker() {
+  if (currentSession.isGm) {
+    const val = gmSpeakerSelect.value;
+    if (val === "narrator") {
+      return {
+        author: "Narrador",
+        color: "#e0b088",
+        isGm: true
+      };
+    }
+    if (val && val.startsWith("npc:")) {
+      const opt = gmSpeakerSelect.selectedOptions[0];
+      if (opt && opt.dataset.name) {
+        return {
+          author: opt.dataset.name,
+          color: opt.dataset.color || currentSession.color,
+          isGm: false
+        };
+      }
+    }
+  }
+  return {
+    author: currentSession.name,
+    color: currentSession.color,
+    isGm: currentSession.isGm
+  };
+}
+
 async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, sheet }) {
   disconnectRoom();
   messagesEl.textContent = "";
@@ -1419,6 +1555,8 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
   profileBadge.textContent = isGm ? `${name} [GM]` : name;
   handoutAddOpenBtn.hidden = !isGm;
   pinEditToggleBtn.hidden = !isGm;
+  refreshGmSpeakers();
+  applyChatLockUI();
   renderPinView();
   setupView.hidden = true;
   chatView.hidden = false;
@@ -1525,6 +1663,19 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
     }
   );
 
+  const lockRef = ref(database, `rooms/${roomKey}/chatLocked`);
+  unsubscribeChatLock = onValue(lockRef, (snapshot) => {
+    const nextLocked = Boolean(snapshot.val());
+    if (chatLockInitialized && nextLocked !== isChatLocked) {
+      appendNotice(
+        nextLocked ? "O Mestre bloqueou o chat." : "O Mestre liberou o chat."
+      );
+    }
+    isChatLocked = nextLocked;
+    chatLockInitialized = true;
+    applyChatLockUI();
+  });
+
   const messagesRef = ref(database, `rooms/${roomKey}/messages`);
   const recentQuery = query(messagesRef, limitToLast(MESSAGE_LIMIT));
 
@@ -1545,11 +1696,12 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
 }
 
 async function sendPayload(payload) {
+  const speaker = getActiveSpeaker();
   const base = {
-    author: currentSession.name,
+    author: speaker.author,
     authorId: currentSession.authorId,
-    color: currentSession.color,
-    isGm: currentSession.isGm,
+    color: speaker.color,
+    isGm: speaker.isGm,
     timestamp: serverTimestamp()
   };
 
@@ -1576,6 +1728,32 @@ async function handleCommandOrMessage(rawText) {
 
   if (/^\/help\b/i.test(text)) {
     showHelp();
+    return;
+  }
+
+  if (isChatLocked && !currentSession?.isGm) {
+    showToast("Chat bloqueado pelo Mestre");
+    return;
+  }
+
+  const nickMatch = text.match(/^\/nick\s+([\s\S]+)$/i);
+  if (nickMatch) {
+    const newName = nickMatch[1].trim().slice(0, 32);
+    if (!newName) return;
+    currentSession.name = newName;
+    profileBadge.textContent = currentSession.isGm ? `${newName} [GM]` : newName;
+    const saved = loadProfile() || {};
+    saveProfile({ ...saved, name: newName });
+    if (currentUserRef) {
+      update(currentUserRef, { name: newName }).catch(() => {});
+    } else {
+      roomUsersList = roomUsersList.map((u) =>
+        u.id === currentSession.authorId ? { ...u, name: newName } : u
+      );
+      renderUsers(roomUsersList);
+    }
+    refreshGmSpeakers();
+    appendSystemMessage("Nome alterado", [`Seu nome agora é ${newName}.`]);
     return;
   }
 
@@ -1745,6 +1923,27 @@ modIncBtn.addEventListener("click", () => {
 
 modInput.addEventListener("change", () => {
   modInput.value = String(clampMod(modInput.value));
+});
+
+gmSpeakerSelect.addEventListener("focus", refreshGmSpeakers);
+gmSpeakerSelect.addEventListener("mousedown", refreshGmSpeakers);
+
+chatLockBtn.addEventListener("click", async () => {
+  if (!currentSession?.isGm) return;
+  const nextLocked = !isChatLocked;
+  if (db) {
+    try {
+      await set(ref(db, `rooms/${currentSession.roomKey}/chatLocked`), nextLocked);
+    } catch {
+      showToast("Erro ao alterar bloqueio do chat");
+    }
+  } else {
+    isChatLocked = nextLocked;
+    applyChatLockUI();
+    appendNotice(
+      nextLocked ? "O Mestre bloqueou o chat." : "O Mestre liberou o chat."
+    );
+  }
 });
 
 document.querySelectorAll(".chip[data-dice]").forEach((btn) => {
@@ -2164,8 +2363,15 @@ statForm.addEventListener("submit", (event) => {
   if (editingStatDef.labelKey) {
     currentSession.sheet[editingStatDef.labelKey] = statNameInput.value.trim().slice(0, 6);
   }
-  currentSession.sheet[editingStatDef.curKey] = statCurInput.value.trim().slice(0, 8) || "0";
-  currentSession.sheet[editingStatDef.maxKey] = statMaxInput.value.trim().slice(0, 8) || "0";
+  let curVal = statCurInput.value.trim().slice(0, 8) || "0";
+  let maxVal = statMaxInput.value.trim().slice(0, 8) || "0";
+  const curNum = Number(curVal);
+  const maxNum = Number(maxVal);
+  if (Number.isFinite(curNum) && Number.isFinite(maxNum) && maxNum >= 0) {
+    curVal = String(Math.min(maxNum, curNum));
+  }
+  currentSession.sheet[editingStatDef.curKey] = curVal;
+  currentSession.sheet[editingStatDef.maxKey] = maxVal;
   scheduleSheetSave();
   statModal.hidden = true;
   renderUsers(

@@ -2048,9 +2048,27 @@ export function createBoardController(getContext) {
 
   window.addEventListener("resize", resizeCanvas);
 
+  function getNpcSpeakers() {
+    const seen = new Set();
+    const list = [];
+    for (const [id, t] of Object.entries(tokens || {})) {
+      if (!t || t.isClone === true || t.kind !== "npc" || !t.name) continue;
+      const key = String(t.name).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id,
+        name: String(t.name).slice(0, 32),
+        color: isValidHexColor(t.color) ? t.color : "#b87a4e"
+      });
+    }
+    return list.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  }
+
   return {
     connect,
     disconnect,
-    resize: resizeCanvas
+    resize: resizeCanvas,
+    getNpcSpeakers
   };
 }

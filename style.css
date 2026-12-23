@@ -1367,6 +1367,17 @@ code {
   margin-top: 0;
 }
 
+.msg-link {
+  color: #e8a878;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+.msg-link:hover {
+  color: #f6cfa9;
+}
+
 .msg-line {
   font-size: 0.96rem;
   line-height: 1.5;
@@ -1555,6 +1566,32 @@ code {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.gm-speaker-select {
+  min-width: 160px;
+  max-width: 260px;
+  padding: 3px 8px;
+  background: var(--bg);
+  color: #f0be96;
+  border: none;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
+.chat-lock-btn.is-locked {
+  background: rgba(212, 106, 106, 0.28);
+  color: #f2bebe;
+}
+
+.message-form textarea:disabled,
+.btn-send:disabled,
+.chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .chip {
