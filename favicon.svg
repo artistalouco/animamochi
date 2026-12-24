@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="moon" cx="38%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#e8584e"/>
+      <stop offset="55%" stop-color="#b5282c"/>
+      <stop offset="100%" stop-color="#611216"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="29" fill="url(#moon)"/>
+  <circle cx="22" cy="20" r="4.5" fill="#7c181d" opacity="0.35"/>
+  <circle cx="44" cy="24" r="3.2" fill="#7c181d" opacity="0.3"/>
+  <circle cx="19" cy="41" r="3.5" fill="#7c181d" opacity="0.28"/>
+  <polygon points="32,14 50,45 14,45" fill="#191312" stroke="#f5e6d8" stroke-width="2" stroke-linejoin="round"/>
+  <polygon points="32,14 50,45 32,37" fill="#2d201d"/>
+  <polygon points="32,14 14,45 32,37" fill="#1d1514"/>
+  <line x1="32" y1="14" x2="32" y2="37" stroke="#f5e6d8" stroke-width="1.6"/>
+  <line x1="14" y1="45" x2="32" y2="37" stroke="#f5e6d8" stroke-width="1.6"/>
+  <line x1="50" y1="45" x2="32" y2="37" stroke="#f5e6d8" stroke-width="1.6"/>
+  <text x="32" y="29" text-anchor="middle" font-family="sans-serif" font-size="7.5" font-weight="800" fill="#f5e6d8">4</text>
+</svg>
