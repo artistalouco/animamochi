@@ -111,6 +111,13 @@ const statLabelField = document.getElementById("stat-label-field");
 const statNameInput = document.getElementById("stat-name-input");
 const statCurInput = document.getElementById("stat-cur-input");
 const statMaxInput = document.getElementById("stat-max-input");
+const dmHeaderTabs = document.getElementById("dm-header-tabs");
+const dmWindow = document.getElementById("dm-window");
+const dmTitleEl = document.getElementById("dm-title");
+const dmCloseBtn = document.getElementById("dm-close-btn");
+const dmMessagesEl = document.getElementById("dm-messages");
+const dmForm = document.getElementById("dm-form");
+const dmInput = document.getElementById("dm-input");
 const notesFontSelect = document.getElementById("notes-font");
 const notesSizeSelect = document.getElementById("notes-size");
 const privateNotesEditor = document.getElementById("private-notes-editor");
@@ -167,6 +174,11 @@ let unsubscribeHandouts = null;
 let unsubscribePin = null;
 let unsubscribeLogs = null;
 let unsubscribeChatLock = null;
+let unsubscribeWhispersIndex = null;
+const whisperThreadUnsubs = new Map();
+const dmThreads = new Map();
+let activeDmThreadId = null;
+let isDmOpen = false;
 let unsubscribeRoomsMeta = null;
 let isChatLocked = false;
 let chatLockInitialized = false;
@@ -762,6 +774,7 @@ function appendMessage(msg, msgId = null) {
 function showHelp() {
   appendSystemMessage("Comandos disponíveis", [
     "/nick NovoNome — altera seu nome atual na sala",
+    "/w Nome mensagem — sussurro privado (também cria conversa no topo)",
     "/d texto — diálogo com travessão (ex.: /d Olá pessoas...)",
     "/me texto — narração indireta (ex.: /me observa a janela)",
     "/r 2d10+3 motivo — rola dados publicamente (ex.: /r 1d20+1d4+2 ataque)",
@@ -928,6 +941,16 @@ function renderUsers(users) {
       badge.className = "gm-badge";
       badge.textContent = "[GM]";
       header.appendChild(badge);
+    }
+
+    if (!isSelf && user.id) {
+      const dmBtn = document.createElement("button");
+      dmBtn.type = "button";
+      dmBtn.className = "user-dm-btn";
+      dmBtn.textContent = "💬";
+      dmBtn.title = `Conversa privada com ${user.name}`;
+      dmBtn.addEventListener("click", () => openDmWith(user.id, user.name, user.color));
+      header.appendChild(dmBtn);
     }
 
     const avatar = document.createElement("button");
@@ -1499,6 +1522,248 @@ function exitEditMessageMode() {
   autoResizeMessageInput();
 }
 
+function getThreadId(idA, idB) {
+  return [String(idA), String(idB)].sort().join("__");
+}
+
+function getOrCreateDmThread(peerId, peerName, peerColor) {
+  if (!currentSession) return null;
+  const threadId = getThreadId(currentSession.authorId, peerId);
+  if (!dmThreads.has(threadId)) {
+    dmThreads.set(threadId, {
+      id: threadId,
+      peerId,
+      peerName: peerName || "Jogador",
+      peerColor: sanitizeColor(peerColor),
+      messages: [],
+      unread: 0
+    });
+  } else {
+    const t = dmThreads.get(threadId);
+    if (peerName) t.peerName = peerName;
+    if (peerColor) t.peerColor = sanitizeColor(peerColor);
+  }
+  return dmThreads.get(threadId);
+}
+
+function renderDmTabs() {
+  dmHeaderTabs.textContent = "";
+  for (const thread of dmThreads.values()) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "dm-tab-btn";
+    if (isDmOpen && activeDmThreadId === thread.id) {
+      btn.classList.add("is-active");
+    }
+
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = thread.peerName;
+    nameSpan.style.color = thread.peerColor;
+    btn.appendChild(nameSpan);
+
+    if (thread.unread > 0) {
+      const badge = document.createElement("span");
+      badge.className = "dm-tab-badge";
+      badge.textContent = String(thread.unread);
+      btn.appendChild(badge);
+    }
+
+    btn.addEventListener("click", () => {
+      if (isDmOpen && activeDmThreadId === thread.id) {
+        isDmOpen = false;
+        dmWindow.hidden = true;
+      } else {
+        openDmWith(thread.peerId, thread.peerName, thread.peerColor);
+      }
+      renderDmTabs();
+    });
+    dmHeaderTabs.appendChild(btn);
+  }
+}
+
+function renderDmMessages() {
+  dmMessagesEl.textContent = "";
+  const thread = activeDmThreadId ? dmThreads.get(activeDmThreadId) : null;
+  if (!thread) return;
+
+  dmTitleEl.textContent = thread.peerName;
+  dmTitleEl.style.color = thread.peerColor;
+
+  for (const msg of thread.messages) {
+    const box = document.createElement("div");
+    box.className = "dm-msg";
+
+    const head = document.createElement("div");
+    head.className = "dm-msg-head";
+    const time = document.createElement("span");
+    time.className = "dm-msg-time";
+    time.textContent = formatTime(msg.timestamp);
+    const author = document.createElement("span");
+    author.style.color = sanitizeColor(msg.color);
+    author.style.fontWeight = "700";
+    author.textContent = msg.author;
+    head.append(time, author);
+    box.appendChild(head);
+
+    if (msg.type === "roll") {
+      const card = document.createElement("div");
+      card.className = "roll-card";
+      const info = document.createElement("div");
+      info.className = "roll-info";
+      if (msg.reason) {
+        const r = document.createElement("div");
+        r.className = "roll-reason";
+        r.textContent = msg.reason;
+        info.appendChild(r);
+      }
+      const vals = (msg.rolls || []).map((r) => (r.sign < 0 ? `-${r.value}` : String(r.value)));
+      for (const mod of extractModifiers(msg.formula)) vals.push(mod);
+      const line = document.createElement("div");
+      line.className = "roll-line";
+      line.textContent = `${msg.formula} (${vals.join(",")})`;
+      info.appendChild(line);
+      const total = document.createElement("div");
+      total.className = "roll-total-box";
+      total.textContent = String(msg.total);
+      card.append(info, total);
+      box.appendChild(card);
+    } else {
+      const text = document.createElement("div");
+      appendTextWithLinks(text, String(msg.text || ""));
+      box.appendChild(text);
+    }
+
+    dmMessagesEl.appendChild(box);
+  }
+  dmMessagesEl.scrollTop = dmMessagesEl.scrollHeight;
+}
+
+function subscribeWhisperThread(threadId) {
+  if (!db || !currentSession || whisperThreadUnsubs.has(threadId)) return;
+  const parts = threadId.split("__");
+  if (parts.length !== 2 || !parts.includes(currentSession.authorId)) return;
+
+  const peerId = parts[0] === currentSession.authorId ? parts[1] : parts[0];
+  const peerUser = roomUsersList.find((u) => u.id === peerId);
+  const thread = getOrCreateDmThread(peerId, peerUser?.name || "Jogador", peerUser?.color);
+
+  const threadRef = query(
+    ref(db, `rooms/${currentSession.roomKey}/whispers/${threadId}`),
+    limitToLast(50)
+  );
+  const unsub = onChildAdded(threadRef, (snapshot) => {
+    const msg = snapshot.val();
+    if (!msg) return;
+    if (msg.authorId !== currentSession.authorId && msg.author) {
+      thread.peerName = msg.author;
+      if (msg.color) thread.peerColor = sanitizeColor(msg.color);
+    }
+    thread.messages.push(msg);
+
+    const isFresh = (msg.timestamp || Date.now()) >= roomEnteredAt;
+    const isViewingThis = isDmOpen && activeDmThreadId === thread.id && !document.hidden;
+    if (isFresh && msg.authorId !== currentSession.authorId && !isViewingThis) {
+      thread.unread += 1;
+    }
+
+    if (isDmOpen && activeDmThreadId === thread.id) {
+      renderDmMessages();
+    }
+    renderDmTabs();
+  });
+  whisperThreadUnsubs.set(threadId, unsub);
+}
+
+function openDmWith(peerId, peerName, peerColor) {
+  if (!currentSession || peerId === currentSession.authorId) return;
+  const thread = getOrCreateDmThread(peerId, peerName, peerColor);
+  if (!thread) return;
+  subscribeWhisperThread(thread.id);
+  activeDmThreadId = thread.id;
+  thread.unread = 0;
+  isDmOpen = true;
+  dmWindow.hidden = false;
+  renderDmTabs();
+  renderDmMessages();
+  dmInput.focus();
+}
+
+async function sendWhisperPayload(thread, rawText) {
+  const text = String(rawText || "").trim();
+  if (!text || !thread || !currentSession) return null;
+
+  let payload;
+  const rollMatch = text.match(/^\/(?:r|roll)\s+([\s\S]+)$/i);
+  if (rollMatch) {
+    const result = rollExpression(rollMatch[1]);
+    if (result.error) {
+      showToast(result.error);
+      return null;
+    }
+    payload = {
+      type: "roll",
+      formula: result.formula,
+      reason: result.reason,
+      rolls: result.rolls,
+      total: result.total
+    };
+  } else {
+    payload = {
+      type: "chat",
+      text: text.slice(0, 500)
+    };
+  }
+
+  const base = {
+    author: currentSession.name,
+    authorId: currentSession.authorId,
+    color: currentSession.color,
+    timestamp: serverTimestamp()
+  };
+
+  if (db) {
+    subscribeWhisperThread(thread.id);
+    try {
+      await push(ref(db, `rooms/${currentSession.roomKey}/whispers/${thread.id}`), {
+        ...base,
+        ...payload
+      });
+    } catch {
+      showToast("Erro ao enviar sussurro. Verifique as regras do Firebase.");
+      return null;
+    }
+  } else {
+    thread.messages.push({ ...base, ...payload, timestamp: Date.now() });
+    if (isDmOpen && activeDmThreadId === thread.id) renderDmMessages();
+    renderDmTabs();
+  }
+  return payload;
+}
+
+function appendWhisperEcho(label, content) {
+  const shouldScroll = isNearBottom();
+  lastGroup = null;
+  const item = document.createElement("div");
+  item.className = "msg-whisper";
+  item.textContent = `${label} ${content}`;
+  messagesEl.appendChild(item);
+  if (shouldScroll) scrollToBottom(true);
+}
+
+function findWhisperTarget(rawArgs) {
+  const candidates = roomUsersList
+    .filter((u) => u && u.id !== currentSession.authorId && u.name)
+    .sort((a, b) => b.name.length - a.name.length);
+  const lower = rawArgs.toLowerCase();
+  for (const user of candidates) {
+    const targetName = String(user.name).toLowerCase();
+    if (lower.startsWith(`${targetName} `)) {
+      return { user, message: rawArgs.slice(user.name.length + 1).trim() };
+    }
+  }
+  return null;
+}
+
 function disconnectRoom() {
   clearTimeout(typingStopTimer);
   clearUnreadState(0);
@@ -1542,6 +1807,20 @@ function disconnectRoom() {
     unsubscribeChatLock();
     unsubscribeChatLock = null;
   }
+  if (typeof unsubscribeWhispersIndex === "function") {
+    unsubscribeWhispersIndex();
+    unsubscribeWhispersIndex = null;
+  }
+  for (const unsub of whisperThreadUnsubs.values()) {
+    unsub();
+  }
+  whisperThreadUnsubs.clear();
+  dmThreads.clear();
+  activeDmThreadId = null;
+  isDmOpen = false;
+  dmWindow.hidden = true;
+  dmHeaderTabs.textContent = "";
+  dmMessagesEl.textContent = "";
   isChatLocked = false;
   chatLockInitialized = false;
   currentPin = null;
@@ -1879,6 +2158,14 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
     applyChatLockUI();
   });
 
+  const whispersIndexRef = ref(database, `rooms/${roomKey}/whispers`);
+  unsubscribeWhispersIndex = onChildAdded(whispersIndexRef, (snapshot) => {
+    const tid = snapshot.key;
+    if (tid && tid.split("__").includes(authorId)) {
+      subscribeWhisperThread(tid);
+    }
+  });
+
   const messagesRef = ref(database, `rooms/${roomKey}/messages`);
   const recentQuery = query(messagesRef, limitToLast(MESSAGE_LIMIT));
 
@@ -1966,6 +2253,25 @@ async function handleCommandOrMessage(rawText) {
     }
     refreshGmSpeakers();
     appendSystemMessage("Nome alterado", [`Seu nome agora é ${newName}.`]);
+    return;
+  }
+
+  const whisperMatch = text.match(/^\/w\s+([\s\S]+)$/i);
+  if (whisperMatch) {
+    const found = findWhisperTarget(whisperMatch[1].trim());
+    if (!found || !found.message) {
+      appendSystemMessage("Uso do /w", [
+        "Use /w Nome mensagem (ex.: /w Alex Encontrei uma chave)."
+      ]);
+      return;
+    }
+    const thread = getOrCreateDmThread(found.user.id, found.user.name, found.user.color);
+    const sent = await sendWhisperPayload(thread, found.message);
+    if (sent) {
+      const summary = sent.type === "roll" ? `${sent.formula} = ${sent.total}` : sent.text;
+      appendWhisperEcho(`[Sussurro → ${found.user.name}]`, summary);
+      renderDmTabs();
+    }
     return;
   }
 
@@ -2632,6 +2938,21 @@ statForm.addEventListener("submit", (event) => {
       u.id === currentSession.authorId ? { ...u, sheet: currentSession.sheet } : u
     )
   );
+});
+
+dmCloseBtn.addEventListener("click", () => {
+  isDmOpen = false;
+  dmWindow.hidden = true;
+  renderDmTabs();
+});
+
+dmForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const thread = activeDmThreadId ? dmThreads.get(activeDmThreadId) : null;
+  if (!thread) return;
+  const text = dmInput.value;
+  dmInput.value = "";
+  await sendWhisperPayload(thread, text);
 });
 
 document.addEventListener("keydown", (event) => {

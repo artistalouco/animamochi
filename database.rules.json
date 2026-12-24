@@ -120,6 +120,16 @@
             ".validate": "!newData.exists() || (newData.hasChildren(['title', 'savedAt']) && newData.child('title').isString() && newData.child('title').val().length >= 1 && newData.child('title').val().length <= 60 && newData.child('savedAt').val() === now)"
           }
         },
+        "whispers": {
+          ".read": true,
+          "$threadId": {
+            ".read": true,
+            "$msgId": {
+              ".write": "!data.exists() && newData.exists()",
+              ".validate": "newData.hasChildren(['type', 'author', 'authorId', 'color', 'timestamp']) && (newData.child('type').val() === 'chat' || newData.child('type').val() === 'roll') && newData.child('author').isString() && newData.child('author').val().length >= 1 && newData.child('author').val().length <= 32 && newData.child('authorId').isString() && newData.child('color').isString() && newData.child('color').val().matches(/^#[0-9a-fA-F]{6}$/) && newData.child('timestamp').val() === now"
+            }
+          }
+        },
         "messages": {
           ".read": true,
           ".write": "!newData.exists()",

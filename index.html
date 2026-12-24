@@ -85,6 +85,7 @@
       <div class="room-info">
         <h2 id="room-title">Sala</h2>
         <span id="profile-badge" class="profile-badge"></span>
+        <div id="dm-header-tabs" class="dm-header-tabs" aria-label="Conversas privadas"></div>
       </div>
       <div class="header-actions">
         <button id="pin-btn" type="button" class="btn btn-ghost pin-btn" title="Ver mensagem fixada pelo GM">Pin<span id="pin-dot" class="pin-dot" hidden></span></button>
@@ -652,6 +653,18 @@
       </form>
     </div>
   </div>
+
+  <aside id="dm-window" class="dm-window" aria-label="Conversa privada" hidden>
+    <div class="dm-header">
+      <span id="dm-title" class="dm-title">Privado</span>
+      <button id="dm-close-btn" type="button" class="combat-icon-btn" title="Minimizar conversa">−</button>
+    </div>
+    <div id="dm-messages" class="dm-messages" aria-live="polite"></div>
+    <form id="dm-form" class="dm-form" autocomplete="off">
+      <input id="dm-input" type="text" maxlength="500" placeholder="Mensagem privada ou /r 2d10+3">
+      <button type="submit" class="btn btn-primary dm-send-btn">Enviar</button>
+    </form>
+  </aside>
 
   <div id="toast" class="toast" hidden></div>
 
