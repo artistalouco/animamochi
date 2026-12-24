@@ -21,62 +21,103 @@
   </section>
 
   <section id="setup-view" class="setup-view" hidden>
-    <div class="setup-card">
-      <header class="setup-header">
-        <h1>MesaRPG</h1>
-        <p>Chat leve em tempo real com rolagem de dados.</p>
-      </header>
+    <div class="setup-layout">
+      <div class="setup-card">
+        <header class="setup-header">
+          <h1>MesaRPG</h1>
+          <p>Chat leve em tempo real com rolagem de dados.</p>
+        </header>
 
-      <div id="setup-error" class="alert alert-error" hidden></div>
+        <div id="setup-error" class="alert alert-error" hidden></div>
 
-      <form id="setup-form" class="setup-form" autocomplete="off">
-        <div class="field">
-          <div class="rooms-field-header">
-            <span>Salas existentes</span>
-            <span id="rooms-slots" class="rooms-slots">0/5</span>
+        <form id="setup-form" class="setup-form" autocomplete="off">
+          <div class="field">
+            <div class="rooms-field-header">
+              <span>Salas existentes</span>
+              <span id="rooms-slots" class="rooms-slots">0/5</span>
+            </div>
+            <div id="rooms-list" class="rooms-list" role="listbox" aria-label="Salas existentes"></div>
           </div>
-          <div id="rooms-list" class="rooms-list" role="listbox" aria-label="Salas existentes"></div>
-        </div>
 
-        <label class="field">
-          <span>Sala selecionada ou nova sala</span>
-          <input id="room-input" type="text" maxlength="40" placeholder="ex.: campanha-sexta" required>
-        </label>
+          <label class="field">
+            <span>Sala selecionada ou nova sala</span>
+            <input id="room-input" type="text" maxlength="40" placeholder="ex.: campanha-sexta" required>
+          </label>
 
-        <label class="field">
-          <span>Seu nome</span>
-          <input id="name-input" type="text" maxlength="32" placeholder="ex.: Alex" required>
-        </label>
+          <label class="field">
+            <span>Seu nome</span>
+            <input id="name-input" type="text" maxlength="32" placeholder="ex.: Alex" required>
+          </label>
 
-        <div class="field">
-          <span>Cor de destaque</span>
-          <div class="color-controls">
-            <div id="color-picker" class="color-picker" role="radiogroup" aria-label="Cores rápidas"></div>
-            <label class="custom-color-label" title="Abrir quadro de cores com matizes">
-              <input id="custom-color-input" type="color" value="#60a5fa" aria-label="Escolher qualquer cor">
-              <span id="custom-color-hex">#60a5fa</span>
-            </label>
+          <div class="field">
+            <span>Cor de destaque</span>
+            <div class="color-controls">
+              <div id="color-picker" class="color-picker" role="radiogroup" aria-label="Cores rápidas"></div>
+              <label class="custom-color-label" title="Abrir quadro de cores com matizes">
+                <input id="custom-color-input" type="color" value="#60a5fa" aria-label="Escolher qualquer cor">
+                <span id="custom-color-hex">#60a5fa</span>
+              </label>
+            </div>
           </div>
-        </div>
 
-        <div class="field">
-          <span>Cor do texto</span>
-          <div class="color-controls">
-            <div id="text-color-picker" class="color-picker" role="radiogroup" aria-label="Cores rápidas do texto"></div>
-            <label class="custom-color-label" title="Escolher qualquer cor para suas mensagens">
-              <input id="custom-text-color-input" type="color" value="#e8e2dc" aria-label="Cor personalizada do texto">
-              <span id="custom-text-color-hex">#e8e2dc</span>
-            </label>
+          <div class="field">
+            <span>Cor do texto</span>
+            <div class="color-controls">
+              <div id="text-color-picker" class="color-picker" role="radiogroup" aria-label="Cores rápidas do texto"></div>
+              <label class="custom-color-label" title="Escolher qualquer cor para suas mensagens">
+                <input id="custom-text-color-input" type="color" value="#e8e2dc" aria-label="Cor personalizada do texto">
+                <span id="custom-text-color-hex">#e8e2dc</span>
+              </label>
+            </div>
           </div>
-        </div>
 
-        <label class="checkbox-field">
-          <input id="gm-input" type="checkbox">
-          <span>Sou Mestre (GM)</span>
-        </label>
+          <label class="checkbox-field">
+            <input id="gm-input" type="checkbox">
+            <span>Sou Mestre (GM)</span>
+          </label>
 
-        <button type="submit" class="btn btn-primary">Entrar na sala</button>
-      </form>
+          <button type="submit" class="btn btn-primary">Entrar na sala</button>
+        </form>
+      </div>
+
+      <aside class="setup-news" aria-label="Novidades do site">
+        <h2 class="setup-news-title">Novidades</h2>
+        <p class="setup-news-date">O que já está disponível</p>
+        <ul class="setup-news-list">
+          <li>Lista de salas (até 5) com seleção ou criação</li>
+          <li>Perfil salvo localmente (nome, cor de destaque, cor do texto, imagem 150×150, GM)</li>
+          <li>Limite de 1 GM por sala</li>
+          <li>Chat em tempo real agrupado por jogador</li>
+          <li>Comandos /d, /me, /r, /gm, /nick, /w, /help</li>
+          <li>Edição da última mensagem com seta ↑</li>
+          <li>Links clicáveis (http:// / https://)</li>
+          <li>Atalhos rápidos de dados (2d10, 1d10, 1d20, 1d6) + modificador (-5 a +10)</li>
+          <li>Animação de antecipação com suspense nas rolagens</li>
+          <li>Seletor do GM (Eu, Narrador, NPCs)</li>
+          <li>Bloquear/liberar chat (só GM)</li>
+          <li>Indicador "está escrevendo..."</li>
+          <li>Aviso de saída da sala</li>
+          <li>Contador de não lidas na aba + destaque que some ao ler</li>
+          <li>Conversas privadas (DM) com abas no topo, mini janela e dados</li>
+          <li>Painel lateral Na sala com avatar 150×150, 5 barrinhas (PV, PM, PE, DC, extra) e anotações</li>
+          <li>Painel Pistas (imagens com descrição para o GM)</li>
+          <li>Painel Notas privadas (editor rico local)</li>
+          <li>Pin (anúncio formatado fixado pelo GM)</li>
+          <li>Log (diário com download TXT, DOC, PDF e limpeza do chat)</li>
+          <li>Toggle de Notas e Tabuleiro</li>
+          <li>Tabuleiro interativo (Top-down, Isométrico, Isométrico 2:1 45°, Hexagonal e Quadrada)</li>
+          <li>Imagem de fundo sem deformação e espelhamento (X/Y)</li>
+          <li>Edição de tiles bloqueados/paredes com colisão</li>
+          <li>Navegação livre de mapas + mini avatares de quem está olhando</li>
+          <li>Régua de medição acima dos tokens</li>
+          <li>Árvore de pastas/subpastas de tokens (NPCs, Jogadores, Props)</li>
+          <li>Biblioteca universal de tokens + instâncias independentes por mapa</li>
+          <li>Formatos por tipo (Player círculo, NPC quadrado, Prop triângulo, Informação !)</li>
+          <li>Arrasto com rastro e distância, altura (-10 a +10) com sombra e status em emoji</li>
+          <li>Painel de Iniciativa (rodada, seta ▸, pular × + X vermelho, foco único da câmera)</li>
+          <li>Rolagens por token (alcance com previsão e desconto automático de PM/PE/DC)</li>
+        </ul>
+      </aside>
     </div>
   </section>
 
