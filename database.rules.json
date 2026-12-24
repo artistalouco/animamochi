@@ -22,6 +22,9 @@
             "color": {
               ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
             },
+            "textColor": {
+              ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+            },
             "isGm": {
               ".validate": "newData.isBoolean()"
             },
@@ -137,6 +140,9 @@
               ".validate": "newData.isString() && newData.val().length >= 8 && newData.val().length <= 32"
             },
             "color": {
+              ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+            },
+            "textColor": {
               ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
             },
             "isGm": {

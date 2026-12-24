@@ -37,6 +37,17 @@ const PRESET_COLORS = [
   "#fb923c",
   "#f472b6"
 ];
+const DEFAULT_TEXT_COLOR = "#e8e2dc";
+const PRESET_TEXT_COLORS = [
+  "#e8e2dc",
+  "#d6cbc2",
+  "#fde68a",
+  "#bae6fd",
+  "#bbf7d0",
+  "#fecaca",
+  "#e9d5ff",
+  "#fed7aa"
+];
 
 const gateView = document.getElementById("gate-view");
 const gateForm = document.getElementById("gate-form");
@@ -54,6 +65,9 @@ const gmInput = document.getElementById("gm-input");
 const colorPicker = document.getElementById("color-picker");
 const customColorInput = document.getElementById("custom-color-input");
 const customColorHex = document.getElementById("custom-color-hex");
+const textColorPicker = document.getElementById("text-color-picker");
+const customTextColorInput = document.getElementById("custom-text-color-input");
+const customTextColorHex = document.getElementById("custom-text-color-hex");
 const roomTitle = document.getElementById("room-title");
 const profileBadge = document.getElementById("profile-badge");
 const copyLinkBtn = document.getElementById("copy-link-btn");
@@ -247,6 +261,7 @@ let unreadClearTimer = null;
 let unreadCount = 0;
 let roomEnteredAt = 0;
 let selectedColor = PRESET_COLORS[0];
+let selectedTextColor = DEFAULT_TEXT_COLOR;
 let currentSession = null;
 let lastGroup = null;
 
@@ -378,6 +393,34 @@ function syncColorUI(color) {
   customColorInput.value = selectedColor;
   customColorHex.textContent = selectedColor;
   renderColorPicker(selectedColor);
+}
+
+function sanitizeTextColor(color) {
+  return isValidHexColor(color) ? color : DEFAULT_TEXT_COLOR;
+}
+
+function syncTextColorUI(color) {
+  selectedTextColor = sanitizeTextColor(color);
+  customTextColorInput.value = selectedTextColor;
+  customTextColorHex.textContent = selectedTextColor;
+  renderTextColorPicker(selectedTextColor);
+}
+
+function renderTextColorPicker(activeColor) {
+  textColorPicker.textContent = "";
+  for (const color of PRESET_TEXT_COLORS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "color-swatch";
+    btn.style.backgroundColor = color;
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("aria-label", color);
+    btn.setAttribute("aria-checked", String(color.toLowerCase() === activeColor.toLowerCase()));
+    btn.addEventListener("click", () => {
+      syncTextColorUI(color);
+    });
+    textColorPicker.appendChild(btn);
+  }
 }
 
 function renderColorPicker(activeColor) {
@@ -570,6 +613,9 @@ function appendMessage(msg, msgId = null) {
   if (msg.type === "me") {
     const body = document.createElement("div");
     body.className = "msg-line msg-me";
+    if (isValidHexColor(msg.textColor)) {
+      body.style.color = msg.textColor;
+    }
     appendTextWithLinks(body, `${msg.author} ${msg.text}`);
     groupEl.appendChild(body);
     targetEl = body;
@@ -686,6 +732,9 @@ function appendMessage(msg, msgId = null) {
   } else {
     const body = document.createElement("div");
     body.className = "msg-line";
+    if (isValidHexColor(msg.textColor)) {
+      body.style.color = msg.textColor;
+    }
     appendTextWithLinks(body, String(msg.text || ""));
     groupEl.appendChild(body);
     targetEl = body;
@@ -1644,13 +1693,14 @@ function getActiveSpeaker() {
   };
 }
 
-async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, sheet }) {
+async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, avatarUrl, sheet }) {
   disconnectRoom();
   messagesEl.textContent = "";
   lastGroup = null;
   roomEnteredAt = Date.now();
 
   const safeAvatar = normalizeImageUrl(avatarUrl) || "";
+  const safeTextColor = sanitizeTextColor(textColor);
   const safeSheet = normalizeSheet(sheet);
   const roomKey = roomSlug;
 
@@ -1689,12 +1739,13 @@ async function enterRoom({ roomSlug, name, color, isGm, authorId, avatarUrl, she
     } catch {}
   }
 
-  currentSession = { roomSlug, roomKey, name, color, isGm, authorId, avatarUrl: safeAvatar, sheet: safeSheet };
+  currentSession = { roomSlug, roomKey, name, color, textColor: safeTextColor, isGm, authorId, avatarUrl: safeAvatar, sheet: safeSheet };
 
   saveProfile({
     authorId,
     name,
     color,
+    textColor: safeTextColor,
     isGm,
     avatarUrl: safeAvatar,
     sheet: safeSheet,
@@ -1860,6 +1911,7 @@ async function sendPayload(payload) {
     author: speaker.author,
     authorId: currentSession.authorId,
     color: speaker.color,
+    textColor: sanitizeTextColor(currentSession.textColor),
     isGm: speaker.isGm,
     timestamp: serverTimestamp()
   };
@@ -2013,6 +2065,7 @@ setupForm.addEventListener("submit", async (event) => {
     roomSlug,
     name,
     color: selectedColor,
+    textColor: selectedTextColor,
     isGm: gmInput.checked,
     authorId: ensureAuthorId(saved),
     avatarUrl: saved?.avatarUrl || "",
@@ -2608,6 +2661,10 @@ customColorInput.addEventListener("input", () => {
   syncColorUI(customColorInput.value);
 });
 
+customTextColorInput.addEventListener("input", () => {
+  syncTextColorUI(customTextColorInput.value);
+});
+
 gateForm.addEventListener("submit", (event) => {
   event.preventDefault();
   gateError.hidden = true;
@@ -2631,6 +2688,7 @@ function init() {
   const urlRoom = slugifyRoom(urlParams.get("sala") || "");
 
   syncColorUI(saved?.color || PRESET_COLORS[0]);
+  syncTextColorUI(saved?.textColor || DEFAULT_TEXT_COLOR);
 
   roomInput.value = urlRoom || saved?.lastRoom || "";
   nameInput.value = saved?.name || "";
