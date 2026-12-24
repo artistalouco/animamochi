@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Buragato</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="stage">
+    <div id="ui">
+      <div class="bar"></div>
+      <div class="bar"></div>
+    </div>
+
+    <div id="titleScreen">
+      <h1>BURAGATO</h1>
+      <button id="startBtn" type="button">START</button>
+    </div>
+
+    <div id="skipHint" class="hidden">[ESPAÇO / CLIQUE] PULAR</div>
+    <div id="subtitle" class="hidden"></div>
+    <div id="hud" class="hidden">WASD/Setas: Mover | Shift: Correr | Espaço: Pular | E: Miar</div>
+    <div id="livesHud" class="hidden" aria-label="Vidas"></div>
+    <div id="meowPop">Miau!</div>
+
+    <div id="gameOverScreen" class="hidden">
+      <h2>GAME OVER</h2>
+      <p>As 7 vidas se foram na chuva.</p>
+      <button id="gameOverRetryBtn" type="button">RECOMEÇAR</button>
+    </div>
+
+    <div id="choiceScreen" class="hidden">
+      <button id="choiceResolveBtn" type="button">Tem como resolver isso...</button>
+      <button id="choiceSelfishBtn" type="button">Só cabe um.</button>
+    </div>
+
+    <div id="endingScreen" class="hidden">
+      <p id="endingText"></p>
+      <button id="endingRetryBtn" type="button">JOGAR DE NOVO</button>
+    </div>
+
+    <div id="comicFlash" class="hidden"></div>
+
+    <div id="winScreen" class="hidden">
+      <h2>BURAGATO!</h2>
+      <p>O gato preto entrou... e o laranja safado saiu.</p>
+      <button id="retryBtn" type="button">JOGAR DE NOVO</button>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/textures.js"></script>
+  <script src="js/scene.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

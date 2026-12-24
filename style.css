@@ -87,6 +87,39 @@ code {
   display: grid;
   place-items: center;
   padding: 16px;
+  position: relative;
+}
+
+.buragato-banner {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  width: 120px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  color: var(--accent);
+  text-decoration: none;
+  overflow: hidden;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  z-index: 10;
+}
+
+.buragato-banner:hover {
+  background: var(--surface-elevated);
+  color: #f0be96;
+}
+
+.buragato-title {
+  font-family: "Courier New", Courier, monospace;
+  font-size: 0.95rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-shadow: 1px 1px 0 #0a0807;
+  image-rendering: pixelated;
 }
 
 .setup-layout {
