@@ -166,6 +166,13 @@ export function createBoardController(getContext) {
   const aoePinBtn = document.getElementById("board-aoe-pin-btn");
   const aoeClearZonesBtn = document.getElementById("board-aoe-clear-zones-btn");
   const modeBannerEl = document.getElementById("board-mode-banner");
+  const fogBarEl = document.getElementById("board-fog-bar");
+  const fogToggleBtn = document.getElementById("board-fog-toggle-btn");
+  const fogPaintBtn = document.getElementById("board-fog-paint-btn");
+  const losWallBtn = document.getElementById("board-los-wall-btn");
+  const fogCoverAllBtn = document.getElementById("board-fog-cover-all-btn");
+  const fogClearBtn = document.getElementById("board-fog-clear-btn");
+  const losClearBtn = document.getElementById("board-los-clear-btn");
   const rangeClearBtn = document.getElementById("board-range-clear-btn");
   const combatOpenBtn = document.getElementById("board-combat-open-btn");
   const combatPanel = document.getElementById("board-combat-panel");
@@ -314,6 +321,28 @@ export function createBoardController(getContext) {
   let zonePaintActionAdd = true;
   let zonePaintDirty = false;
   let draftZoneTiles = null;
+
+  let isFogPaintMode = false;
+  let isPaintingFog = false;
+  let fogPaintActionCover = true;
+  let fogPaintDirty = false;
+  let draftFogTiles = null;
+
+  let isLosWallMode = false;
+  let isDrawingLosWall = false;
+  let losWallStart = null;
+  let losWallEnd = null;
+
+  const FOG_EXPLORED_KEY = "mesarpg_fog_explored_v1";
+  let fogExploredAll = {};
+  try {
+    const raw = localStorage.getItem(FOG_EXPLORED_KEY);
+    if (raw) fogExploredAll = JSON.parse(raw) || {};
+  } catch {
+    fogExploredAll = {};
+  }
+  let cachedVisSig = "";
+  let cachedVisSet = new Set();
 
   let rafPending = false;
   const tilePulses = [];
@@ -680,13 +709,158 @@ export function createBoardController(getContext) {
     return getTokenInstancesOnMap(token, map).length > 0;
   }
 
+  function saveFogExplored() {
+    try {
+      localStorage.setItem(FOG_EXPLORED_KEY, JSON.stringify(fogExploredAll));
+    } catch {
+      /* ignore quota */
+    }
+  }
+
+  function getFogExploredForMap(map) {
+    if (!map) return new Set();
+    const version = Number(map.fogVersion) || 0;
+    const entry = fogExploredAll[map.id];
+    if (!entry || entry.version !== version) {
+      fogExploredAll[map.id] = { version, keys: [] };
+      return new Set();
+    }
+    return new Set(Array.isArray(entry.keys) ? entry.keys : []);
+  }
+
+  function addFogExploredKeys(map, keys) {
+    if (!map || !keys || keys.size === 0) return;
+    const version = Number(map.fogVersion) || 0;
+    const entry = fogExploredAll[map.id];
+    const set = entry && entry.version === version ? new Set(entry.keys || []) : new Set();
+    let changed = false;
+    for (const k of keys) {
+      if (!set.has(k)) {
+        set.add(k);
+        changed = true;
+      }
+    }
+    if (changed) {
+      fogExploredAll[map.id] = { version, keys: Array.from(set) };
+      saveFogExplored();
+    }
+  }
+
+  function getFogTilesObj(map) {
+    if (!map) return {};
+    if (isPaintingFog && draftFogTiles) return draftFogTiles;
+    return map.fog && typeof map.fog === "object" ? map.fog : {};
+  }
+
+  function commitFogTiles(mapId, nextObj) {
+    const clean = {};
+    for (const [k, v] of Object.entries(nextObj || {})) {
+      if (v) clean[k] = true;
+    }
+    const { db } = getContext();
+    if (db) {
+      set(ref(db, getBoardPath(`maps/${mapId}/fog`)), Object.keys(clean).length ? clean : null).catch(() => {});
+    } else if (maps[mapId]) {
+      maps[mapId].fog = clean;
+      scheduleRender();
+    }
+  }
+
+  function segOrient(ax, ay, bx, by, cx, cy) {
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  }
+
+  function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+    const o1 = segOrient(ax, ay, bx, by, cx, cy);
+    const o2 = segOrient(ax, ay, bx, by, dx, dy);
+    const o3 = segOrient(cx, cy, dx, dy, ax, ay);
+    const o4 = segOrient(cx, cy, dx, dy, bx, by);
+    return (o1 > 0 && o2 < 0 || o1 < 0 && o2 > 0) && (o3 > 0 && o4 < 0 || o3 < 0 && o4 > 0);
+  }
+
+  function distPointToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function isVisionTokenForViewer(t, isGm, authorId) {
+    if (!t || Number(t.vision) <= 0) return false;
+    if (isGm) return true;
+    if (t.kind === "player") return true;
+    return Boolean(t.ownerId && t.ownerId === authorId);
+  }
+
+  function computeLiveVisibleSet(map, cells) {
+    const { isGm, authorId } = getContext();
+    const viewers = Object.entries(tokens)
+      .filter(([, t]) => t && t.mapId === map.id && t.onMap !== false && isVisionTokenForViewer(t, isGm, authorId))
+      .map(([id, t]) => ({ id, q: Number(t.q) || 0, r: Number(t.r) || 0, vision: Math.round(Number(t.vision) || 0) }));
+
+    const walls = map.losWalls && typeof map.losWalls === "object" ? Object.values(map.losWalls) : [];
+    const zoneTiles = map.zoneTiles && typeof map.zoneTiles === "object" ? map.zoneTiles : {};
+    const fireLights = [];
+    for (const [k, preset] of Object.entries(zoneTiles)) {
+      if (preset !== "fire") continue;
+      const [qs, rs] = k.split(",");
+      fireLights.push({ q: Number(qs) || 0, r: Number(rs) || 0, vision: 1 });
+    }
+    const allViewers = [...viewers, ...fireLights];
+    const sig = `${map.id}|${isGm ? "gm" : authorId}|${allViewers.map((v) => `${v.id || "f"}:${v.q},${v.r}:${v.vision}`).join(";")}|${walls.length}`;
+    if (sig === cachedVisSig) return cachedVisSet;
+
+    const vis = new Set();
+    for (const v of allViewers) {
+      const vPos = cellToPlane(v.q, v.r, map);
+      for (const cell of cells) {
+        const key = `${cell.q},${cell.r}`;
+        if (vis.has(key)) continue;
+        if (cellDistance(v, cell, map) > v.vision) continue;
+        if (cell.q === v.q && cell.r === v.r) {
+          vis.add(key);
+          continue;
+        }
+        const cPos = cellToPlane(cell.q, cell.r, map);
+        let blocked = false;
+        for (const w of walls) {
+          if (!w) continue;
+          if (segmentsIntersect(vPos.x, vPos.y, cPos.x, cPos.y, Number(w.x1), Number(w.y1), Number(w.x2), Number(w.y2))) {
+            blocked = true;
+            break;
+          }
+        }
+        if (!blocked) vis.add(key);
+      }
+    }
+
+    cachedVisSig = sig;
+    cachedVisSet = vis;
+    return vis;
+  }
+
   function getVisibleMapTokens() {
     const map = getActiveMap();
     if (!map) return [];
-    const { isGm } = getContext();
+    const { isGm, authorId } = getContext();
+    const fogActive = !isGm && Boolean(map.fogEnabled);
+    const fogObj = fogActive ? getFogTilesObj(map) : null;
+    const liveVis = fogActive ? computeLiveVisibleSet(map, getMapCells(map).cells) : null;
+    const hasVisionTokens = fogActive && Object.values(tokens).some((t) => t && t.mapId === map.id && t.onMap !== false && isVisionTokenForViewer(t, false, authorId));
+
     return Object.entries(tokens)
       .filter(([, t]) => t && t.mapId === map.id && t.onMap !== false)
-      .filter(([, t]) => isGm || !isTokenHiddenForPlayers(t))
+      .filter(([, t]) => {
+        if (isGm) return true;
+        if (isTokenHiddenForPlayers(t)) return false;
+        if (!fogActive) return true;
+        if ((t.ownerId && t.ownerId === authorId) || t.kind === "player") return true;
+        const key = `${Number(t.q) || 0},${Number(t.r) || 0}`;
+        if (hasVisionTokens) return liveVis.has(key);
+        return !fogObj[key];
+      })
       .map(([id, t]) => ({ id, ...t }));
   }
 
@@ -1696,7 +1870,80 @@ export function createBoardController(getContext) {
       })
       .sort((a, b) => a.wPos.y - b.wPos.y);
 
+    // Marcadores de emoji das áreas persistentes (abaixo do fog)
+    for (const zc of zoneCenters) {
+      ctx.save();
+      ctx.font = "16px system-ui, Apple Color Emoji, Segoe UI Emoji, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(zc.emoji, zc.wPos.x, zc.wPos.y);
+      ctx.restore();
+    }
+
+    // 1. Camada abaixo do fog: tokens sem visão (vision <= 0)
     for (const { token, wPos } of list) {
+      if ((Number(token.vision) || 0) >= 1) continue;
+      if (draggingToken && token.id === draggingToken.id) {
+        drawToken(token, wPos.x, wPos.y, 0.35, isIso);
+      } else {
+        drawToken(token, wPos.x, wPos.y, 1, isIso);
+      }
+    }
+
+    // 2. Camada Fog of War (acima do grid e dos tokens sem visão)
+    const fogEnabled = Boolean(map.fogEnabled);
+    if (fogEnabled || (isGm && isFogPaintMode)) {
+      const fogObj = getFogTilesObj(map);
+      const liveVis = computeLiveVisibleSet(map, cells);
+      const { authorId } = getContext();
+      const hasFireLights = Boolean(map.zoneTiles && Object.values(map.zoneTiles).some((p) => p === "fire"));
+      const hasVisionTokens = hasFireLights || Object.values(tokens).some(
+        (t) => t && t.mapId === map.id && t.onMap !== false && isVisionTokenForViewer(t, isGm, authorId)
+      );
+      if (!isGm && hasVisionTokens && liveVis.size > 0) {
+        addFogExploredKeys(map, liveVis);
+      }
+      const exploredSet = getFogExploredForMap(map);
+
+      ctx.save();
+      if (map.viewMode === "iso") {
+        ctx.transform(1, 0, 0, ISO_Y_SCALE, 0, 0);
+      } else if (map.viewMode === "iso34") {
+        ctx.transform(COS45, ISO_Y_SCALE * COS45, -COS45, ISO_Y_SCALE * COS45, 0, 0);
+      }
+
+      for (const cell of cells) {
+        const key = `${cell.q},${cell.r}`;
+        const manuallyFogged = Boolean(fogObj[key]);
+        let fillAlpha = 0;
+
+        if (hasVisionTokens && liveVis.has(key)) {
+          fillAlpha = 0;
+        } else if (isGm) {
+          if (manuallyFogged) fillAlpha = 0.55;
+          else if (fogEnabled && hasVisionTokens) fillAlpha = 0.45;
+        } else if (fogEnabled) {
+          if (hasVisionTokens) {
+            if (exploredSet.has(key) && !manuallyFogged) fillAlpha = 0.6;
+            else fillAlpha = 0.96;
+          } else {
+            fillAlpha = manuallyFogged ? 0.96 : 0;
+          }
+        }
+
+        if (fillAlpha > 0) {
+          const pos = cellToPlane(cell.q, cell.r, map);
+          traceCellPath(pos.x, pos.y, -1.5, map);
+          ctx.fillStyle = `rgba(6, 5, 5, ${fillAlpha})`;
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 3. Camada acima do fog: tokens com visão (vision >= 1)
+    for (const { token, wPos } of list) {
+      if ((Number(token.vision) || 0) < 1) continue;
       if (draggingToken && token.id === draggingToken.id) {
         drawToken(token, wPos.x, wPos.y, 0.35, isIso);
       } else {
@@ -1785,13 +2032,33 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
-    // Marcadores de emoji das áreas persistentes
-    for (const zc of zoneCenters) {
+    // Desenhar linhas de parede de LoS (visíveis para o GM)
+    if (isGm) {
+      const wallsObj = map.losWalls && typeof map.losWalls === "object" ? map.losWalls : {};
       ctx.save();
-      ctx.font = "16px system-ui, Apple Color Emoji, Segoe UI Emoji, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(zc.emoji, zc.wPos.x, zc.wPos.y);
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(255, 92, 92, 0.85)";
+      ctx.lineWidth = isLosWallMode ? 3.5 : 2;
+      for (const w of Object.values(wallsObj)) {
+        if (!w) continue;
+        const p1 = planeToWorld(Number(w.x1), Number(w.y1), map);
+        const p2 = planeToWorld(Number(w.x2), Number(w.y2), map);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+      if (isDrawingLosWall && losWallStart && losWallEnd) {
+        const p1 = planeToWorld(losWallStart.x, losWallStart.y, map);
+        const p2 = planeToWorld(losWallEnd.x, losWallEnd.y, map);
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = "#f0be96";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -2272,6 +2539,12 @@ export function createBoardController(getContext) {
     if (isEditingTiles) {
       modeBannerEl.textContent = "✎ EDITANDO TILES — Clique ou arraste para remover/restaurar";
       modeBannerEl.hidden = false;
+    } else if (isFogPaintMode) {
+      modeBannerEl.textContent = "☁ PINTANDO NÉVOA — Botão esq.: cobrir · dir.: revelar";
+      modeBannerEl.hidden = false;
+    } else if (isLosWallMode) {
+      modeBannerEl.textContent = "╱ PAREDES LoS — Esq.: arrastar linha · dir.: apagar linha";
+      modeBannerEl.hidden = false;
     } else if (isAoeMode && isAoePinMode) {
       const label = (ZONE_PRESETS[aoePreset] || ZONE_PRESETS.area).label;
       modeBannerEl.textContent = `◉ AoE FIXAR (${label}) — Botão esq.: pintar · dir.: apagar`;
@@ -2282,6 +2555,20 @@ export function createBoardController(getContext) {
     } else {
       modeBannerEl.hidden = true;
     }
+  }
+
+  function syncFogControls() {
+    const { isGm } = getContext();
+    const map = getActiveMap();
+    if (!fogBarEl) return;
+    fogBarEl.hidden = !isGm || !map;
+    if (!isGm || !map) return;
+    const enabled = Boolean(map.fogEnabled);
+    fogToggleBtn.textContent = enabled ? "Névoa: ON" : "Névoa: OFF";
+    fogToggleBtn.classList.toggle("is-active", enabled);
+    fogPaintBtn.classList.toggle("is-active", isFogPaintMode);
+    losWallBtn.classList.toggle("is-active", isLosWallMode);
+    syncModeBanner();
   }
 
   function syncAoeControls() {
@@ -2433,6 +2720,55 @@ export function createBoardController(getContext) {
     ctxMenu.appendChild(statusGrid);
     renderDurations();
     ctxMenu.appendChild(durBox);
+
+    if (isGm) {
+      const visRowLabel = document.createElement("div");
+      visRowLabel.className = "ctx-subtitle";
+      visRowLabel.textContent = "Visão (tiles)";
+      ctxMenu.appendChild(visRowLabel);
+
+      const visRow = document.createElement("div");
+      visRow.className = "ctx-dur-row";
+      visRow.style.padding = "2px 6px 6px";
+      const visTitle = document.createElement("span");
+      visTitle.textContent = "Alcance";
+      const visCtrls = document.createElement("div");
+      visCtrls.className = "ctx-dur-controls";
+      const vMinus = document.createElement("button");
+      vMinus.type = "button";
+      vMinus.className = "ctx-dur-btn";
+      vMinus.textContent = "−";
+      const vVal = document.createElement("span");
+      vVal.className = "ctx-dur-val";
+      const setVLabel = (v) => {
+        vVal.textContent = v > 0 ? `${v}t` : "OFF";
+      };
+      setVLabel(Math.max(0, Math.round(Number(token.vision) || 0)));
+      const vPlus = document.createElement("button");
+      vPlus.type = "button";
+      vPlus.className = "ctx-dur-btn";
+      vPlus.textContent = "+";
+      const applyVision = (nextV) => {
+        const clamped = Math.max(0, Math.min(30, Math.round(nextV)));
+        token.vision = clamped;
+        if (tokens[token.id]) tokens[token.id].vision = clamped;
+        setVLabel(clamped);
+        cachedVisSig = "";
+        saveTokenPatch(token.id, { vision: clamped });
+        scheduleRender();
+      };
+      vMinus.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        applyVision((Number(token.vision) || 0) - 1);
+      });
+      vPlus.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        applyVision((Number(token.vision) || 0) + 1);
+      });
+      visCtrls.append(vMinus, vVal, vPlus);
+      visRow.append(visTitle, visCtrls);
+      ctxMenu.appendChild(visRow);
+    }
 
     const sizeLabel = document.createElement("div");
     sizeLabel.className = "ctx-subtitle";
@@ -2696,6 +3032,7 @@ export function createBoardController(getContext) {
     maps = data?.maps || {};
     tokens = data?.tokens || {};
     customFolders = data?.folders || {};
+    cachedVisSig = "";
     if (localViewedMapId && maps[localViewedMapId]) {
       activeMapId = localViewedMapId;
     } else if (data?.activeMapId && maps[data.activeMapId]) {
@@ -2710,6 +3047,7 @@ export function createBoardController(getContext) {
     renderTokensList();
     renderCombatPanel(true);
     syncAoeControls();
+    syncFogControls();
 
     if (!rollsModal.hidden && activeRollsTokenId) renderRollsList();
     if (prevMapId !== activeMapId) {
@@ -2800,9 +3138,12 @@ export function createBoardController(getContext) {
     if (isEditingTiles) {
       isRulerMode = false;
       isAoeMode = false;
+      isFogPaintMode = false;
+      isLosWallMode = false;
       rulerBtn.classList.remove("is-active");
       aoeBtn.classList.remove("is-active");
       aoeBar.hidden = true;
+      syncFogControls();
     }
     editTilesBtn.classList.toggle("is-active", isEditingTiles);
     canvas.style.cursor = isEditingTiles ? "crosshair" : "default";
@@ -2830,11 +3171,73 @@ export function createBoardController(getContext) {
 
   aoeBtn.addEventListener("click", () => {
     isAoeMode = !isAoeMode;
+    if (isFogPaintMode) {
+      const { isGm } = getContext();
+      if (isGm && (event.button === 0 || event.button === 2)) {
+        const { cellSet } = getMapCells(map);
+        const plane = worldToPlane(world.x, world.y, map);
+        const cell = planeToCell(plane.x, plane.y, map);
+        const key = `${cell.q},${cell.r}`;
+        if (cellSet.has(key)) {
+          isPaintingFog = true;
+          fogPaintActionCover = event.button === 0;
+          fogPaintDirty = true;
+          draftFogTiles = { ...(map.fog || {}) };
+          if (fogPaintActionCover) draftFogTiles[key] = true;
+          else delete draftFogTiles[key];
+          canvas.setPointerCapture(event.pointerId);
+          scheduleRender();
+        }
+        return;
+      }
+    }
+
+    if (isLosWallMode) {
+      const { isGm } = getContext();
+      if (isGm && event.button === 0) {
+        const plane = worldToPlane(world.x, world.y, map);
+        isDrawingLosWall = true;
+        losWallStart = { x: Math.round(plane.x), y: Math.round(plane.y) };
+        losWallEnd = { ...losWallStart };
+        canvas.setPointerCapture(event.pointerId);
+        scheduleRender();
+        return;
+      }
+      if (isGm && event.button === 2) {
+        const plane = worldToPlane(world.x, world.y, map);
+        const wallsObj = map.losWalls && typeof map.losWalls === "object" ? map.losWalls : {};
+        let bestId = null;
+        let bestDist = 18;
+        for (const [id, w] of Object.entries(wallsObj)) {
+          if (!w) continue;
+          const d = distPointToSegment(plane.x, plane.y, Number(w.x1), Number(w.y1), Number(w.x2), Number(w.y2));
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = id;
+          }
+        }
+        if (bestId) {
+          cachedVisSig = "";
+          const { db } = getContext();
+          if (db) {
+            remove(ref(db, getBoardPath(`maps/${map.id}/losWalls/${bestId}`))).catch(() => {});
+          } else {
+            delete maps[map.id].losWalls[bestId];
+            scheduleRender();
+          }
+        }
+        return;
+      }
+    }
+
     if (isAoeMode) {
       isEditingTiles = false;
       isRulerMode = false;
+      isFogPaintMode = false;
+      isLosWallMode = false;
       editTilesBtn.classList.remove("is-active");
       rulerBtn.classList.remove("is-active");
+      syncFogControls();
     }
     isDrawingAoe = false;
     aoeOrigin = null;
@@ -2867,6 +3270,105 @@ export function createBoardController(getContext) {
     aoePinBtn.addEventListener("click", () => {
       isAoePinMode = !isAoePinMode;
       syncAoeControls();
+    });
+  }
+
+  if (fogToggleBtn) {
+    fogToggleBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      const next = !Boolean(map.fogEnabled);
+      const { db } = getContext();
+      if (db) {
+        update(ref(db, getBoardPath(`maps/${map.id}`)), { fogEnabled: next }).catch(() => {});
+      } else {
+        maps[map.id].fogEnabled = next;
+        syncFogControls();
+        scheduleRender();
+      }
+    });
+  }
+
+  if (fogPaintBtn) {
+    fogPaintBtn.addEventListener("click", () => {
+      isFogPaintMode = !isFogPaintMode;
+      if (isFogPaintMode) {
+        isLosWallMode = false;
+        isEditingTiles = false;
+        isAoeMode = false;
+        isRulerMode = false;
+        editTilesBtn.classList.remove("is-active");
+        aoeBtn.classList.remove("is-active");
+        aoeBar.hidden = true;
+        rulerBtn.classList.remove("is-active");
+      }
+      canvas.style.cursor = isFogPaintMode ? "crosshair" : "default";
+      syncFogControls();
+      scheduleRender();
+    });
+  }
+
+  if (losWallBtn) {
+    losWallBtn.addEventListener("click", () => {
+      isLosWallMode = !isLosWallMode;
+      if (isLosWallMode) {
+        isFogPaintMode = false;
+        isEditingTiles = false;
+        isAoeMode = false;
+        isRulerMode = false;
+        editTilesBtn.classList.remove("is-active");
+        aoeBtn.classList.remove("is-active");
+        aoeBar.hidden = true;
+        rulerBtn.classList.remove("is-active");
+      }
+      canvas.style.cursor = isLosWallMode ? "crosshair" : "default";
+      syncFogControls();
+      scheduleRender();
+    });
+  }
+
+  if (fogCoverAllBtn) {
+    fogCoverAllBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      const { cells } = getMapCells(map);
+      const all = {};
+      for (const c of cells) all[`${c.q},${c.r}`] = true;
+      commitFogTiles(map.id, all);
+    });
+  }
+
+  if (fogClearBtn) {
+    fogClearBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      const nextVer = Date.now();
+      delete fogExploredAll[map.id];
+      saveFogExplored();
+      cachedVisSig = "";
+      const { db } = getContext();
+      if (db) {
+        update(ref(db, getBoardPath(`maps/${map.id}`)), { fog: null, fogVersion: nextVer }).catch(() => {});
+      } else {
+        delete maps[map.id].fog;
+        maps[map.id].fogVersion = nextVer;
+        scheduleRender();
+      }
+    });
+  }
+
+  if (losClearBtn) {
+    losClearBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      cachedVisSig = "";
+      const { db } = getContext();
+      if (db) {
+        remove(ref(db, getBoardPath(`maps/${map.id}/losWalls`))).catch(() => {});
+      } else {
+        delete maps[map.id].losWalls;
+        scheduleRender();
+      }
     });
   }
 
@@ -3180,6 +3682,65 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { orientation } = getMapCells(map);
 
+    if (isFogPaintMode) {
+      const { isGm } = getContext();
+      if (isGm && (event.button === 0 || event.button === 2)) {
+        const { cellSet } = getMapCells(map);
+        const plane = worldToPlane(world.x, world.y, map);
+        const cell = planeToCell(plane.x, plane.y, map);
+        const key = `${cell.q},${cell.r}`;
+        if (cellSet.has(key)) {
+          isPaintingFog = true;
+          fogPaintActionCover = event.button === 0;
+          fogPaintDirty = true;
+          draftFogTiles = { ...(map.fog || {}) };
+          if (fogPaintActionCover) draftFogTiles[key] = true;
+          else delete draftFogTiles[key];
+          canvas.setPointerCapture(event.pointerId);
+          scheduleRender();
+        }
+        return;
+      }
+    }
+
+    if (isLosWallMode) {
+      const { isGm } = getContext();
+      if (isGm && event.button === 0) {
+        const plane = worldToPlane(world.x, world.y, map);
+        isDrawingLosWall = true;
+        losWallStart = { x: Math.round(plane.x), y: Math.round(plane.y) };
+        losWallEnd = { ...losWallStart };
+        canvas.setPointerCapture(event.pointerId);
+        scheduleRender();
+        return;
+      }
+      if (isGm && event.button === 2) {
+        const plane = worldToPlane(world.x, world.y, map);
+        const wallsObj = map.losWalls && typeof map.losWalls === "object" ? map.losWalls : {};
+        let bestId = null;
+        let bestDist = 18;
+        for (const [id, w] of Object.entries(wallsObj)) {
+          if (!w) continue;
+          const d = distPointToSegment(plane.x, plane.y, Number(w.x1), Number(w.y1), Number(w.x2), Number(w.y2));
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = id;
+          }
+        }
+        if (bestId) {
+          cachedVisSig = "";
+          const { db } = getContext();
+          if (db) {
+            remove(ref(db, getBoardPath(`maps/${map.id}/losWalls/${bestId}`))).catch(() => {});
+          } else {
+            delete maps[map.id].losWalls[bestId];
+            scheduleRender();
+          }
+        }
+        return;
+      }
+    }
+
     if (isAoeMode) {
       const { isGm } = getContext();
       const { cellSet } = getMapCells(map);
@@ -3289,6 +3850,31 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { cellSet, orientation } = getMapCells(map);
 
+    if (isPaintingFog && draftFogTiles) {
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      const key = `${cell.q},${cell.r}`;
+      if (cellSet.has(key)) {
+        if (fogPaintActionCover && !draftFogTiles[key]) {
+          draftFogTiles[key] = true;
+          fogPaintDirty = true;
+          scheduleRender();
+        } else if (!fogPaintActionCover && draftFogTiles[key]) {
+          delete draftFogTiles[key];
+          fogPaintDirty = true;
+          scheduleRender();
+        }
+      }
+      return;
+    }
+
+    if (isDrawingLosWall && losWallStart) {
+      const plane = worldToPlane(world.x, world.y, map);
+      losWallEnd = { x: Math.round(plane.x), y: Math.round(plane.y) };
+      scheduleRender();
+      return;
+    }
+
     if (isPaintingZoneTiles && draftZoneTiles) {
       const plane = worldToPlane(world.x, world.y, map);
       const cell = planeToCell(plane.x, plane.y, map);
@@ -3391,6 +3977,35 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("pointerup", () => {
     const map = getActiveMap();
+    if (isPaintingFog && map) {
+      const toCommit = draftFogTiles;
+      isPaintingFog = false;
+      draftFogTiles = null;
+      if (fogPaintDirty && toCommit) {
+        fogPaintDirty = false;
+        commitFogTiles(map.id, toCommit);
+      }
+      return;
+    }
+    if (isDrawingLosWall && map && losWallStart && losWallEnd) {
+      const len = Math.hypot(losWallEnd.x - losWallStart.x, losWallEnd.y - losWallStart.y);
+      const wall = { x1: losWallStart.x, y1: losWallStart.y, x2: losWallEnd.x, y2: losWallEnd.y };
+      isDrawingLosWall = false;
+      losWallStart = null;
+      losWallEnd = null;
+      if (len >= 8) {
+        cachedVisSig = "";
+        const { db } = getContext();
+        if (db) {
+          push(ref(db, getBoardPath(`maps/${map.id}/losWalls`)), wall).catch(() => {});
+        } else {
+          if (!maps[map.id].losWalls) maps[map.id].losWalls = {};
+          maps[map.id].losWalls[`w_${Date.now()}`] = wall;
+        }
+      }
+      scheduleRender();
+      return;
+    }
     if (isPaintingZoneTiles && map) {
       const toCommit = draftZoneTiles;
       isPaintingZoneTiles = false;
@@ -3468,7 +4083,7 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    if (isAoeMode && isAoePinMode) return;
+    if ((isAoeMode && isAoePinMode) || isFogPaintMode || isLosWallMode) return;
     const map = getActiveMap();
     if (!map) return;
     const rect = canvas.getBoundingClientRect();

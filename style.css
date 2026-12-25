@@ -3246,3 +3246,25 @@ code {
   pointer-events: none;
   white-space: nowrap;
 }
+
+/* Barra inferior central: Fog of War & Line of Sight (GM) */
+.board-fog-bar {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  z-index: 15;
+  padding: 2px 4px;
+  background: rgba(18, 15, 13, 0.92);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  max-width: calc(100% - 120px);
+  overflow-x: auto;
+}
+
+.board-fog-bar[hidden] {
+  display: none !important;
+}

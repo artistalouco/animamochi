@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225w">
-  <link rel="stylesheet" href="style.css?v=20261225w">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225ze">
+  <link rel="stylesheet" href="style.css?v=20261225ze">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -102,9 +102,9 @@
           <li>Indicador "está escrevendo..."</li>
           <li>Aviso de saída da sala</li>
           <li>Contador de não lidas na aba + destaque que some ao ler</li>
-          <li>Conversas privadas (DM) com abas no topo, mini janela e dados</li>
-          <li>Painel lateral Na sala com avatar 150×150, 5 barrinhas (PV, PM, PE, DC, extra) e anotações</li>
-          <li>Painel Pistas (imagens com descrição para o GM)</li>
+          <li>Conversas privadas (DM) com abas no topo, botão × para fechar aba sem apagar mensagens, mini janela e dados</li>
+          <li>Painel lateral Na sala com avatar 150×150, botão Pontos de Vida (silhueta humanoide com RD, Tail editável e auto-save), PM, PE, DC, extra e anotações</li>
+          <li>Painel Pistas com pastas/subpastas e controle de visibilidade (👁/🙈) para o GM</li>
           <li>Painel Notas privadas (editor rico local)</li>
           <li>Pin (anúncio formatado fixado pelo GM)</li>
           <li>Log (diário com download TXT, DOC, PDF e limpeza do chat)</li>
@@ -114,10 +114,16 @@
           <li>Edição de tiles bloqueados/paredes com colisão</li>
           <li>Navegação livre de mapas + mini avatares de quem está olhando</li>
           <li>Régua de medição acima dos tokens</li>
-          <li>Árvore de pastas/subpastas de tokens (NPCs, Jogadores, Props)</li>
+          <li>Árvore de pastas/subpastas de tokens (NPCs, Jogadores, Props) com controle de visibilidade (👁/🙈) para o GM</li>
           <li>Biblioteca universal de tokens + instâncias independentes por mapa</li>
-          <li>Formatos por tipo (Player círculo, NPC quadrado, Prop triângulo, Informação !)</li>
-          <li>Arrasto com rastro e distância, altura (-10 a +10) com sombra e status em emoji</li>
+          <li>Formatos por tipo (Player círculo, NPC quadrado, Prop triângulo, Informação !) e imagens PNG transparentes sem outline</li>
+          <li>Tamanho do token (-50%, Normal, +50%) e altura (-10 a +20) com linha destacada e sombra sólida</li>
+          <li>Arrasto com rastro e distância, status em emoji com contador de rodadas automático na Iniciativa</li>
+          <li>AoE temporário (Círculo, Cone, Linha) e marcadores de terreno fixáveis por tile (Fogo emite luz)</li>
+          <li>Fog of War manual + círculo de visão por token (com memória explorada e visão compartilhada entre jogadores)</li>
+          <li>Paredes de Line of Sight em linha desenhadas pelo GM</li>
+          <li>Avisos de modo ativo no tabuleiro (Editar tiles, AoE, Névoa, Paredes LoS)</li>
+          <li>Sons sutis opcionais (toggle 🔊/🔇) e histórico/autocomplete de comandos</li>
           <li>Painel de Iniciativa (rodada, seta ▸, pular × + X vermelho, foco único da câmera)</li>
           <li>Rolagens por token (alcance com previsão e desconto automático de PM/PE/DC)</li>
         </ul>
@@ -291,6 +297,14 @@
               </div>
               <ul id="combat-order-list" class="combat-order-list"></ul>
             </aside>
+            <div id="board-fog-bar" class="board-fog-bar" hidden>
+              <button id="board-fog-toggle-btn" type="button" class="board-aoe-shape" title="Ligar/desligar Fog of War para jogadores">Névoa: OFF</button>
+              <button id="board-fog-paint-btn" type="button" class="board-aoe-shape" title="Botão esq.: cobrir · dir.: revelar">Pintar névoa</button>
+              <button id="board-los-wall-btn" type="button" class="board-aoe-shape" title="Arraste para criar paredes de Line of Sight (botão dir. perto de uma linha para apagar)">Parede LoS</button>
+              <button id="board-fog-cover-all-btn" type="button" class="board-aoe-shape" title="Cobrir todo o mapa com névoa">Cobrir</button>
+              <button id="board-fog-clear-btn" type="button" class="board-aoe-shape board-aoe-clear-btn" title="Limpar toda a névoa e memória explorada">Limpar névoa</button>
+              <button id="board-los-clear-btn" type="button" class="board-aoe-shape board-aoe-clear-btn" title="Remover todas as paredes de LoS">Limpar LoS</button>
+            </div>
             <div class="board-zoom-controls">
               <button id="board-zoom-in" type="button" class="board-zoom-btn" title="Aumentar zoom">+</button>
               <button id="board-zoom-out" type="button" class="board-zoom-btn" title="Diminuir zoom">−</button>
@@ -783,6 +797,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261225w"></script>
+  <script type="module" src="app.js?v=20261225ze"></script>
 </body>
 </html>
