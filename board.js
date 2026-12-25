@@ -14,7 +14,8 @@ const HEX_SIZE = 34;
 const SQUARE_SIZE = 54;
 const ISO_Y_SCALE = 0.5;
 const ELEV_STEP_PX = 10;
-const ELEV_MAX = 10;
+const ELEV_MIN = -10;
+const ELEV_MAX = 20;
 
 export const BOARD_STATUSES = [
   { id: "poison", emoji: "🧪", label: "Veneno" },
@@ -161,6 +162,10 @@ export function createBoardController(getContext) {
   const rulerBtn = document.getElementById("board-ruler-btn");
   const aoeBtn = document.getElementById("board-aoe-btn");
   const aoeBar = document.getElementById("board-aoe-bar");
+  const aoePresetSelect = document.getElementById("board-aoe-preset");
+  const aoePinBtn = document.getElementById("board-aoe-pin-btn");
+  const aoeClearZonesBtn = document.getElementById("board-aoe-clear-zones-btn");
+  const modeBannerEl = document.getElementById("board-mode-banner");
   const rangeClearBtn = document.getElementById("board-range-clear-btn");
   const combatOpenBtn = document.getElementById("board-combat-open-btn");
   const combatPanel = document.getElementById("board-combat-panel");
@@ -290,9 +295,25 @@ export function createBoardController(getContext) {
 
   let isAoeMode = false;
   let aoeShape = "circle";
+  let isAoePinMode = false;
+  let aoePreset = "area";
   let isDrawingAoe = false;
   let aoeOrigin = null;
   let aoeTarget = null;
+
+  const ZONE_PRESETS = {
+    area:  { label: "Área",      emoji: "",   fill: "rgba(224, 110, 82, 0.28)", stroke: "rgba(240, 190, 150, 0.65)" },
+    fire:  { label: "Fogo",      emoji: "🔥", fill: "rgba(230, 92, 42, 0.34)",  stroke: "rgba(255, 165, 92, 0.85)" },
+    smoke: { label: "Fumaça",    emoji: "💨", fill: "rgba(155, 155, 155, 0.36)", stroke: "rgba(210, 210, 210, 0.72)" },
+    trap:  { label: "Armadilha", emoji: "⚠",  fill: "rgba(215, 178, 52, 0.32)", stroke: "rgba(245, 215, 100, 0.85)" },
+    acid:  { label: "Ácido",     emoji: "☠",  fill: "rgba(110, 196, 66, 0.30)", stroke: "rgba(162, 232, 114, 0.8)" },
+    ice:   { label: "Gelo",      emoji: "❄",  fill: "rgba(96, 178, 224, 0.30)", stroke: "rgba(168, 220, 250, 0.82)" }
+  };
+
+  let isPaintingZoneTiles = false;
+  let zonePaintActionAdd = true;
+  let zonePaintDirty = false;
+  let draftZoneTiles = null;
 
   let rafPending = false;
   const tilePulses = [];
@@ -582,13 +603,19 @@ export function createBoardController(getContext) {
   function clampElevation(val) {
     const n = Math.round(Number(val));
     if (!Number.isFinite(n)) return 0;
-    return Math.max(-ELEV_MAX, Math.min(ELEV_MAX, n));
+    return Math.max(ELEV_MIN, Math.min(ELEV_MAX, n));
+  }
+
+  function getTokenScale(token) {
+    const s = Number(token?.scale);
+    if (s === 0.5 || s === 1.5) return s;
+    return 1;
   }
 
   function centerView() {
     const map = getActiveMap();
     if (!map) return;
-    const { cells, orientation } = getMapCells(map);
+    const { cells, cellSet, orientation } = getMapCells(map);
     const bounds = getMapBounds(cells, orientation, map);
     const proj = getProjectedBounds(bounds, map);
     camX = proj.centerX;
@@ -1044,6 +1071,7 @@ export function createBoardController(getContext) {
       round = nextRound;
       const candidateId = combat.order[idx];
       if (!isTokenUnavailableInCombat(candidateId, combat, map)) {
+        if (direction > 0) decrementTokenStatusDurations(candidateId);
         saveCombatState(map.id, {
           active: true,
           round,
@@ -1239,35 +1267,39 @@ export function createBoardController(getContext) {
     const alpha = hiddenForPlayers && isGm
       ? Math.min(alphaOverride, token.kind === "info" ? 0.38 : 0.5)
       : alphaOverride;
-    const radius = HEX_SIZE * 0.72;
+    const baseRadius = HEX_SIZE * 0.72;
+    const tokenScale = getTokenScale(token);
+    const radius = baseRadius * tokenScale;
     const borderColor = isValidHexColor(token.color) ? token.color : "#b87a4e";
     const elev = isIso ? clampElevation(token.elevation) : 0;
-    const drawY = isIso ? y - radius * 0.45 - elev * ELEV_STEP_PX : y;
+    const drawY = isIso ? y - baseRadius * 0.45 - elev * ELEV_STEP_PX : y;
 
     ctx.save();
     ctx.globalAlpha = alpha;
 
     if (isIso && token.kind !== "info") {
+      const heightRatio = Math.max(0, Math.min(1, Math.max(0, elev) / ELEV_MAX));
+      const shadowScale = elev > 0 ? Math.max(0.2, 1 - heightRatio * 0.8) : 1;
+
+      ctx.beginPath();
+      ctx.ellipse(x, y + 2, baseRadius * 0.82 * shadowScale, baseRadius * 0.34 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#000000";
+      ctx.fill();
+
       if (elev > 0) {
         ctx.save();
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = "rgba(240, 190, 150, 0.4)";
-        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 4]);
         ctx.beginPath();
         ctx.moveTo(x, y + 2);
         ctx.lineTo(x, drawY + radius);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.78)";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.strokeStyle = "#f0be96";
+        ctx.lineWidth = 2;
         ctx.stroke();
         ctx.restore();
       }
-
-      const heightRatio = Math.max(0, Math.min(1, Math.max(0, elev) / ELEV_MAX));
-      const shadowScale = elev > 0 ? 1 - heightRatio * 0.75 : 1;
-      const shadowAlpha = elev > 0 ? 0.45 - heightRatio * 0.25 : elev < 0 ? 0.55 : 0.42;
-
-      ctx.beginPath();
-      ctx.ellipse(x, y + 2, radius * 0.82 * shadowScale, radius * 0.34 * shadowScale, 0, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(2)})`;
-      ctx.fill();
     }
 
     if (token.kind === "info") {
@@ -1282,32 +1314,28 @@ export function createBoardController(getContext) {
       ctx.fillText("!", x, drawY + 1);
       ctx.restore();
     } else {
-      traceTokenShape(token.kind, x, drawY, radius);
-      ctx.fillStyle = "#191614";
-      ctx.fill();
-
       const img = loadImage(token.imageUrl);
       if (img) {
-        ctx.save();
-        traceTokenShape(token.kind, x, drawY, Math.max(4, radius - 1.5));
-        ctx.clip();
-        const ratio = Math.max((radius * 2.2) / img.width, (radius * 2.2) / img.height);
+        const ratio = Math.min((radius * 2.15) / img.width, (radius * 2.15) / img.height);
         const dw = img.width * ratio;
         const dh = img.height * ratio;
         ctx.drawImage(img, x - dw / 2, drawY - dh / 2, dw, dh);
-        ctx.restore();
       } else {
+        traceTokenShape(token.kind, x, drawY, radius);
+        ctx.fillStyle = "#191614";
+        ctx.fill();
+
         ctx.fillStyle = borderColor;
         ctx.font = `700 ${Math.round(radius * 0.6)}px system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(getInitials(token.name), x, token.kind === "prop" ? drawY + radius * 0.22 : drawY + 1);
-      }
 
-      traceTokenShape(token.kind, x, drawY, radius);
-      ctx.lineWidth = token.id === selectedTokenId ? 3.5 : 2.5;
-      ctx.strokeStyle = borderColor;
-      ctx.stroke();
+        traceTokenShape(token.kind, x, drawY, radius);
+        ctx.lineWidth = token.id === selectedTokenId ? 3.5 : 2.5;
+        ctx.strokeStyle = borderColor;
+        ctx.stroke();
+      }
 
       if (token.id === getActiveCombatTokenId()) {
         ctx.save();
@@ -1361,30 +1389,62 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
-    const badges = [];
-    if (hiddenForPlayers && isGm) badges.push("🙈");
+    const badgeItems = [];
+    if (hiddenForPlayers && isGm) badgeItems.push({ emoji: "🙈", dur: "" });
     const statusList = Array.isArray(token.statuses) ? token.statuses : [];
+    const statusDurations = token.statusDurations && typeof token.statusDurations === "object" ? token.statusDurations : {};
     for (const statusId of statusList) {
       const def = BOARD_STATUSES.find((s) => s.id === statusId);
-      if (def) badges.push(def.emoji);
+      if (def) {
+        const dur = Number(statusDurations[statusId]);
+        badgeItems.push({ emoji: def.emoji, dur: Number.isFinite(dur) && dur > 0 ? String(Math.round(dur)) : "" });
+      }
     }
 
-    if (badges.length > 0) {
+    if (badgeItems.length > 0) {
       ctx.save();
-      ctx.font = "12px system-ui, Apple Color Emoji, Segoe UI Emoji, sans-serif";
-      ctx.textAlign = "right";
-      ctx.textBaseline = "bottom";
-      const badgeText = badges.join("");
-      const tw = ctx.measureText(badgeText).width + 6;
+      const emojiFont = "12px system-ui, Apple Color Emoji, Segoe UI Emoji, sans-serif";
+      const durFont = "800 11px ui-monospace, monospace";
+      let totalW = 6;
+      for (const b of badgeItems) {
+        ctx.font = emojiFont;
+        b.ew = ctx.measureText(b.emoji).width;
+        totalW += b.ew;
+        if (b.dur) {
+          ctx.font = durFont;
+          b.dw = ctx.measureText(b.dur).width + 2;
+          totalW += b.dw;
+        } else {
+          b.dw = 0;
+        }
+      }
       const rightEdge = x + radius + 6;
-      ctx.fillStyle = "rgba(18, 16, 14, 0.85)";
-      ctx.fillRect(rightEdge - tw, drawY - radius - 17, tw, 15);
-      ctx.fillText(badgeText, rightEdge - 3, drawY - radius - 3);
+      const topY = drawY - radius - 18;
+      ctx.fillStyle = "rgba(18, 16, 14, 0.88)";
+      ctx.fillRect(rightEdge - totalW, topY, totalW, 16);
+      let cursorX = rightEdge - totalW + 3;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      const midY = topY + 8;
+      for (const b of badgeItems) {
+        ctx.font = emojiFont;
+        ctx.fillText(b.emoji, cursorX, midY);
+        cursorX += b.ew;
+        if (b.dur) {
+          ctx.font = durFont;
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "#000000";
+          ctx.strokeText(b.dur, cursorX + 1, midY + 0.5);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(b.dur, cursorX + 1, midY + 0.5);
+          cursorX += b.dw;
+        }
+      }
       ctx.restore();
     }
 
     if (hoveredTokenId === token.id && !draggingToken) {
-      const offsetY = badges.length > 0 ? 22 : 6;
+      const offsetY = badgeItems.length > 0 ? 22 : 6;
       ctx.save();
       ctx.font = "600 12px system-ui, sans-serif";
       const label = String(token.name || "Token");
@@ -1413,7 +1473,7 @@ export function createBoardController(getContext) {
     }
     emptyHintEl.hidden = true;
 
-    const { cells, orientation } = getMapCells(map);
+    const { cells, cellSet, orientation } = getMapCells(map);
     const bounds = getMapBounds(cells, orientation, map);
     const proj = getProjectedBounds(bounds, map);
     const isIso = isIsoMode(map);
@@ -1530,10 +1590,54 @@ export function createBoardController(getContext) {
       }
     }
 
+    // Áreas persistentes por tile (sem duplicação sobre o mesmo tile)
+    const zoneTilesObj = getZoneTilesObj(map);
+    const zoneCenters = [];
+    for (const [key, presetKey] of Object.entries(zoneTilesObj)) {
+      if (!cellSet.has(key)) continue;
+      const [qs, rs] = key.split(",");
+      const q = Number(qs);
+      const r = Number(rs);
+      const preset = ZONE_PRESETS[presetKey] || ZONE_PRESETS.area;
+      const pos = cellToPlane(q, r, map);
+      traceCellPath(pos.x, pos.y, 1, map);
+      ctx.fillStyle = preset.fill;
+      ctx.strokeStyle = preset.stroke;
+      ctx.lineWidth = 1.25;
+      ctx.fill();
+      ctx.stroke();
+      if (preset.emoji) {
+        zoneCenters.push({ wPos: planeToWorld(pos.x, pos.y, map), emoji: preset.emoji });
+      }
+    }
+
+    // Compatibilidade com zonas legadas em formato origem/alvo
+    const zonesObj = map.zones && typeof map.zones === "object" ? map.zones : {};
+    for (const z of Object.values(zonesObj)) {
+      if (!z || !z.origin || !z.target) continue;
+      const preset = ZONE_PRESETS[z.preset] || ZONE_PRESETS.area;
+      const zShape = z.shape === "cone" || z.shape === "line" ? z.shape : "circle";
+      const zCells = getAoeCells(z.origin, z.target, zShape, cells, map);
+      ctx.fillStyle = preset.fill;
+      ctx.strokeStyle = preset.stroke;
+      ctx.lineWidth = 1.25;
+      for (const cell of zCells) {
+        const pos = cellToPlane(cell.q, cell.r, map);
+        traceCellPath(pos.x, pos.y, 1, map);
+        ctx.fill();
+        ctx.stroke();
+      }
+      if (preset.emoji) {
+        const oPos = cellToPlane(Number(z.origin.q) || 0, Number(z.origin.r) || 0, map);
+        zoneCenters.push({ wPos: planeToWorld(oPos.x, oPos.y, map), emoji: preset.emoji });
+      }
+    }
+
     if (isDrawingAoe && aoeOrigin && aoeTarget) {
+      const previewPreset = isAoePinMode ? (ZONE_PRESETS[aoePreset] || ZONE_PRESETS.area) : ZONE_PRESETS.area;
       const aoeCells = getAoeCells(aoeOrigin, aoeTarget, aoeShape, cells, map);
-      ctx.fillStyle = "rgba(224, 110, 82, 0.28)";
-      ctx.strokeStyle = "rgba(240, 190, 150, 0.65)";
+      ctx.fillStyle = previewPreset.fill;
+      ctx.strokeStyle = previewPreset.stroke;
       ctx.lineWidth = 1.2;
       for (const cell of aoeCells) {
         const pos = cellToPlane(cell.q, cell.r, map);
@@ -1678,6 +1782,16 @@ export function createBoardController(getContext) {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(distLabel, destPos.x, ly + 10);
+      ctx.restore();
+    }
+
+    // Marcadores de emoji das áreas persistentes
+    for (const zc of zoneCenters) {
+      ctx.save();
+      ctx.font = "16px system-ui, Apple Color Emoji, Segoe UI Emoji, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(zc.emoji, zc.wPos.x, zc.wPos.y);
       ctx.restore();
     }
 
@@ -2077,10 +2191,111 @@ export function createBoardController(getContext) {
 
   function toggleTokenStatus(token, statusId) {
     const current = Array.isArray(token.statuses) ? [...token.statuses] : [];
+    const durs = token.statusDurations && typeof token.statusDurations === "object" ? { ...token.statusDurations } : {};
     const idx = current.indexOf(statusId);
-    if (idx >= 0) current.splice(idx, 1);
-    else current.push(statusId);
-    saveTokenPatch(token.id, { statuses: current });
+    if (idx >= 0) {
+      current.splice(idx, 1);
+      delete durs[statusId];
+    } else {
+      current.push(statusId);
+    }
+    token.statuses = current;
+    token.statusDurations = durs;
+    if (tokens[token.id]) {
+      tokens[token.id].statuses = current;
+      tokens[token.id].statusDurations = durs;
+    }
+    saveTokenPatch(token.id, { statuses: current, statusDurations: durs });
+    render();
+  }
+
+  function setTokenStatusDuration(token, statusId, nextRounds) {
+    const durs = token.statusDurations && typeof token.statusDurations === "object" ? { ...token.statusDurations } : {};
+    const n = Math.max(0, Math.min(99, Math.round(Number(nextRounds) || 0)));
+    if (n > 0) durs[statusId] = n;
+    else delete durs[statusId];
+    token.statusDurations = durs;
+    if (tokens[token.id]) tokens[token.id].statusDurations = durs;
+    saveTokenPatch(token.id, { statusDurations: durs });
+    render();
+  }
+
+  function decrementTokenStatusDurations(tokenId) {
+    const tok = tokens[tokenId];
+    if (!tok || !tok.statusDurations || typeof tok.statusDurations !== "object") return;
+    const currentStatuses = Array.isArray(tok.statuses) ? [...tok.statuses] : [];
+    const nextDurs = { ...tok.statusDurations };
+    let changed = false;
+    for (const [statusId, val] of Object.entries(nextDurs)) {
+      const n = Math.round(Number(val));
+      if (!Number.isFinite(n) || n <= 0) continue;
+      changed = true;
+      if (n - 1 <= 0) {
+        delete nextDurs[statusId];
+        const idx = currentStatuses.indexOf(statusId);
+        if (idx >= 0) currentStatuses.splice(idx, 1);
+      } else {
+        nextDurs[statusId] = n - 1;
+      }
+    }
+    if (changed) {
+      tok.statuses = currentStatuses;
+      tok.statusDurations = nextDurs;
+      saveTokenPatch(tokenId, { statuses: currentStatuses, statusDurations: nextDurs });
+      render();
+    }
+  }
+
+  function getZoneTilesObj(map) {
+    if (!map) return {};
+    if (isPaintingZoneTiles && draftZoneTiles) return draftZoneTiles;
+    return map.zoneTiles && typeof map.zoneTiles === "object" ? map.zoneTiles : {};
+  }
+
+  function commitZoneTiles(mapId, nextObj) {
+    const clean = {};
+    for (const [k, v] of Object.entries(nextObj || {})) {
+      if (v) clean[k] = ZONE_PRESETS[v] ? v : "area";
+    }
+    const { db } = getContext();
+    if (db) {
+      set(ref(db, getBoardPath(`maps/${mapId}/zoneTiles`)), Object.keys(clean).length ? clean : null).catch(() => {});
+    } else if (maps[mapId]) {
+      maps[mapId].zoneTiles = clean;
+      syncAoeControls();
+      scheduleRender();
+    }
+  }
+
+  function syncModeBanner() {
+    if (!modeBannerEl) return;
+    if (isEditingTiles) {
+      modeBannerEl.textContent = "✎ EDITANDO TILES — Clique ou arraste para remover/restaurar";
+      modeBannerEl.hidden = false;
+    } else if (isAoeMode && isAoePinMode) {
+      const label = (ZONE_PRESETS[aoePreset] || ZONE_PRESETS.area).label;
+      modeBannerEl.textContent = `◉ AoE FIXAR (${label}) — Botão esq.: pintar · dir.: apagar`;
+      modeBannerEl.hidden = false;
+    } else if (isAoeMode) {
+      modeBannerEl.textContent = "◉ MODO AoE — Arraste no mapa para prever a área";
+      modeBannerEl.hidden = false;
+    } else {
+      modeBannerEl.hidden = true;
+    }
+  }
+
+  function syncAoeControls() {
+    const { isGm } = getContext();
+    const map = getActiveMap();
+    const hasZoneTiles = Boolean(map && map.zoneTiles && Object.keys(map.zoneTiles).length > 0);
+    const hasLegacyZones = Boolean(map && map.zones && Object.keys(map.zones).length > 0);
+    if (aoePresetSelect) aoePresetSelect.hidden = !isGm;
+    if (aoePinBtn) {
+      aoePinBtn.hidden = !isGm;
+      aoePinBtn.classList.toggle("is-active", isAoePinMode && isGm);
+    }
+    if (aoeClearZonesBtn) aoeClearZonesBtn.hidden = !isGm || (!hasZoneTiles && !hasLegacyZones);
+    syncModeBanner();
   }
 
   async function duplicateToken(sourceToken) {
@@ -2105,6 +2320,7 @@ export function createBoardController(getContext) {
       templateId: sourceToken.isClone ? (sourceToken.templateId || sourceToken.id) : sourceToken.id,
       visible: sourceToken.visible !== false,
       elevation: clampElevation(sourceToken.elevation),
+      scale: getTokenScale(sourceToken),
       statuses: Array.isArray(sourceToken.statuses) ? [...sourceToken.statuses] : []
     };
     const { db } = getContext();
@@ -2153,6 +2369,53 @@ export function createBoardController(getContext) {
     const statusGrid = document.createElement("div");
     statusGrid.className = "ctx-status-grid";
     const activeStatuses = Array.isArray(token.statuses) ? token.statuses : [];
+    const durBox = document.createElement("div");
+    durBox.className = "ctx-status-durations";
+
+    const renderDurations = () => {
+      durBox.textContent = "";
+      const list = Array.isArray(token.statuses) ? token.statuses : [];
+      const durs = token.statusDurations && typeof token.statusDurations === "object" ? token.statusDurations : {};
+      durBox.hidden = list.length === 0;
+      for (const statusId of list) {
+        const stDef = BOARD_STATUSES.find((s) => s.id === statusId);
+        if (!stDef) continue;
+        const row = document.createElement("div");
+        row.className = "ctx-dur-row";
+        const nameEl = document.createElement("span");
+        nameEl.textContent = `${stDef.emoji} ${stDef.label}`;
+        const ctrls = document.createElement("div");
+        ctrls.className = "ctx-dur-controls";
+        const minus = document.createElement("button");
+        minus.type = "button";
+        minus.className = "ctx-dur-btn";
+        minus.textContent = "−";
+        const valEl = document.createElement("span");
+        valEl.className = "ctx-dur-val";
+        const curDur = Math.max(0, Math.round(Number(durs[statusId]) || 0));
+        valEl.textContent = curDur > 0 ? `${curDur}r` : "∞";
+        const plus = document.createElement("button");
+        plus.type = "button";
+        plus.className = "ctx-dur-btn";
+        plus.textContent = "+";
+        minus.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const next = Math.max(0, (Math.round(Number((token.statusDurations || {})[statusId]) || 0)) - 1);
+          setTokenStatusDuration(token, statusId, next);
+          renderDurations();
+        });
+        plus.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const next = Math.min(99, (Math.round(Number((token.statusDurations || {})[statusId]) || 0)) + 1);
+          setTokenStatusDuration(token, statusId, next);
+          renderDurations();
+        });
+        ctrls.append(minus, valEl, plus);
+        row.append(nameEl, ctrls);
+        durBox.appendChild(row);
+      }
+    };
+
     for (const st of BOARD_STATUSES) {
       const sBtn = document.createElement("button");
       sBtn.type = "button";
@@ -2163,10 +2426,42 @@ export function createBoardController(getContext) {
       sBtn.addEventListener("click", () => {
         toggleTokenStatus(token, st.id);
         sBtn.classList.toggle("is-active");
+        renderDurations();
       });
       statusGrid.appendChild(sBtn);
     }
     ctxMenu.appendChild(statusGrid);
+    renderDurations();
+    ctxMenu.appendChild(durBox);
+
+    const sizeLabel = document.createElement("div");
+    sizeLabel.className = "ctx-subtitle";
+    sizeLabel.textContent = "Tamanho";
+    ctxMenu.appendChild(sizeLabel);
+
+    const sizeRow = document.createElement("div");
+    sizeRow.className = "ctx-size-row";
+    const curScale = getTokenScale(token);
+    for (const [val, label] of [
+      [0.5, "-50%"],
+      [1, "Normal"],
+      [1.5, "+50%"]
+    ]) {
+      const szBtn = document.createElement("button");
+      szBtn.type = "button";
+      szBtn.className = curScale === val ? "ctx-size-btn is-active" : "ctx-size-btn";
+      szBtn.textContent = label;
+      szBtn.addEventListener("click", () => {
+        token.scale = val;
+        if (tokens[token.id]) tokens[token.id].scale = val;
+        for (const el of sizeRow.querySelectorAll(".ctx-size-btn")) el.classList.remove("is-active");
+        szBtn.classList.add("is-active");
+        render();
+        saveTokenPatch(token.id, { scale: val });
+      });
+      sizeRow.appendChild(szBtn);
+    }
+    ctxMenu.appendChild(sizeRow);
 
     const activeMap = getActiveMap();
     if (isIsoMode(activeMap)) {
@@ -2180,7 +2475,7 @@ export function createBoardController(getContext) {
 
       const slider = document.createElement("input");
       slider.type = "range";
-      slider.min = String(-ELEV_MAX);
+      slider.min = String(ELEV_MIN);
       slider.max = String(ELEV_MAX);
       slider.step = "1";
       slider.value = String(clampElevation(token.elevation));
@@ -2265,10 +2560,13 @@ export function createBoardController(getContext) {
 
     ctxMenu.hidden = false;
     const menuRect = ctxMenu.getBoundingClientRect();
-    const x = Math.min(clientX, window.innerWidth - menuRect.width - 8);
-    const y = Math.min(clientY, window.innerHeight - menuRect.height - 8);
-    ctxMenu.style.left = `${Math.max(8, x)}px`;
-    ctxMenu.style.top = `${Math.max(8, y)}px`;
+    const sideOffset = 76;
+    const fitsRight = clientX + sideOffset + menuRect.width <= window.innerWidth - 8;
+    const rawX = fitsRight ? clientX + sideOffset : clientX - menuRect.width - sideOffset;
+    const x = Math.max(8, Math.min(rawX, window.innerWidth - menuRect.width - 8));
+    const y = Math.max(8, Math.min(clientY - menuRect.height / 2, window.innerHeight - menuRect.height - 8));
+    ctxMenu.style.left = `${x}px`;
+    ctxMenu.style.top = `${y}px`;
   }
 
   function saveTokenPatch(tokenId, patch) {
@@ -2411,6 +2709,8 @@ export function createBoardController(getContext) {
     renderMapsList();
     renderTokensList();
     renderCombatPanel(true);
+    syncAoeControls();
+
     if (!rollsModal.hidden && activeRollsTokenId) renderRollsList();
     if (prevMapId !== activeMapId) {
       lastTurnSignature = "";
@@ -2506,6 +2806,7 @@ export function createBoardController(getContext) {
     }
     editTilesBtn.classList.toggle("is-active", isEditingTiles);
     canvas.style.cursor = isEditingTiles ? "crosshair" : "default";
+    syncModeBanner();
     scheduleRender();
   });
 
@@ -2541,18 +2842,50 @@ export function createBoardController(getContext) {
     aoeBtn.classList.toggle("is-active", isAoeMode);
     aoeBar.hidden = !isAoeMode;
     canvas.style.cursor = isAoeMode ? "crosshair" : "default";
+    syncModeBanner();
     scheduleRender();
   });
 
   document.querySelectorAll(".board-aoe-shape[data-aoe-shape]").forEach((btn) => {
     btn.addEventListener("click", () => {
       aoeShape = btn.dataset.aoeShape || "circle";
-      document.querySelectorAll(".board-aoe-shape").forEach((b) => {
+      document.querySelectorAll(".board-aoe-shape[data-aoe-shape]").forEach((b) => {
         b.classList.toggle("is-active", b === btn);
       });
       scheduleRender();
     });
   });
+
+  if (aoePresetSelect) {
+    aoePresetSelect.addEventListener("change", () => {
+      aoePreset = aoePresetSelect.value || "area";
+      syncModeBanner();
+    });
+  }
+
+  if (aoePinBtn) {
+    aoePinBtn.addEventListener("click", () => {
+      isAoePinMode = !isAoePinMode;
+      syncAoeControls();
+    });
+  }
+
+  if (aoeClearZonesBtn) {
+    aoeClearZonesBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      const { db } = getContext();
+      if (db) {
+        remove(ref(db, getBoardPath(`maps/${map.id}/zoneTiles`))).catch(() => {});
+        remove(ref(db, getBoardPath(`maps/${map.id}/zones`))).catch(() => {});
+      } else {
+        delete maps[map.id].zoneTiles;
+        delete maps[map.id].zones;
+        syncAoeControls();
+        scheduleRender();
+      }
+    });
+  }
 
   combatOpenBtn.addEventListener("click", openCombatModal);
   combatCloseBtn.addEventListener("click", () => {
@@ -2847,11 +3180,31 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { orientation } = getMapCells(map);
 
-    if (event.button === 0 && isAoeMode) {
+    if (isAoeMode) {
+      const { isGm } = getContext();
       const { cellSet } = getMapCells(map);
       const plane = worldToPlane(world.x, world.y, map);
       const cell = planeToCell(plane.x, plane.y, map);
-      if (cellSet.has(`${cell.q},${cell.r}`)) {
+      const key = `${cell.q},${cell.r}`;
+
+      if (isGm && isAoePinMode && (event.button === 0 || event.button === 2)) {
+        if (cellSet.has(key)) {
+          isPaintingZoneTiles = true;
+          zonePaintActionAdd = event.button === 0;
+          zonePaintDirty = true;
+          draftZoneTiles = { ...(map.zoneTiles || {}) };
+          if (zonePaintActionAdd) {
+            if (draftZoneTiles[key] !== aoePreset) draftZoneTiles[key] = aoePreset;
+          } else {
+            delete draftZoneTiles[key];
+          }
+          canvas.setPointerCapture(event.pointerId);
+          scheduleRender();
+        }
+        return;
+      }
+
+      if (event.button === 0 && cellSet.has(key)) {
         isDrawingAoe = true;
         aoeOrigin = cell;
         aoeTarget = cell;
@@ -2936,6 +3289,26 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { cellSet, orientation } = getMapCells(map);
 
+    if (isPaintingZoneTiles && draftZoneTiles) {
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      const key = `${cell.q},${cell.r}`;
+      if (cellSet.has(key)) {
+        if (zonePaintActionAdd) {
+          if (draftZoneTiles[key] !== aoePreset) {
+            draftZoneTiles[key] = aoePreset;
+            zonePaintDirty = true;
+            scheduleRender();
+          }
+        } else if (draftZoneTiles[key]) {
+          delete draftZoneTiles[key];
+          zonePaintDirty = true;
+          scheduleRender();
+        }
+      }
+      return;
+    }
+
     if (isDrawingAoe && aoeOrigin) {
       const plane = worldToPlane(world.x, world.y, map);
       const cell = planeToCell(plane.x, plane.y, map);
@@ -3018,6 +3391,16 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("pointerup", () => {
     const map = getActiveMap();
+    if (isPaintingZoneTiles && map) {
+      const toCommit = draftZoneTiles;
+      isPaintingZoneTiles = false;
+      draftZoneTiles = null;
+      if (zonePaintDirty && toCommit) {
+        zonePaintDirty = false;
+        commitZoneTiles(map.id, toCommit);
+      }
+      return;
+    }
     if (isDrawingAoe) {
       isDrawingAoe = false;
       aoeOrigin = null;
@@ -3085,6 +3468,7 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();
+    if (isAoeMode && isAoePinMode) return;
     const map = getActiveMap();
     if (!map) return;
     const rect = canvas.getBoundingClientRect();

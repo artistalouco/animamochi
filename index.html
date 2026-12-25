@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225q">
-  <link rel="stylesheet" href="style.css?v=20261225q">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225w">
+  <link rel="stylesheet" href="style.css?v=20261225w">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -267,8 +267,19 @@
               <button type="button" class="board-aoe-shape is-active" data-aoe-shape="circle">Círculo</button>
               <button type="button" class="board-aoe-shape" data-aoe-shape="cone">Cone</button>
               <button type="button" class="board-aoe-shape" data-aoe-shape="line">Linha</button>
+              <select id="board-aoe-preset" class="board-aoe-select" aria-label="Tipo de área" hidden>
+                <option value="area">Área</option>
+                <option value="fire">🔥 Fogo</option>
+                <option value="smoke">💨 Fumaça</option>
+                <option value="trap">⚠ Armadilha</option>
+                <option value="acid">☠ Ácido</option>
+                <option value="ice">❄ Gelo</option>
+              </select>
+              <button id="board-aoe-pin-btn" type="button" class="board-aoe-shape" title="Fixar área persistente no mapa" hidden>Fixar</button>
+              <button id="board-aoe-clear-zones-btn" type="button" class="board-aoe-shape board-aoe-clear-btn" title="Remover todas as áreas fixadas deste mapa" hidden>Limpar</button>
             </div>
             <button id="board-range-clear-btn" type="button" class="board-range-badge" hidden>Alcance ativo · ×</button>
+            <div id="board-mode-banner" class="board-mode-banner" hidden></div>
             <aside id="board-combat-panel" class="board-combat-panel" aria-label="Iniciativa e turno" hidden>
               <div class="combat-header">
                 <span id="combat-round-label" class="combat-round">Rodada 1</span>
@@ -772,6 +783,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261225q"></script>
+  <script type="module" src="app.js?v=20261225w"></script>
 </body>
 </html>
