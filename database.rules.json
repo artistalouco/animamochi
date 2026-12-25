@@ -50,7 +50,15 @@
               "c2Label": { ".validate": "newData.isString() && newData.val().length <= 6" },
               "c2Cur": { ".validate": "newData.isString() && newData.val().length <= 8" },
               "c2Max": { ".validate": "newData.isString() && newData.val().length <= 8" },
-              "note": { ".validate": "newData.isString() && newData.val().length <= 200" }
+              "note": { ".validate": "newData.isString() && newData.val().length <= 200" },
+              "parts": {
+                "$partId": {
+                  "cur": { ".validate": "newData.isString() && newData.val().length <= 8" },
+                  "max": { ".validate": "newData.isString() && newData.val().length <= 8" },
+                  "rd": { ".validate": "newData.isString() && newData.val().length <= 6" },
+                  "label": { ".validate": "newData.isString() && newData.val().length <= 16" }
+                }
+              }
             }
           }
         },
@@ -61,11 +69,18 @@
             ".validate": "!newData.exists() || (newData.hasChildren(['name', 'ts']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 32 && newData.child('ts').val() === now)"
           }
         },
+        "handoutFolders": {
+          ".read": true,
+          "$folderId": {
+            ".write": true,
+            ".validate": "!newData.exists() || (newData.hasChildren(['name']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 24 && (!newData.child('parentId').exists() || (newData.child('parentId').isString() && newData.child('parentId').val().length <= 40)) && (!newData.child('hidden').exists() || newData.child('hidden').isBoolean()))"
+          }
+        },
         "handouts": {
           ".read": true,
           "$handoutId": {
             ".write": true,
-            ".validate": "!newData.exists() || (newData.hasChildren(['title', 'imageUrl', 'createdAt']) && newData.child('title').isString() && newData.child('title').val().length >= 1 && newData.child('title').val().length <= 40 && newData.child('imageUrl').isString() && newData.child('imageUrl').val().length <= 500 && newData.child('imageUrl').val().matches(/^https?:\\/\\//) && (!newData.child('description').exists() || (newData.child('description').isString() && newData.child('description').val().length <= 500)) && newData.child('createdAt').val() === now)"
+            ".validate": "!newData.exists() || (newData.hasChildren(['title', 'imageUrl', 'createdAt']) && newData.child('title').isString() && newData.child('title').val().length >= 1 && newData.child('title').val().length <= 40 && (!newData.child('folder').exists() || (newData.child('folder').isString() && newData.child('folder').val().length <= 40)) && (!newData.child('visible').exists() || newData.child('visible').isBoolean()) && newData.child('imageUrl').isString() && newData.child('imageUrl').val().length <= 500 && newData.child('imageUrl').val().matches(/^https?:\\/\\//) && (!newData.child('description').exists() || (newData.child('description').isString() && newData.child('description').val().length <= 500)) && newData.child('createdAt').val() === now)"
           }
         },
         "pin": {
@@ -100,7 +115,7 @@
           "folders": {
             "$folderId": {
               ".write": true,
-              ".validate": "!newData.exists() || (newData.hasChildren(['name']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 24 && (!newData.child('parentId').exists() || (newData.child('parentId').isString() && newData.child('parentId').val().length <= 40)))"
+              ".validate": "!newData.exists() || (newData.hasChildren(['name']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 24 && (!newData.child('parentId').exists() || (newData.child('parentId').isString() && newData.child('parentId').val().length <= 40)) && (!newData.child('hidden').exists() || newData.child('hidden').isBoolean()))"
             }
           },
           "tokens": {

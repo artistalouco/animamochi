@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="stylesheet" href="style.css">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225q">
+  <link rel="stylesheet" href="style.css?v=20261225q">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -133,6 +133,7 @@
         <div id="dm-header-tabs" class="dm-header-tabs" aria-label="Conversas privadas"></div>
       </div>
       <div class="header-actions">
+        <button id="sfx-toggle-btn" type="button" class="btn btn-ghost" title="Ativar ou silenciar sons sutis">🔊</button>
         <button id="pin-btn" type="button" class="btn btn-ghost pin-btn" title="Ver mensagem fixada pelo GM">Pin<span id="pin-dot" class="pin-dot" hidden></span></button>
         <button id="log-btn" type="button" class="btn btn-ghost" title="Diário e logs de sessão">Log</button>
         <button id="board-toggle-btn" type="button" class="btn btn-ghost" aria-expanded="true" aria-controls="workspace-bottom" title="Mostrar ou ocultar o tabuleiro">Tabuleiro</button>
@@ -156,8 +157,11 @@
               <span>Pistas</span>
               <span id="handouts-count" class="users-count">0</span>
             </div>
-            <button id="handout-add-open-btn" type="button" class="btn btn-primary handout-add-btn" hidden>+ Adicionar</button>
-            <ul id="handouts-list" class="handouts-list"></ul>
+            <div class="board-side-actions">
+              <button id="handout-add-open-btn" type="button" class="btn btn-primary board-small-btn" hidden>+ Pista</button>
+              <button id="handout-folder-add-btn" type="button" class="btn btn-ghost board-small-btn" hidden>+ Pasta</button>
+            </div>
+            <div id="handouts-list" class="board-folders-wrap"></div>
           </aside>
 
           <div class="chat-column">
@@ -186,12 +190,15 @@
               </div>
 
               <form id="message-form" class="message-form" autocomplete="off">
-                <textarea
-                  id="message-input"
-                  rows="1"
-                  maxlength="500"
-                  placeholder="Mensagem, /nick nome, /d fala, /me ação, /r 2d10+3 ou /help"
-                ></textarea>
+                <div class="message-input-wrap">
+                  <div id="cmd-autocomplete" class="cmd-autocomplete" role="listbox" hidden></div>
+                  <textarea
+                    id="message-input"
+                    rows="1"
+                    maxlength="500"
+                    placeholder="Mensagem, /nick nome, /w nome msg, /d fala, /me ação, /r 2d10+3 ou /help"
+                  ></textarea>
+                </div>
                 <button type="submit" class="btn btn-send">Enviar</button>
               </form>
             </footer>
@@ -253,7 +260,13 @@
             </div>
             <div class="board-top-controls">
               <button id="board-combat-open-btn" type="button" class="board-ruler-btn" title="Gerar ou editar iniciativa do combate" hidden>Iniciativa</button>
+              <button id="board-aoe-btn" type="button" class="board-ruler-btn" title="Desenhar área de efeito (Círculo, Cone ou Linha)">AoE</button>
               <button id="board-ruler-btn" type="button" class="board-ruler-btn" title="Medir distância do ponto A ao B arrastando">Régua</button>
+            </div>
+            <div id="board-aoe-bar" class="board-aoe-bar" hidden>
+              <button type="button" class="board-aoe-shape is-active" data-aoe-shape="circle">Círculo</button>
+              <button type="button" class="board-aoe-shape" data-aoe-shape="cone">Cone</button>
+              <button type="button" class="board-aoe-shape" data-aoe-shape="line">Linha</button>
             </div>
             <button id="board-range-clear-btn" type="button" class="board-range-badge" hidden>Alcance ativo · ×</button>
             <aside id="board-combat-panel" class="board-combat-panel" aria-label="Iniciativa e turno" hidden>
@@ -334,12 +347,20 @@
           <input id="handout-title-input" type="text" maxlength="40" placeholder="ex.: Carta rasgada" required>
         </label>
         <label class="field">
+          <span>Pasta</span>
+          <select id="handout-folder-input" class="notes-select"></select>
+        </label>
+        <label class="field">
           <span>Link da imagem (http:// ou https://)</span>
           <input id="handout-url-input" type="text" maxlength="500" placeholder="https://exemplo.com/imagem.png" required>
         </label>
         <label class="field">
           <span>Descrição <small>(opcional)</small></span>
           <textarea id="handout-desc-input" class="handout-desc-input" rows="3" maxlength="500" placeholder="Texto exibido abaixo da imagem..."></textarea>
+        </label>
+        <label class="checkbox-field">
+          <input id="handout-visible-input" type="checkbox" checked>
+          <span>Visível para jogadores</span>
         </label>
         <div id="handout-add-error" class="alert alert-error" hidden></div>
         <div class="modal-actions">
@@ -671,6 +692,44 @@
     </div>
   </div>
 
+  <div id="body-modal" class="modal-backdrop body-modal-backdrop" hidden>
+    <div class="modal-card body-modal-card" role="dialog" aria-modal="true" aria-labelledby="body-modal-title">
+      <div class="modal-header">
+        <h3 id="body-modal-title">Pontos de Vida &amp; RD</h3>
+        <button id="body-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <form id="body-form" class="body-form" autocomplete="off">
+        <div id="body-stage" class="body-stage">
+          <div id="body-slot-top" class="body-slot-top"></div>
+          <div class="body-mid-grid">
+            <div id="body-slot-left" class="body-slot-side"></div>
+            <div class="body-svg-wrap" aria-hidden="true">
+              <svg id="body-svg" class="body-svg" viewBox="0 0 220 400" xmlns="http://www.w3.org/2000/svg">
+                <!-- Tail / Extra -->
+                <path id="svg-part-extra" class="body-svg-part" data-part="extra" d="M126 188 C154 194, 174 218, 178 250 C181 274, 192 288, 206 286 C198 299, 176 297, 168 274 C161 252, 152 218, 122 204 Z"/>
+                <!-- Head + Neck (proporção 1/7.5, contorno craniano e maxilar) -->
+                <path id="svg-part-head" class="body-svg-part" data-part="head" d="M110 12 C94 12, 87 24, 88 38 C88 47, 92 55, 98 60 C99 65, 99 71, 96 76 L124 76 C121 71, 121 65, 122 60 C128 55, 132 47, 132 38 C133 24, 126 12, 110 12 Z"/>
+                <!-- Torso / Body (trapézio, ombros, tórax, cintura, quadril) -->
+                <path id="svg-part-body" class="body-svg-part" data-part="body" d="M96 76 L124 76 C133 78, 144 80, 151 85 C152 98, 149 114, 144 126 C139 138, 136 148, 138 158 C141 169, 146 180, 145 192 C136 196, 124 199, 110 202 C96 199, 84 196, 75 192 C74 180, 79 169, 82 158 C84 148, 81 138, 76 126 C71 114, 68 98, 69 85 C76 80, 87 78, 96 76 Z"/>
+                <!-- Arm Left (deltoide, bíceps, cotovelo, antebraço, punho e mão) -->
+                <path id="svg-part-armL" class="body-svg-part" data-part="armL" d="M68 86 C56 88, 49 99, 48 113 C47 125, 46 135, 45 144 C42 156, 38 172, 35 186 C33 194, 30 200, 29 208 C28 216, 32 224, 36 225 C40 226, 44 221, 45 213 C46 206, 46 198, 47 192 C51 178, 56 162, 58 148 C61 138, 64 126, 67 115 C68 106, 68 96, 68 86 Z"/>
+                <!-- Arm Right (deltoide, bíceps, cotovelo, antebraço, punho e mão) -->
+                <path id="svg-part-armR" class="body-svg-part" data-part="armR" d="M152 86 C164 88, 171 99, 172 113 C173 125, 174 135, 175 144 C178 156, 182 172, 185 186 C187 194, 190 200, 191 208 C192 216, 188 224, 184 225 C180 226, 176 221, 175 213 C174 206, 174 198, 173 192 C169 178, 164 162, 162 148 C159 138, 156 126, 153 115 C152 106, 152 96, 152 86 Z"/>
+                <!-- Leg Left (coxa curva, joelho, panturrilha, tornozelo e pé) -->
+                <path id="svg-part-legL" class="body-svg-part" data-part="legL" d="M75 194 C86 198, 97 201, 108 203 C107 224, 106 248, 102 270 C100 280, 100 290, 101 298 C104 312, 104 328, 99 346 C96 358, 95 367, 96 374 C98 379, 103 383, 101 388 L72 388 C70 383, 76 378, 79 372 C80 364, 78 354, 75 342 C71 324, 70 308, 74 294 C76 286, 76 278, 74 268 C70 246, 70 220, 75 194 Z"/>
+                <!-- Leg Right (coxa curva, joelho, panturrilha, tornozelo e pé) -->
+                <path id="svg-part-legR" class="body-svg-part" data-part="legR" d="M145 194 C134 198, 123 201, 112 203 C113 224, 114 248, 118 270 C120 280, 120 290, 119 298 C116 312, 116 328, 121 346 C124 358, 125 367, 124 374 C122 379, 117 383, 119 388 L148 388 C150 383, 144 378, 141 372 C140 364, 142 354, 145 342 C149 324, 150 308, 146 294 C144 286, 144 278, 146 268 C150 246, 150 220, 145 194 Z"/>
+              </svg>
+              <div id="body-rd-layer" class="body-rd-layer"></div>
+            </div>
+            <div id="body-slot-right" class="body-slot-side"></div>
+          </div>
+          <div id="body-slot-bottom" class="body-slot-bottom"></div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="stat-modal" class="modal-backdrop" hidden>
     <div class="modal-card stat-modal-card" role="dialog" aria-modal="true" aria-labelledby="stat-modal-title">
       <div class="modal-header">
@@ -713,6 +772,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=20261225q"></script>
 </body>
 </html>

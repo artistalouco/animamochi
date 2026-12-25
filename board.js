@@ -159,6 +159,8 @@ export function createBoardController(getContext) {
   const canvasWrap = document.getElementById("board-canvas-wrap");
   const emptyHintEl = document.getElementById("board-empty-hint");
   const rulerBtn = document.getElementById("board-ruler-btn");
+  const aoeBtn = document.getElementById("board-aoe-btn");
+  const aoeBar = document.getElementById("board-aoe-bar");
   const rangeClearBtn = document.getElementById("board-range-clear-btn");
   const combatOpenBtn = document.getElementById("board-combat-open-btn");
   const combatPanel = document.getElementById("board-combat-panel");
@@ -285,6 +287,15 @@ export function createBoardController(getContext) {
   let rulerOrigin = null;
   let rulerTarget = null;
   let rulerTrail = [];
+
+  let isAoeMode = false;
+  let aoeShape = "circle";
+  let isDrawingAoe = false;
+  let aoeOrigin = null;
+  let aoeTarget = null;
+
+  let rafPending = false;
+  const tilePulses = [];
 
   let combatDraftItems = [];
   let lastTurnSignature = "";
@@ -414,6 +425,54 @@ export function createBoardController(getContext) {
     };
   }
 
+  function scheduleRender() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      render();
+      if (tilePulses.length > 0) {
+        scheduleRender();
+      }
+    });
+  }
+
+  function addTilePulse(q, r, blocked) {
+    tilePulses.push({
+      q,
+      r,
+      blocked,
+      start: performance.now(),
+      duration: 280
+    });
+    scheduleRender();
+  }
+
+  function getAoeCells(origin, target, shape, cells, map) {
+    const dist = cellDistance(origin, target, map);
+    if (dist <= 0) return [origin];
+    if (shape === "line") {
+      return cellLine(origin, target, map);
+    }
+    if (shape === "circle") {
+      return cells.filter((c) => cellDistance(origin, c, map) <= dist);
+    }
+    const oPos = cellToPlane(origin.q, origin.r, map);
+    const tPos = cellToPlane(target.q, target.r, map);
+    const dirAngle = Math.atan2(tPos.y - oPos.y, tPos.x - oPos.x);
+    const halfSpread = Math.PI / 6;
+    return cells.filter((c) => {
+      const d = cellDistance(origin, c, map);
+      if (d === 0) return true;
+      if (d > dist) return false;
+      const cPos = cellToPlane(c.q, c.r, map);
+      let diff = Math.atan2(cPos.y - oPos.y, cPos.x - oPos.x) - dirAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      return Math.abs(diff) <= halfSpread;
+    });
+  }
+
   function loadImage(url) {
     const safeUrl = normalizeUrl(url);
     if (!safeUrl) return null;
@@ -427,7 +486,7 @@ export function createBoardController(getContext) {
     imageCache.set(safeUrl, entry);
     img.addEventListener("load", () => {
       entry.loaded = true;
-      render();
+      scheduleRender();
     });
     img.addEventListener("error", () => {
       entry.failed = true;
@@ -545,12 +604,34 @@ export function createBoardController(getContext) {
     render();
   }
 
+  function isFolderHiddenById(folderId) {
+    if (!folderId) return false;
+    const allById = new Map(getAllFolders().map((f) => [f.id, f]));
+    let cur = allById.get(folderId);
+    let guard = 0;
+    while (cur && guard < 12) {
+      if (cur.hidden) return true;
+      cur = cur.parentId ? allById.get(cur.parentId) : null;
+      guard++;
+    }
+    return false;
+  }
+
+  function isTokenHiddenForPlayers(token) {
+    if (!token) return false;
+    if (token.visible === false) return true;
+    const tpl = token.isClone && token.templateId ? tokens[token.templateId] : null;
+    if (tpl && tpl.visible === false) return true;
+    const folderId = getTokenFolderId(tpl || token);
+    return isFolderHiddenById(folderId);
+  }
+
   function getMapLibraryTokens() {
     const { isGm } = getContext();
     const map = getActiveMap();
     return Object.entries(tokens)
       .filter(([, t]) => t && t.isClone !== true)
-      .filter(([, t]) => isGm || (t.visible !== false && map && t.mapId === map.id && t.onMap !== false))
+      .filter(([, t]) => isGm || (!isTokenHiddenForPlayers(t) && map && t.mapId === map.id && t.onMap !== false))
       .map(([id, t]) => ({ id, ...t }));
   }
 
@@ -578,7 +659,7 @@ export function createBoardController(getContext) {
     const { isGm } = getContext();
     return Object.entries(tokens)
       .filter(([, t]) => t && t.mapId === map.id && t.onMap !== false)
-      .filter(([, t]) => isGm || t.visible !== false)
+      .filter(([, t]) => isGm || !isTokenHiddenForPlayers(t))
       .map(([id, t]) => ({ id, ...t }));
   }
 
@@ -1052,9 +1133,14 @@ export function createBoardController(getContext) {
     if (allowFocus && activeToken) {
       const sig = `${map.id}|${combat.round}|${combat.turnIndex}|${activeToken.id}`;
       if (sig !== lastTurnSignature) {
+        const hadPrev = Boolean(lastTurnSignature);
         lastTurnSignature = sig;
         if (isGm || activeToken.visible !== false) {
           focusOnToken(activeToken, map);
+          if (hadPrev) {
+            const { sfx } = getContext();
+            if (sfx) sfx.playTurnChime();
+          }
         }
       }
     }
@@ -1149,8 +1235,10 @@ export function createBoardController(getContext) {
 
   function drawToken(token, x, y, alphaOverride = 1, isIso = false) {
     const { isGm } = getContext();
-    const hiddenForPlayers = token.visible === false;
-    const alpha = hiddenForPlayers && isGm ? Math.min(alphaOverride, 0.5) : alphaOverride;
+    const hiddenForPlayers = isTokenHiddenForPlayers(token);
+    const alpha = hiddenForPlayers && isGm
+      ? Math.min(alphaOverride, token.kind === "info" ? 0.38 : 0.5)
+      : alphaOverride;
     const radius = HEX_SIZE * 0.72;
     const borderColor = isValidHexColor(token.color) ? token.color : "#b87a4e";
     const elev = isIso ? clampElevation(token.elevation) : 0;
@@ -1423,6 +1511,38 @@ export function createBoardController(getContext) {
       }
     }
 
+    if (tilePulses.length > 0) {
+      const now = performance.now();
+      for (let i = tilePulses.length - 1; i >= 0; i--) {
+        const p = tilePulses[i];
+        const t = (now - p.start) / p.duration;
+        if (t >= 1) {
+          tilePulses.splice(i, 1);
+          continue;
+        }
+        const pos = cellToPlane(p.q, p.r, map);
+        const alpha = (1 - t) * 0.55;
+        ctx.fillStyle = p.blocked
+          ? `rgba(212, 106, 106, ${alpha.toFixed(3)})`
+          : `rgba(184, 122, 78, ${alpha.toFixed(3)})`;
+        traceCellPath(pos.x, pos.y, t * 6, map);
+        ctx.fill();
+      }
+    }
+
+    if (isDrawingAoe && aoeOrigin && aoeTarget) {
+      const aoeCells = getAoeCells(aoeOrigin, aoeTarget, aoeShape, cells, map);
+      ctx.fillStyle = "rgba(224, 110, 82, 0.28)";
+      ctx.strokeStyle = "rgba(240, 190, 150, 0.65)";
+      ctx.lineWidth = 1.2;
+      for (const cell of aoeCells) {
+        const pos = cellToPlane(cell.q, cell.r, map);
+        traceCellPath(pos.x, pos.y, 1, map);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     if (rangePreview && rangePreview.mapId === map.id && tokens[rangePreview.tokenId]) {
       const src = tokens[rangePreview.tokenId];
       const origin = { q: Number(src.q) || 0, r: Number(src.r) || 0 };
@@ -1497,6 +1617,25 @@ export function createBoardController(getContext) {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(distLabel, destPos.x, ly + 10);
+      ctx.restore();
+    }
+
+    if (isDrawingAoe && aoeOrigin && aoeTarget) {
+      const destPlane = cellToPlane(aoeTarget.q, aoeTarget.r, map);
+      const destPos = planeToWorld(destPlane.x, destPlane.y, map);
+      const dist = cellDistance(aoeOrigin, aoeTarget, map);
+      const shapeLabel = aoeShape === "cone" ? "Cone" : aoeShape === "line" ? "Linha" : "Raio";
+      const label = `${shapeLabel}: ${dist} · ${formatDistance(dist, map)}`;
+      ctx.save();
+      ctx.font = "700 12px ui-monospace, monospace";
+      const tw = ctx.measureText(label).width + 12;
+      const ly = destPos.y - (isIso ? 28 : 24);
+      ctx.fillStyle = "rgba(18, 16, 14, 0.96)";
+      ctx.fillRect(destPos.x - tw / 2, ly, tw, 20);
+      ctx.fillStyle = "#f0be96";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, destPos.x, ly + 10);
       ctx.restore();
     }
 
@@ -1634,16 +1773,18 @@ export function createBoardController(getContext) {
   ];
 
   function getAllFolders() {
+    const defaultIds = new Set(DEFAULT_FOLDERS.map((f) => f.id));
     const extras = Object.entries(customFolders || {})
-      .filter(([, f]) => f && f.name)
+      .filter(([id, f]) => f && f.name && !defaultIds.has(id))
       .map(([id, f]) => ({
         id,
         name: String(f.name),
         parentId: f.parentId ? String(f.parentId) : "",
+        hidden: Boolean(f.hidden),
         builtin: false
       }))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-    return [...DEFAULT_FOLDERS.map((f) => ({ ...f, parentId: "" })), ...extras];
+    return [...DEFAULT_FOLDERS.map((f) => ({ ...f, parentId: "", hidden: Boolean(customFolders[f.id]?.hidden) })), ...extras];
   }
 
   function getFolderPathLabel(folder, allById) {
@@ -1683,12 +1824,15 @@ export function createBoardController(getContext) {
     return total;
   }
 
-  function renderFolderNode(folder, tokensByFolder, childrenByParent, isGm) {
+  function renderFolderNode(folder, tokensByFolder, childrenByParent, isGm, parentHidden = false) {
+    const effectiveHidden = parentHidden || folder.hidden;
+    if (!isGm && effectiveHidden) return null;
+
     const wrap = document.createElement("div");
     wrap.className = "board-folder";
 
     const head = document.createElement("div");
-    head.className = "board-folder-head";
+    head.className = effectiveHidden && isGm ? "board-folder-head is-hidden-folder" : "board-folder-head";
 
     const isCollapsed = collapsedFolders.has(folder.id);
     const totalCount = countTokensRecursive(folder.id, tokensByFolder, childrenByParent);
@@ -1715,6 +1859,29 @@ export function createBoardController(getContext) {
     head.appendChild(toggleBtn);
 
     if (isGm) {
+      const visFolderBtn = document.createElement("button");
+      visFolderBtn.type = "button";
+      visFolderBtn.className = "board-folder-mini-btn";
+      visFolderBtn.textContent = folder.hidden ? "🙈" : "👁";
+      visFolderBtn.title = folder.hidden ? "Mostrar pasta para jogadores" : "Ocultar pasta dos jogadores";
+      visFolderBtn.addEventListener("click", () => {
+        const nextHidden = !folder.hidden;
+        const { db } = getContext();
+        if (db) {
+          update(ref(db, getBoardPath(`folders/${folder.id}`)), {
+            name: folder.name,
+            parentId: folder.parentId || "",
+            hidden: nextHidden
+          }).catch(() => {});
+        } else {
+          localState.folders[folder.id] = { ...(localState.folders[folder.id] || { name: folder.name, parentId: "" }), hidden: nextHidden };
+          customFolders = localState.folders;
+          renderTokensList();
+          render();
+        }
+      });
+      head.appendChild(visFolderBtn);
+
       const addSubBtn = document.createElement("button");
       addSubBtn.type = "button";
       addSubBtn.className = "board-folder-mini-btn";
@@ -1748,7 +1915,8 @@ export function createBoardController(getContext) {
 
     const subFolders = childrenByParent.get(folder.id) || [];
     for (const sub of subFolders) {
-      body.appendChild(renderFolderNode(sub, tokensByFolder, childrenByParent, isGm));
+      const subNode = renderFolderNode(sub, tokensByFolder, childrenByParent, isGm, effectiveHidden);
+      if (subNode) body.appendChild(subNode);
     }
 
     const items = tokensByFolder.get(folder.id) || [];
@@ -1759,14 +1927,15 @@ export function createBoardController(getContext) {
         const li = document.createElement("li");
         li.className = "board-tree-row";
         const isOnMap = isTokenOnActiveMap(token);
+        const isTokenHidden = token.visible === false || effectiveHidden;
 
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "board-tree-token";
         if (token.id === selectedTokenId) btn.classList.add("is-selected");
-        if (token.visible === false && isGm) btn.classList.add("is-hidden-token");
+        if (isTokenHidden && isGm) btn.classList.add("is-hidden-token");
         if (!isOnMap) btn.classList.add("is-off-map");
-        btn.textContent = token.visible === false && isGm ? `🙈 ${token.name}` : token.name;
+        btn.textContent = isTokenHidden && isGm ? `🙈 ${token.name}` : token.name;
         btn.title = isOnMap ? token.name : `${token.name} (fora do mapa atual)`;
         btn.addEventListener("click", () => {
           const map = getActiveMap();
@@ -1792,6 +1961,22 @@ export function createBoardController(getContext) {
         li.appendChild(btn);
 
         if (isGm) {
+          const visBtn = document.createElement("button");
+          visBtn.type = "button";
+          visBtn.className = "board-folder-mini-btn";
+          visBtn.textContent = token.visible === false ? "🙈" : "👁";
+          visBtn.title = token.visible === false ? "Mostrar token para jogadores" : "Ocultar token dos jogadores";
+          visBtn.addEventListener("click", () => {
+            const nextVis = token.visible === false;
+            saveTokenPatch(token.id, { visible: nextVis });
+            for (const [cid, ct] of Object.entries(tokens)) {
+              if (ct && ct.isClone === true && ct.templateId === token.id) {
+                saveTokenPatch(cid, { visible: nextVis });
+              }
+            }
+          });
+          li.appendChild(visBtn);
+
           const deployBtn = document.createElement("button");
           deployBtn.type = "button";
           deployBtn.className = isOnMap ? "board-token-deploy-btn is-on-map" : "board-token-deploy-btn";
@@ -1881,7 +2066,8 @@ export function createBoardController(getContext) {
     }
 
     for (const root of rootFolders) {
-      tokensListEl.appendChild(renderFolderNode(root, tokensByFolder, childrenByParent, isGm));
+      const node = renderFolderNode(root, tokensByFolder, childrenByParent, isGm);
+      if (node) tokensListEl.appendChild(node);
     }
   }
 
@@ -2281,6 +2467,13 @@ export function createBoardController(getContext) {
     rulerOrigin = null;
     rulerTarget = null;
     rulerTrail = [];
+    isAoeMode = false;
+    isDrawingAoe = false;
+    aoeOrigin = null;
+    aoeTarget = null;
+    aoeBtn.classList.remove("is-active");
+    aoeBar.hidden = true;
+    tilePulses.length = 0;
     lastTurnSignature = "";
     rangePreview = null;
     rangeClearBtn.hidden = true;
@@ -2306,18 +2499,24 @@ export function createBoardController(getContext) {
     isEditingTiles = !isEditingTiles;
     if (isEditingTiles) {
       isRulerMode = false;
+      isAoeMode = false;
       rulerBtn.classList.remove("is-active");
+      aoeBtn.classList.remove("is-active");
+      aoeBar.hidden = true;
     }
     editTilesBtn.classList.toggle("is-active", isEditingTiles);
     canvas.style.cursor = isEditingTiles ? "crosshair" : "default";
-    render();
+    scheduleRender();
   });
 
   rulerBtn.addEventListener("click", () => {
     isRulerMode = !isRulerMode;
     if (isRulerMode) {
       isEditingTiles = false;
+      isAoeMode = false;
       editTilesBtn.classList.remove("is-active");
+      aoeBtn.classList.remove("is-active");
+      aoeBar.hidden = true;
     }
     isMeasuring = false;
     rulerOrigin = null;
@@ -2325,7 +2524,34 @@ export function createBoardController(getContext) {
     rulerTrail = [];
     rulerBtn.classList.toggle("is-active", isRulerMode);
     canvas.style.cursor = isRulerMode ? "crosshair" : "default";
-    render();
+    scheduleRender();
+  });
+
+  aoeBtn.addEventListener("click", () => {
+    isAoeMode = !isAoeMode;
+    if (isAoeMode) {
+      isEditingTiles = false;
+      isRulerMode = false;
+      editTilesBtn.classList.remove("is-active");
+      rulerBtn.classList.remove("is-active");
+    }
+    isDrawingAoe = false;
+    aoeOrigin = null;
+    aoeTarget = null;
+    aoeBtn.classList.toggle("is-active", isAoeMode);
+    aoeBar.hidden = !isAoeMode;
+    canvas.style.cursor = isAoeMode ? "crosshair" : "default";
+    scheduleRender();
+  });
+
+  document.querySelectorAll(".board-aoe-shape[data-aoe-shape]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      aoeShape = btn.dataset.aoeShape || "circle";
+      document.querySelectorAll(".board-aoe-shape").forEach((b) => {
+        b.classList.toggle("is-active", b === btn);
+      });
+      scheduleRender();
+    });
   });
 
   combatOpenBtn.addEventListener("click", openCombatModal);
@@ -2621,6 +2847,20 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { orientation } = getMapCells(map);
 
+    if (event.button === 0 && isAoeMode) {
+      const { cellSet } = getMapCells(map);
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      if (cellSet.has(`${cell.q},${cell.r}`)) {
+        isDrawingAoe = true;
+        aoeOrigin = cell;
+        aoeTarget = cell;
+        canvas.setPointerCapture(event.pointerId);
+        scheduleRender();
+      }
+      return;
+    }
+
     if (event.button === 0 && isRulerMode) {
       const { cellSet } = getMapCells(map);
       const plane = worldToPlane(world.x, world.y, map);
@@ -2648,8 +2888,11 @@ export function createBoardController(getContext) {
         paintActionBlock = !draftBlockedCells[key];
         if (paintActionBlock) draftBlockedCells[key] = true;
         else delete draftBlockedCells[key];
+        addTilePulse(cell.q, cell.r, paintActionBlock);
+        const { sfx } = getContext();
+        if (sfx) sfx.playTileToggle(paintActionBlock);
         canvas.setPointerCapture(event.pointerId);
-        render();
+        scheduleRender();
       }
       return;
     }
@@ -2693,13 +2936,23 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { cellSet, orientation } = getMapCells(map);
 
+    if (isDrawingAoe && aoeOrigin) {
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      if (cellSet.has(`${cell.q},${cell.r}`)) {
+        aoeTarget = cell;
+        scheduleRender();
+      }
+      return;
+    }
+
     if (isMeasuring && rulerOrigin) {
       const plane = worldToPlane(world.x, world.y, map);
       const cell = planeToCell(plane.x, plane.y, map);
       if (cellSet.has(`${cell.q},${cell.r}`)) {
         rulerTarget = cell;
         rulerTrail = cellLine(rulerOrigin, cell, map);
-        render();
+        scheduleRender();
       }
       return;
     }
@@ -2713,11 +2966,17 @@ export function createBoardController(getContext) {
         if (paintActionBlock && !currentlyBlocked) {
           draftBlockedCells[key] = true;
           paintedKeysDirty = true;
-          render();
+          addTilePulse(cell.q, cell.r, true);
+          const { sfx } = getContext();
+          if (sfx) sfx.playTileToggle(true);
+          scheduleRender();
         } else if (!paintActionBlock && currentlyBlocked) {
           delete draftBlockedCells[key];
           paintedKeysDirty = true;
-          render();
+          addTilePulse(cell.q, cell.r, false);
+          const { sfx } = getContext();
+          if (sfx) sfx.playTileToggle(false);
+          scheduleRender();
         }
       }
       return;
@@ -2733,7 +2992,7 @@ export function createBoardController(getContext) {
           if (path.length > 1) dragMoved = true;
           dragTargetHex = cell;
           dragTrail = path;
-          render();
+          scheduleRender();
         }
       }
       return;
@@ -2744,7 +3003,7 @@ export function createBoardController(getContext) {
       const dy = (event.clientY - panStartY) / zoom;
       camX = panOriginX - dx;
       camY = panOriginY - dy;
-      render();
+      scheduleRender();
       return;
     }
 
@@ -2759,6 +3018,13 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("pointerup", () => {
     const map = getActiveMap();
+    if (isDrawingAoe) {
+      isDrawingAoe = false;
+      aoeOrigin = null;
+      aoeTarget = null;
+      scheduleRender();
+      return;
+    }
     if (isMeasuring) {
       isMeasuring = false;
       rulerOrigin = null;
@@ -2814,7 +3080,7 @@ export function createBoardController(getContext) {
     const after = screenToWorld(sx, sy);
     camX += before.x - after.x;
     camY += before.y - after.y;
-    render();
+    scheduleRender();
   }, { passive: false });
 
   canvas.addEventListener("contextmenu", (event) => {

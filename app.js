@@ -15,9 +15,12 @@ import {
   onChildChanged,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { firebaseConfig } from "./config.js";
-import { rollExpression } from "./dice.js";
-import { createBoardController } from "./board.js";
+import { firebaseConfig } from "./config.js?v=20261225b";
+import { rollExpression } from "./dice.js?v=20261225b";
+import { createBoardController } from "./board.js?v=20261225q";
+import { createWhispersController } from "./whispers.js?v=20261225q";
+import { createLogsController } from "./logs.js?v=20261225q";
+import { createSfx } from "./sfx.js?v=20261225q";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -89,20 +92,18 @@ const pinTitleInput = document.getElementById("pin-title-input");
 const pinTextInput = document.getElementById("pin-text-input");
 const pinError = document.getElementById("pin-error");
 const pinClearBtn = document.getElementById("pin-clear-btn");
-const logBtn = document.getElementById("log-btn");
-const logModal = document.getElementById("log-modal");
-const logCloseBtn = document.getElementById("log-close-btn");
-const logSaveForm = document.getElementById("log-save-form");
-const logTitleInput = document.getElementById("log-title-input");
-const logIncludeSecretInput = document.getElementById("log-include-secret");
-const logErrorEl = document.getElementById("log-error");
-const logListEl = document.getElementById("log-list");
-const logViewerMeta = document.getElementById("log-viewer-meta");
-const logDownloadActions = document.getElementById("log-download-actions");
-const logDlTxtBtn = document.getElementById("log-dl-txt");
-const logDlDocBtn = document.getElementById("log-dl-doc");
-const logDlPdfBtn = document.getElementById("log-dl-pdf");
-const logDiaryPage = document.getElementById("log-diary-page");
+const sfxToggleBtn = document.getElementById("sfx-toggle-btn");
+const cmdAutocompleteEl = document.getElementById("cmd-autocomplete");
+const bodyModal = document.getElementById("body-modal");
+const bodyModalTitle = document.getElementById("body-modal-title");
+const bodyCloseBtn = document.getElementById("body-close-btn");
+const bodyForm = document.getElementById("body-form");
+const bodySlotTop = document.getElementById("body-slot-top");
+const bodySlotLeft = document.getElementById("body-slot-left");
+const bodySlotRight = document.getElementById("body-slot-right");
+const bodySlotBottom = document.getElementById("body-slot-bottom");
+const bodyRdLayer = document.getElementById("body-rd-layer");
+const bodySvg = document.getElementById("body-svg");
 const statModal = document.getElementById("stat-modal");
 const statModalTitle = document.getElementById("stat-modal-title");
 const statCloseBtn = document.getElementById("stat-close-btn");
@@ -111,13 +112,6 @@ const statLabelField = document.getElementById("stat-label-field");
 const statNameInput = document.getElementById("stat-name-input");
 const statCurInput = document.getElementById("stat-cur-input");
 const statMaxInput = document.getElementById("stat-max-input");
-const dmHeaderTabs = document.getElementById("dm-header-tabs");
-const dmWindow = document.getElementById("dm-window");
-const dmTitleEl = document.getElementById("dm-title");
-const dmCloseBtn = document.getElementById("dm-close-btn");
-const dmMessagesEl = document.getElementById("dm-messages");
-const dmForm = document.getElementById("dm-form");
-const dmInput = document.getElementById("dm-input");
 const notesFontSelect = document.getElementById("notes-font");
 const notesSizeSelect = document.getElementById("notes-size");
 const privateNotesEditor = document.getElementById("private-notes-editor");
@@ -126,12 +120,15 @@ const handoutsPanel = document.getElementById("handouts-panel");
 const handoutsCountEl = document.getElementById("handouts-count");
 const handoutsListEl = document.getElementById("handouts-list");
 const handoutAddOpenBtn = document.getElementById("handout-add-open-btn");
+const handoutFolderAddBtn = document.getElementById("handout-folder-add-btn");
 const handoutAddModal = document.getElementById("handout-add-modal");
 const handoutAddCloseBtn = document.getElementById("handout-add-close-btn");
 const handoutAddForm = document.getElementById("handout-add-form");
 const handoutTitleInput = document.getElementById("handout-title-input");
+const handoutFolderInput = document.getElementById("handout-folder-input");
 const handoutUrlInput = document.getElementById("handout-url-input");
 const handoutDescInput = document.getElementById("handout-desc-input");
+const handoutVisibleInput = document.getElementById("handout-visible-input");
 const handoutAddError = document.getElementById("handout-add-error");
 const handoutViewModal = document.getElementById("handout-view-modal");
 const handoutViewCloseBtn = document.getElementById("handout-view-close-btn");
@@ -171,30 +168,63 @@ let unsubscribeMessagesChanged = null;
 let unsubscribeUsers = null;
 let unsubscribeTyping = null;
 let unsubscribeHandouts = null;
+let unsubscribeHandoutFolders = null;
+let handoutFolders = {};
+let roomHandouts = [];
+const collapsedHandoutFolders = new Set();
 let unsubscribePin = null;
-let unsubscribeLogs = null;
 let unsubscribeChatLock = null;
-let unsubscribeWhispersIndex = null;
-const whisperThreadUnsubs = new Map();
-const dmThreads = new Map();
-let activeDmThreadId = null;
-let isDmOpen = false;
 let unsubscribeRoomsMeta = null;
 let isChatLocked = false;
 let chatLockInitialized = false;
 let knownRooms = [];
 let localHandouts = [];
 let localMessages = [];
-let localLogs = [];
-let roomLogs = [];
-let selectedLogId = null;
 let currentPin = null;
 let editingStatDef = null;
 let editingMsgId = null;
 let editingMsgType = "chat";
 let lastOwnMessage = null;
 const messageElements = new Map();
+const commandHistory = [];
+let historyIndex = -1;
+let draftBeforeHistory = "";
+let acItems = [];
+let acSelectedIndex = 0;
 let roomUsersList = [];
+
+const sfx = createSfx();
+
+const whispersController = createWhispersController(() => ({
+  db,
+  currentSession,
+  roomUsersList,
+  roomEnteredAt,
+  sfx,
+  formatTime,
+  sanitizeColor,
+  extractModifiers,
+  appendTextWithLinks,
+  showToast
+}));
+
+const logsController = createLogsController(() => ({
+  db,
+  currentSession,
+  formatTime,
+  extractModifiers,
+  slugifyRoom,
+  showToast,
+  appendSystemMessage,
+  onClearChat: () => {
+    messagesEl.textContent = "";
+    lastGroup = null;
+  },
+  getLocalMessages: () => localMessages,
+  clearLocalMessages: () => {
+    localMessages = [];
+  }
+}));
 
 async function executeTokenRoll({ tokenName, title, formula, costPm, costPe, costDc }) {
   if (!currentSession) return;
@@ -259,6 +289,7 @@ const boardController = createBoardController(() => ({
   isGm: Boolean(currentSession?.isGm),
   authorId: currentSession?.authorId || "",
   users: roomUsersList,
+  sfx,
   onExecuteTokenRoll: executeTokenRoll
 }));
 let currentUserRef = null;
@@ -277,6 +308,68 @@ let selectedTextColor = DEFAULT_TEXT_COLOR;
 let currentSession = null;
 let lastGroup = null;
 
+const BODY_PARTS = [
+  { id: "head", label: "Head", col: "left", editableLabel: false },
+  { id: "armL", label: "ArmLeft", col: "left", editableLabel: false },
+  { id: "legL", label: "LegLeft", col: "left", editableLabel: false },
+  { id: "extra", label: "Tail", col: "left", editableLabel: true },
+  { id: "body", label: "Body", col: "right", editableLabel: false },
+  { id: "armR", label: "ArmRight", col: "right", editableLabel: false },
+  { id: "legR", label: "LegRight", col: "right", editableLabel: false }
+];
+
+function defaultBodyParts() {
+  const out = {};
+  for (const p of BODY_PARTS) {
+    out[p.id] = { cur: "0", max: "0", rd: "0", ...(p.editableLabel ? { label: p.label } : {}) };
+  }
+  return out;
+}
+
+function normalizeBodyParts(raw) {
+  const out = defaultBodyParts();
+  if (!raw || typeof raw !== "object") return out;
+  for (const p of BODY_PARTS) {
+    const src = raw[p.id];
+    if (!src || typeof src !== "object") continue;
+    out[p.id].cur = src.cur === undefined || src.cur === null ? "0" : String(src.cur).slice(0, 8);
+    out[p.id].max = src.max === undefined || src.max === null ? "0" : String(src.max).slice(0, 8);
+    out[p.id].rd = src.rd === undefined || src.rd === null ? "0" : String(src.rd).slice(0, 6);
+    if (p.editableLabel) {
+      const lbl = typeof src.label === "string" ? src.label.trim().slice(0, 16) : "";
+      out[p.id].label = lbl || p.label;
+    }
+  }
+  return out;
+}
+
+function getPartHealthColor(cur, max) {
+  if (!Number.isFinite(max) || max <= 0) return "#3a3530";
+  if (!Number.isFinite(cur) || cur <= 0) return "#0d0d0d";
+  const lostRatio = (max - cur) / max;
+  if (lostRatio >= 0.75) return "#c94b4b";
+  if (lostRatio >= 0.5) return "#c9a646";
+  return "#4f9c63";
+}
+
+function getBodyTotals(parts) {
+  let curSum = 0;
+  let maxSum = 0;
+  let configured = 0;
+  for (const p of BODY_PARTS) {
+    const d = parts?.[p.id];
+    if (!d) continue;
+    const max = Number(d.max);
+    const cur = Number(d.cur);
+    if (Number.isFinite(max) && max > 0) {
+      configured++;
+      maxSum += max;
+      curSum += Number.isFinite(cur) ? Math.min(cur, max) : 0;
+    }
+  }
+  return { cur: curSum, max: maxSum, configured };
+}
+
 function defaultSheet() {
   return {
     pvCur: "0",
@@ -291,7 +384,8 @@ function defaultSheet() {
     c2Label: "",
     c2Cur: "0",
     c2Max: "0",
-    note: ""
+    note: "",
+    parts: defaultBodyParts()
   };
 }
 
@@ -306,6 +400,7 @@ function normalizeSheet(raw) {
     base[key] = typeof raw[key] === "string" ? raw[key].slice(0, 6) : "";
   }
   base.note = typeof raw.note === "string" ? raw.note.slice(0, 200) : "";
+  base.parts = normalizeBodyParts(raw.parts);
   return base;
 }
 
@@ -738,6 +833,7 @@ function appendMessage(msg, msgId = null) {
           totalBox.classList.remove("is-pending");
           totalBox.textContent = String(msg.total);
           totalBox.classList.add("is-revealed");
+          sfx.playDiceReveal();
         }, revealDelay);
       }, 750);
     }
@@ -862,9 +958,275 @@ function openStatModal(def) {
   statCurInput.select();
 }
 
-function buildStatRow(def, sheet, isSelf) {
+let bodyModalDraft = null;
+let bodyModalEditable = false;
+const bodyPartRefs = {};
+
+function updateBodyPartVisual(partId) {
+  const refs = bodyPartRefs[partId];
+  const d = bodyModalDraft?.[partId];
+  if (!refs || !d) return;
+  const max = Number(d.max);
+  const rawCur = Number(d.cur);
+  const cur = Number.isFinite(rawCur) && Number.isFinite(max) && max > 0 ? Math.min(rawCur, max) : (Number.isFinite(rawCur) ? rawCur : 0);
+  const color = getPartHealthColor(cur, max);
+  const pct = Number.isFinite(max) && max > 0 ? Math.max(0, Math.min(100, (cur / max) * 100)) : 0;
+
+  refs.fill.style.width = `${pct}%`;
+  refs.fill.style.backgroundColor = color;
+  refs.barText.textContent = `${d.cur}/${d.max}`;
+
+  const svgEl = document.getElementById(`svg-part-${partId}`);
+  if (svgEl) {
+    svgEl.style.fill = color;
+    svgEl.style.opacity = partId === "extra" && (!Number.isFinite(max) || max <= 0) ? "0.28" : "1";
+    svgEl.style.stroke = cur <= 0 && max > 0 ? "#5a524a" : "#181412";
+  }
+}
+
+function persistBodyDraft() {
+  if (!bodyModalEditable || !currentSession || !bodyModalDraft) return;
+  const cleanParts = normalizeBodyParts(bodyModalDraft);
+  for (const p of BODY_PARTS) {
+    const d = cleanParts[p.id];
+    const maxNum = Number(d.max);
+    const curNum = Number(d.cur);
+    if (Number.isFinite(maxNum) && maxNum > 0 && Number.isFinite(curNum) && curNum > maxNum) {
+      d.cur = String(maxNum);
+    }
+  }
+  currentSession.sheet.parts = cleanParts;
+  scheduleSheetSave();
+}
+
+function openBodyModal(user, isSelf) {
+  if (!bodyModal) return;
+  const sheet = normalizeSheet(isSelf && currentSession ? currentSession.sheet : user?.sheet);
+  bodyModalDraft = normalizeBodyParts(sheet.parts);
+  bodyModalEditable = Boolean(isSelf && currentSession);
+  bodyModalTitle.textContent = bodyModalEditable ? "Pontos de Vida & RD" : `Pontos de Vida — ${user?.name || "Jogador"}`;
+
+  bodySlotTop.textContent = "";
+  bodySlotLeft.textContent = "";
+  bodySlotRight.textContent = "";
+  bodySlotBottom.textContent = "";
+  bodyRdLayer.textContent = "";
+  for (const key of Object.keys(bodyPartRefs)) delete bodyPartRefs[key];
+
+  for (const def of BODY_PARTS) {
+    const d = bodyModalDraft[def.id];
+    const isSide = def.id === "armL" || def.id === "armR" || def.id === "legL" || def.id === "legR";
+    const card = document.createElement("div");
+    card.className = "body-part-card";
+    card.dataset.part = def.id;
+
+    const head = document.createElement("div");
+    head.className = "body-part-head";
+
+    if (def.editableLabel) {
+      const labelInput = document.createElement("input");
+      labelInput.type = "text";
+      labelInput.className = "body-part-label-input";
+      labelInput.maxLength = 16;
+      labelInput.value = d.label || def.label;
+      labelInput.placeholder = "Tail / Outro";
+      labelInput.disabled = !bodyModalEditable;
+      labelInput.addEventListener("input", () => {
+        d.label = labelInput.value.slice(0, 16);
+        persistBodyDraft();
+      });
+      head.appendChild(labelInput);
+    } else {
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "body-part-name";
+      nameSpan.textContent = def.label;
+      head.appendChild(nameSpan);
+    }
+
+    // RD flutuando sobre cada parte do corpo na silhueta
+    const rdFloat = document.createElement("label");
+    rdFloat.className = "body-rd-float";
+    rdFloat.dataset.part = def.id;
+    rdFloat.title = `Redução de Dano (RD) — ${def.label}`;
+    const rdTag = document.createElement("span");
+    rdTag.className = "body-rd-tag";
+    rdTag.textContent = "RD";
+    const rdInput = document.createElement("input");
+    rdInput.type = "text";
+    rdInput.inputMode = "numeric";
+    rdInput.maxLength = 6;
+    rdInput.value = d.rd;
+    rdInput.disabled = !bodyModalEditable;
+    rdInput.addEventListener("input", () => {
+      d.rd = rdInput.value.trim().slice(0, 6);
+      persistBodyDraft();
+    });
+    rdFloat.append(rdTag, rdInput);
+    bodyRdLayer.appendChild(rdFloat);
+
+    const bar = document.createElement("div");
+    bar.className = "body-part-bar";
+    const fill = document.createElement("div");
+    fill.className = "body-part-bar-fill";
+    const barText = document.createElement("span");
+    barText.className = "body-part-bar-text";
+    bar.append(fill, barText);
+
+    const curInput = document.createElement("input");
+    curInput.type = "text";
+    curInput.inputMode = "numeric";
+    curInput.maxLength = 8;
+    curInput.value = d.cur;
+    curInput.placeholder = "0";
+    curInput.title = "PV atual";
+    curInput.disabled = !bodyModalEditable;
+
+    const sep = document.createElement("span");
+    sep.className = "body-part-sep";
+    sep.textContent = "/";
+
+    const maxInput = document.createElement("input");
+    maxInput.type = "text";
+    maxInput.inputMode = "numeric";
+    maxInput.maxLength = 8;
+    maxInput.value = d.max;
+    maxInput.placeholder = "0";
+    maxInput.title = "PV máximo";
+    maxInput.disabled = !bodyModalEditable;
+
+    const onChange = () => {
+      const maxVal = Number(maxInput.value.trim());
+      let curRaw = curInput.value.trim();
+      const curVal = Number(curRaw);
+      if (Number.isFinite(maxVal) && maxVal > 0 && Number.isFinite(curVal) && curVal > maxVal) {
+        curRaw = String(maxVal);
+      }
+      d.cur = curRaw.slice(0, 8) || "0";
+      d.max = maxInput.value.trim().slice(0, 8) || "0";
+      updateBodyPartVisual(def.id);
+      persistBodyDraft();
+    };
+    curInput.addEventListener("input", onChange);
+    maxInput.addEventListener("input", onChange);
+
+    if (isSide) {
+      const stack = document.createElement("div");
+      stack.className = "body-part-stack-row";
+      const nums = document.createElement("div");
+      nums.className = "body-part-nums";
+      nums.append(curInput, sep, maxInput);
+      stack.append(bar, nums);
+      card.append(head, stack);
+    } else {
+      const inlineRow = document.createElement("div");
+      inlineRow.className = "body-part-inline-row";
+      inlineRow.append(bar, curInput, sep, maxInput);
+      card.append(head, inlineRow);
+    }
+
+    if (def.id === "head" || def.id === "body") bodySlotTop.appendChild(card);
+    else if (def.id === "armL" || def.id === "legL") bodySlotLeft.appendChild(card);
+    else if (def.id === "armR" || def.id === "legR") bodySlotRight.appendChild(card);
+    else bodySlotBottom.appendChild(card);
+
+    bodyPartRefs[def.id] = { fill, barText, curInput, maxInput };
+    updateBodyPartVisual(def.id);
+  }
+
+  bodyModal.hidden = false;
+}
+
+if (bodySvg) {
+  bodySvg.addEventListener("click", (ev) => {
+    const partEl = ev.target.closest(".body-svg-part");
+    if (!partEl || !bodyModalEditable) return;
+    const refs = bodyPartRefs[partEl.dataset.part];
+    if (refs?.curInput) {
+      refs.curInput.focus();
+      refs.curInput.select();
+    }
+  });
+}
+
+if (bodyCloseBtn) {
+  bodyCloseBtn.addEventListener("click", () => {
+    bodyModal.hidden = true;
+  });
+}
+
+if (bodyModal) {
+  bodyModal.addEventListener("click", (ev) => {
+    if (ev.target === bodyModal) bodyModal.hidden = true;
+  });
+}
+
+if (bodyForm) {
+  bodyForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    persistBodyDraft();
+    bodyModal.hidden = true;
+  });
+}
+
+if (statCloseBtn) {
+  statCloseBtn.addEventListener("click", () => {
+    statModal.hidden = true;
+  });
+}
+
+if (statModal) {
+  statModal.addEventListener("click", (ev) => {
+    if (ev.target === statModal) statModal.hidden = true;
+  });
+}
+
+if (statForm) {
+  statForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    if (!currentSession || !editingStatDef) {
+      statModal.hidden = true;
+      return;
+    }
+    const maxRaw = statMaxInput.value.trim().slice(0, 8) || "0";
+    let curRaw = statCurInput.value.trim().slice(0, 8) || "0";
+    const maxNum = Number(maxRaw);
+    const curNum = Number(curRaw);
+    if (Number.isFinite(maxNum) && maxNum > 0 && Number.isFinite(curNum) && curNum > maxNum) {
+      curRaw = String(maxNum);
+    }
+    currentSession.sheet[editingStatDef.curKey] = curRaw;
+    currentSession.sheet[editingStatDef.maxKey] = maxRaw;
+    if (editingStatDef.labelKey) {
+      currentSession.sheet[editingStatDef.labelKey] = statNameInput.value.trim().slice(0, 6);
+    }
+    scheduleSheetSave();
+    renderUsers(
+      roomUsersList.map((u) =>
+        u.id === currentSession.authorId ? { ...u, sheet: currentSession.sheet } : u
+      )
+    );
+    statModal.hidden = true;
+  });
+}
+
+function buildStatRow(def, sheet, isSelf, user = null) {
+  if (def.curKey === "pvCur") {
+    const pvBtn = document.createElement("button");
+    pvBtn.type = "button";
+    pvBtn.className = "stat-pv-btn";
+    pvBtn.textContent = "Pontos de Vida";
+    pvBtn.title = isSelf ? "Abrir Pontos de Vida & RD" : `Ver Pontos de Vida de ${user?.name || "jogador"}`;
+    pvBtn.addEventListener("click", () => openBodyModal(user, isSelf));
+    return pvBtn;
+  }
+
   const wrap = document.createElement("div");
   wrap.className = "stat-bar-wrap";
+
+  const displayCur = sheet[def.curKey];
+  const displayMax = sheet[def.maxKey];
+  const curNum = Number(displayCur);
+  const maxNum = Number(displayMax);
 
   const labelEl = document.createElement("span");
   labelEl.className = "stat-bar-label";
@@ -872,8 +1234,6 @@ function buildStatRow(def, sheet, isSelf) {
   labelEl.textContent = def.labelKey ? (sheet[def.labelKey] || "EXTRA") : def.label;
   wrap.appendChild(labelEl);
 
-  const curNum = Number(sheet[def.curKey]);
-  const maxNum = Number(sheet[def.maxKey]);
   const pct =
     Number.isFinite(curNum) && Number.isFinite(maxNum) && maxNum > 0
       ? Math.max(0, Math.min(100, (curNum / maxNum) * 100))
@@ -896,7 +1256,7 @@ function buildStatRow(def, sheet, isSelf) {
 
   const text = document.createElement("span");
   text.className = "stat-bar-text";
-  text.textContent = `${sheet[def.curKey]}/${sheet[def.maxKey]}`;
+  text.textContent = `${displayCur}/${displayMax}`;
 
   bar.append(fill, text);
   wrap.appendChild(bar);
@@ -949,7 +1309,7 @@ function renderUsers(users) {
       dmBtn.className = "user-dm-btn";
       dmBtn.textContent = "💬";
       dmBtn.title = `Conversa privada com ${user.name}`;
-      dmBtn.addEventListener("click", () => openDmWith(user.id, user.name, user.color));
+      dmBtn.addEventListener("click", () => whispersController.openWith(user.id, user.name, user.color));
       header.appendChild(dmBtn);
     }
 
@@ -981,7 +1341,7 @@ function renderUsers(users) {
     const stats = document.createElement("div");
     stats.className = "user-stats";
     for (const def of STAT_BARS) {
-      stats.appendChild(buildStatRow(def, sheet, isSelf));
+      stats.appendChild(buildStatRow(def, sheet, isSelf, user));
     }
 
     mainRow.append(avatar, stats);
@@ -1103,50 +1463,263 @@ function openHandoutView(item) {
   handoutViewModal.hidden = false;
 }
 
-function renderHandouts(items) {
-  handoutsCountEl.textContent = String(items.length);
-  handoutsListEl.textContent = "";
+const DEFAULT_HANDOUT_FOLDERS = [
+  { id: "geral", name: "Geral", parentId: "", builtin: true }
+];
 
-  if (items.length === 0) {
-    const empty = document.createElement("li");
-    empty.className = "handouts-empty";
-    empty.textContent = currentSession?.isGm
-      ? "Nenhuma pista ainda."
-      : "Sem pistas no momento.";
-    handoutsListEl.appendChild(empty);
-    return;
+function getAllHandoutFolders() {
+  const defaultIds = new Set(DEFAULT_HANDOUT_FOLDERS.map((f) => f.id));
+  const extras = Object.entries(handoutFolders || {})
+    .filter(([id, f]) => f && f.name && !defaultIds.has(id))
+    .map(([id, f]) => ({
+      id,
+      name: String(f.name),
+      parentId: f.parentId ? String(f.parentId) : "",
+      hidden: Boolean(f.hidden),
+      builtin: false
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  return [...DEFAULT_HANDOUT_FOLDERS.map((f) => ({ ...f, hidden: Boolean(handoutFolders[f.id]?.hidden) })), ...extras];
+}
+
+function getHandoutFolderPath(folder, byId) {
+  const parts = [folder.name];
+  let cur = folder.parentId ? byId.get(folder.parentId) : null;
+  let guard = 0;
+  while (cur && guard < 10) {
+    parts.unshift(cur.name);
+    cur = cur.parentId ? byId.get(cur.parentId) : null;
+    guard++;
+  }
+  return parts.join(" / ");
+}
+
+function populateHandoutFolderSelect(selectedId = "geral") {
+  handoutFolderInput.textContent = "";
+  const all = getAllHandoutFolders();
+  const byId = new Map(all.map((f) => [f.id, f]));
+  for (const f of all) {
+    const opt = document.createElement("option");
+    opt.value = f.id;
+    opt.textContent = getHandoutFolderPath(f, byId);
+    handoutFolderInput.appendChild(opt);
+  }
+  handoutFolderInput.value = byId.has(selectedId) ? selectedId : "geral";
+}
+
+function promptCreateHandoutFolder(parentId = "") {
+  const label = parentId ? "Nome da subpasta (máx. 24 caracteres):" : "Nome da nova pasta (máx. 24 caracteres):";
+  const name = window.prompt(label, "");
+  if (!name) return;
+  const clean = name.trim().slice(0, 24);
+  if (!clean) return;
+  if (db && currentSession) {
+    push(ref(db, `rooms/${currentSession.roomKey}/handoutFolders`), {
+      name: clean,
+      parentId
+    }).catch(() => {});
+  } else {
+    const id = `hfld_${Date.now()}`;
+    handoutFolders[id] = { name: clean, parentId };
+    renderHandouts(roomHandouts);
+  }
+}
+
+function countHandoutsRecursive(folderId, byFolder, childrenByParent) {
+  let total = (byFolder.get(folderId) || []).length;
+  for (const child of childrenByParent.get(folderId) || []) {
+    total += countHandoutsRecursive(child.id, byFolder, childrenByParent);
+  }
+  return total;
+}
+
+function renderHandoutFolderNode(folder, byFolder, childrenByParent, isGm, parentHidden = false) {
+  const effectiveHidden = parentHidden || folder.hidden;
+  if (!isGm && effectiveHidden) return null;
+
+  const wrap = document.createElement("div");
+  wrap.className = "board-folder";
+
+  const head = document.createElement("div");
+  head.className = effectiveHidden && isGm ? "board-folder-head is-hidden-folder" : "board-folder-head";
+
+  const isCollapsed = collapsedHandoutFolders.has(folder.id);
+  const totalCount = countHandoutsRecursive(folder.id, byFolder, childrenByParent);
+
+  const toggleBtn = document.createElement("button");
+  toggleBtn.type = "button";
+  toggleBtn.className = "board-folder-toggle";
+  toggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
+
+  const labelSpan = document.createElement("span");
+  labelSpan.className = "board-folder-label";
+  labelSpan.textContent = `${isCollapsed ? "📁" : "📂"} ${folder.name}`;
+
+  const countSpan = document.createElement("span");
+  countSpan.className = "board-folder-count";
+  countSpan.textContent = `(${totalCount})`;
+
+  toggleBtn.append(labelSpan, countSpan);
+  toggleBtn.addEventListener("click", () => {
+    if (collapsedHandoutFolders.has(folder.id)) collapsedHandoutFolders.delete(folder.id);
+    else collapsedHandoutFolders.add(folder.id);
+    renderHandouts(roomHandouts);
+  });
+  head.appendChild(toggleBtn);
+
+  if (isGm) {
+    const visFolderBtn = document.createElement("button");
+    visFolderBtn.type = "button";
+    visFolderBtn.className = "board-folder-mini-btn";
+    visFolderBtn.textContent = folder.hidden ? "🙈" : "👁";
+    visFolderBtn.title = folder.hidden ? "Mostrar pasta para jogadores" : "Ocultar pasta dos jogadores";
+    visFolderBtn.addEventListener("click", () => {
+      const nextHidden = !folder.hidden;
+      if (db && currentSession) {
+        update(ref(db, `rooms/${currentSession.roomKey}/handoutFolders/${folder.id}`), {
+          name: folder.name,
+          parentId: folder.parentId || "",
+          hidden: nextHidden
+        }).catch(() => {});
+      } else {
+        handoutFolders[folder.id] = { ...(handoutFolders[folder.id] || { name: folder.name, parentId: "" }), hidden: nextHidden };
+        renderHandouts(roomHandouts);
+      }
+    });
+    head.appendChild(visFolderBtn);
+
+    const addSubBtn = document.createElement("button");
+    addSubBtn.type = "button";
+    addSubBtn.className = "board-folder-mini-btn";
+    addSubBtn.textContent = "+";
+    addSubBtn.title = `Criar subpasta em "${folder.name}"`;
+    addSubBtn.addEventListener("click", () => promptCreateHandoutFolder(folder.id));
+    head.appendChild(addSubBtn);
   }
 
-  for (const item of items) {
-    const li = document.createElement("li");
-    li.className = "handout-item";
+  if (isGm && !folder.builtin) {
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "board-folder-mini-btn board-folder-del-btn";
+    delBtn.textContent = "×";
+    delBtn.title = `Remover pasta "${folder.name}"`;
+    delBtn.addEventListener("click", () => {
+      if (db && currentSession) {
+        remove(ref(db, `rooms/${currentSession.roomKey}/handoutFolders/${folder.id}`)).catch(() => {});
+      } else {
+        delete handoutFolders[folder.id];
+        renderHandouts(roomHandouts);
+      }
+    });
+    head.appendChild(delBtn);
+  }
 
-    const openBtn = document.createElement("button");
-    openBtn.type = "button";
-    openBtn.className = "handout-open-btn";
-    openBtn.textContent = item.title;
-    openBtn.title = item.title;
-    openBtn.addEventListener("click", () => openHandoutView(item));
-    li.appendChild(openBtn);
+  const body = document.createElement("div");
+  body.className = isCollapsed ? "board-folder-children is-collapsed" : "board-folder-children";
 
-    if (currentSession?.isGm) {
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "handout-del-btn";
-      delBtn.textContent = "×";
-      delBtn.title = `Remover "${item.title}"`;
-      delBtn.addEventListener("click", () => {
-        if (db) {
-          remove(ref(db, `rooms/${currentSession.roomKey}/handouts/${item.id}`)).catch(() => {});
-        } else {
-          localHandouts = localHandouts.filter((h) => h.id !== item.id);
-          renderHandouts(localHandouts);
-        }
-      });
-      li.appendChild(delBtn);
+  const subFolders = childrenByParent.get(folder.id) || [];
+  for (const sub of subFolders) {
+    const subNode = renderHandoutFolderNode(sub, byFolder, childrenByParent, isGm, effectiveHidden);
+    if (subNode) body.appendChild(subNode);
+  }
+
+  const items = (byFolder.get(folder.id) || []).filter((it) => isGm || (it.visible !== false && !effectiveHidden));
+  if (items.length > 0) {
+    const ul = document.createElement("ul");
+    ul.className = "board-folder-list";
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.className = "board-tree-row";
+      const isItemHidden = item.visible === false || effectiveHidden;
+
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = isItemHidden && isGm ? "board-tree-token is-hidden-item" : "board-tree-token";
+      openBtn.textContent = item.title;
+      openBtn.title = isItemHidden && isGm ? `${item.title} (oculta)` : item.title;
+      openBtn.addEventListener("click", () => openHandoutView(item));
+      li.appendChild(openBtn);
+
+      if (isGm) {
+        const visBtn = document.createElement("button");
+        visBtn.type = "button";
+        visBtn.className = "board-folder-mini-btn";
+        visBtn.textContent = item.visible === false ? "🙈" : "👁";
+        visBtn.title = item.visible === false ? "Mostrar pista para jogadores" : "Ocultar pista dos jogadores";
+        visBtn.addEventListener("click", () => {
+          const nextVis = item.visible === false;
+          if (db) {
+            update(ref(db, `rooms/${currentSession.roomKey}/handouts/${item.id}`), { visible: nextVis }).catch(() => {});
+          } else {
+            item.visible = nextVis;
+            renderHandouts(roomHandouts);
+          }
+        });
+        li.appendChild(visBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "board-folder-mini-btn board-folder-del-btn";
+        delBtn.textContent = "×";
+        delBtn.title = `Remover "${item.title}"`;
+        delBtn.addEventListener("click", () => {
+          if (db) {
+            remove(ref(db, `rooms/${currentSession.roomKey}/handouts/${item.id}`)).catch(() => {});
+          } else {
+            localHandouts = localHandouts.filter((h) => h.id !== item.id);
+            renderHandouts(localHandouts);
+          }
+        });
+        li.appendChild(delBtn);
+      }
+
+      ul.appendChild(li);
     }
+    body.appendChild(ul);
+  } else if (subFolders.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "board-tree-empty";
+    empty.textContent = "(vazia)";
+    body.appendChild(empty);
+  }
 
-    handoutsListEl.appendChild(li);
+  wrap.append(head, body);
+  return wrap;
+}
+
+function renderHandouts(items) {
+  roomHandouts = Array.isArray(items) ? items : [];
+  const isGm = Boolean(currentSession?.isGm);
+  const visibleItems = roomHandouts.filter((it) => isGm || it.visible !== false);
+  handoutsCountEl.textContent = String(visibleItems.length);
+  handoutFolderAddBtn.hidden = !isGm;
+  handoutsListEl.textContent = "";
+
+  const folders = getAllHandoutFolders();
+  const allIds = new Set(folders.map((f) => f.id));
+  const childrenByParent = new Map();
+  const rootFolders = [];
+
+  for (const f of folders) {
+    const pid = f.parentId && allIds.has(f.parentId) && f.parentId !== f.id ? f.parentId : "";
+    if (!pid) {
+      rootFolders.push(f);
+    } else {
+      if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+      childrenByParent.get(pid).push(f);
+    }
+  }
+
+  const byFolder = new Map();
+  for (const item of visibleItems) {
+    const fid = item.folder && allIds.has(item.folder) ? item.folder : "geral";
+    if (!byFolder.has(fid)) byFolder.set(fid, []);
+    byFolder.get(fid).push(item);
+  }
+
+  for (const root of rootFolders) {
+    const node = renderHandoutFolderNode(root, byFolder, childrenByParent, isGm);
+    if (node) handoutsListEl.appendChild(node);
   }
 }
 
@@ -1271,215 +1844,6 @@ function applyPinFormatting(kind) {
   pinTextInput.selectionEnd = start + replacement.length;
 }
 
-function formatLogEntryLine(msg) {
-  const time = formatTime(msg.timestamp);
-  const author = String(msg.author || "?");
-  if (msg.type === "me") {
-    return `[${time}] ${author} ${String(msg.text || "")}`;
-  }
-  if (msg.type === "roll" || msg.type === "gmroll") {
-    const tag = msg.type === "gmroll" ? " [Secreta]" : "";
-    const reason = msg.reason ? ` — ${msg.reason}` : "";
-    const vals = (msg.rolls || []).map((r) => (r.sign < 0 ? `-${r.value}` : String(r.value)));
-    for (const mod of extractModifiers(msg.formula)) vals.push(mod);
-    return `[${time}] ${author}${tag} rolou ${msg.formula} = ${msg.total} (${vals.join(",")})${reason}`;
-  }
-  return `[${time}] ${author}: ${String(msg.text || "")}`;
-}
-
-function getSelectedLog() {
-  return roomLogs.find((l) => l.id === selectedLogId) || null;
-}
-
-function formatFullDate(ts) {
-  if (!ts) return "";
-  return new Date(ts).toLocaleString("pt-BR");
-}
-
-function buildLogPlainText(log) {
-  const lines = [
-    log.title,
-    formatFullDate(log.savedAt),
-    "----------------------------------------",
-    ""
-  ];
-  const entries = Array.isArray(log.entries) ? log.entries : [];
-  lines.push(entries.map((e) => formatLogEntryLine(e)).join("\n"));
-  return lines.join("\n");
-}
-
-function renderLogList() {
-  logListEl.textContent = "";
-  if (roomLogs.length === 0) {
-    const li = document.createElement("li");
-    li.className = "handouts-empty";
-    li.textContent = "Nenhum log salvo.";
-    logListEl.appendChild(li);
-    return;
-  }
-
-  for (const log of roomLogs) {
-    const li = document.createElement("li");
-    li.className = "log-list-item";
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "log-open-btn";
-    if (log.id === selectedLogId) btn.classList.add("is-selected");
-    btn.textContent = log.title;
-    btn.title = `${log.title} (${formatFullDate(log.savedAt)})`;
-    btn.addEventListener("click", () => {
-      selectedLogId = log.id;
-      renderLogList();
-      renderLogViewer();
-    });
-    li.appendChild(btn);
-
-    if (currentSession?.isGm) {
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "handout-del-btn";
-      del.textContent = "×";
-      del.title = `Excluir log "${log.title}"`;
-      del.addEventListener("click", () => {
-        if (db) {
-          remove(ref(db, `rooms/${currentSession.roomKey}/logs/${log.id}`)).catch(() => {});
-        } else {
-          localLogs = localLogs.filter((item) => item.id !== log.id);
-          roomLogs = localLogs;
-          if (selectedLogId === log.id) selectedLogId = roomLogs[0]?.id || null;
-          renderLogList();
-          renderLogViewer();
-        }
-      });
-      li.appendChild(del);
-    }
-
-    logListEl.appendChild(li);
-  }
-}
-
-function renderLogViewer() {
-  const log = getSelectedLog();
-  logDiaryPage.textContent = "";
-
-  if (!log) {
-    logViewerMeta.textContent = "Selecione um log para ler.";
-    logDownloadActions.hidden = true;
-    const empty = document.createElement("div");
-    empty.className = "log-diary-empty";
-    empty.textContent = "Nenhum log selecionado.";
-    logDiaryPage.appendChild(empty);
-    return;
-  }
-
-  const entries = Array.isArray(log.entries) ? log.entries : [];
-  logViewerMeta.textContent = `${entries.length} registro(s) · ${formatFullDate(log.savedAt)}`;
-  logDownloadActions.hidden = false;
-
-  const titleEl = document.createElement("h4");
-  titleEl.className = "log-diary-title";
-  titleEl.textContent = log.title;
-  logDiaryPage.appendChild(titleEl);
-
-  const dateEl = document.createElement("p");
-  dateEl.className = "log-diary-date";
-  dateEl.textContent = formatFullDate(log.savedAt);
-  logDiaryPage.appendChild(dateEl);
-
-  const body = document.createElement("div");
-  body.className = "log-diary-text";
-
-  entries.forEach((msg) => {
-    const line = document.createElement("div");
-    line.className = "log-diary-entry";
-
-    const timeEl = document.createElement("span");
-    timeEl.className = "log-diary-time";
-    timeEl.textContent = `${formatTime(msg.timestamp)} `;
-    line.appendChild(timeEl);
-
-    const authorEl = document.createElement("span");
-    authorEl.className = "log-diary-author";
-    authorEl.textContent = msg.type === "me" ? `${msg.author} ` : `${msg.author}: `;
-    line.appendChild(authorEl);
-
-    if (msg.type === "me") {
-      const em = document.createElement("em");
-      em.textContent = String(msg.text || "");
-      line.appendChild(em);
-    } else if (msg.type === "roll" || msg.type === "gmroll") {
-      const tag = msg.type === "gmroll" ? "[Secreta] " : "";
-      const reason = msg.reason ? ` (${msg.reason})` : "";
-      const vals = (msg.rolls || []).map((r) => (r.sign < 0 ? `-${r.value}` : String(r.value)));
-      for (const mod of extractModifiers(msg.formula)) vals.push(mod);
-      line.appendChild(
-        document.createTextNode(`${tag}${msg.formula} = ${msg.total} (${vals.join(",")})${reason}`)
-      );
-    } else {
-      line.appendChild(document.createTextNode(String(msg.text || "")));
-    }
-
-    body.appendChild(line);
-  });
-
-  logDiaryPage.appendChild(body);
-}
-
-function downloadBlob(content, filename, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function escapeHtml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function buildLogHtmlDocument(log) {
-  const entries = Array.isArray(log.entries) ? log.entries : [];
-  const joined = entries
-    .map((msg) => {
-      const t = escapeHtml(formatTime(msg.timestamp));
-      const a = escapeHtml(msg.author || "?");
-      if (msg.type === "me") {
-        return `<div class="entry"><small>${t}</small> <strong>${a}</strong> <em>${escapeHtml(msg.text)}</em></div>`;
-      }
-      if (msg.type === "roll" || msg.type === "gmroll") {
-        const tag = msg.type === "gmroll" ? "[Secreta] " : "";
-        const reason = msg.reason ? ` (${escapeHtml(msg.reason)})` : "";
-        const vals = (msg.rolls || []).map((r) => (r.sign < 0 ? `-${r.value}` : String(r.value)));
-        for (const mod of extractModifiers(msg.formula)) vals.push(mod);
-        return `<div class="entry"><small>${t}</small> <strong>${a}:</strong> ${tag}${escapeHtml(msg.formula)} = <strong>${escapeHtml(msg.total)}</strong> (${escapeHtml(vals.join(","))})${reason}</div>`;
-      }
-      return `<div class="entry"><small>${t}</small> <strong>${a}:</strong> ${escapeHtml(msg.text)}</div>`;
-    })
-    .join("\n");
-
-  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${escapeHtml(log.title)}</title>
-<style>
-  body { background: #f1e8d6; color: #3b2a1a; font-family: Georgia, serif; padding: 28px; line-height: 1.38; font-size: 10.5pt; }
-  h1 { margin: 0 0 4px; font-size: 18pt; color: #2c1e12; }
-  .date { margin: 0 0 14px; font-size: 9pt; color: #6b523b; }
-  .entry { margin: 0 0 3px; white-space: pre-wrap; }
-  small { color: #7c6047; font-family: monospace; font-size: 8.5pt; }
-  @media print { body { padding: 14mm; } }
-</style></head><body>
-<h1>${escapeHtml(log.title)}</h1>
-<p class="date">${escapeHtml(formatFullDate(log.savedAt))}</p>
-${joined}
-</body></html>`;
-}
 
 function applyChatLockUI() {
   const isGm = Boolean(currentSession?.isGm);
@@ -1522,224 +1886,6 @@ function exitEditMessageMode() {
   autoResizeMessageInput();
 }
 
-function getThreadId(idA, idB) {
-  return [String(idA), String(idB)].sort().join("__");
-}
-
-function getOrCreateDmThread(peerId, peerName, peerColor) {
-  if (!currentSession) return null;
-  const threadId = getThreadId(currentSession.authorId, peerId);
-  if (!dmThreads.has(threadId)) {
-    dmThreads.set(threadId, {
-      id: threadId,
-      peerId,
-      peerName: peerName || "Jogador",
-      peerColor: sanitizeColor(peerColor),
-      messages: [],
-      unread: 0
-    });
-  } else {
-    const t = dmThreads.get(threadId);
-    if (peerName) t.peerName = peerName;
-    if (peerColor) t.peerColor = sanitizeColor(peerColor);
-  }
-  return dmThreads.get(threadId);
-}
-
-function renderDmTabs() {
-  dmHeaderTabs.textContent = "";
-  for (const thread of dmThreads.values()) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "dm-tab-btn";
-    if (isDmOpen && activeDmThreadId === thread.id) {
-      btn.classList.add("is-active");
-    }
-
-    const nameSpan = document.createElement("span");
-    nameSpan.textContent = thread.peerName;
-    nameSpan.style.color = thread.peerColor;
-    btn.appendChild(nameSpan);
-
-    if (thread.unread > 0) {
-      const badge = document.createElement("span");
-      badge.className = "dm-tab-badge";
-      badge.textContent = String(thread.unread);
-      btn.appendChild(badge);
-    }
-
-    btn.addEventListener("click", () => {
-      if (isDmOpen && activeDmThreadId === thread.id) {
-        isDmOpen = false;
-        dmWindow.hidden = true;
-      } else {
-        openDmWith(thread.peerId, thread.peerName, thread.peerColor);
-      }
-      renderDmTabs();
-    });
-    dmHeaderTabs.appendChild(btn);
-  }
-}
-
-function renderDmMessages() {
-  dmMessagesEl.textContent = "";
-  const thread = activeDmThreadId ? dmThreads.get(activeDmThreadId) : null;
-  if (!thread) return;
-
-  dmTitleEl.textContent = thread.peerName;
-  dmTitleEl.style.color = thread.peerColor;
-
-  for (const msg of thread.messages) {
-    const box = document.createElement("div");
-    box.className = "dm-msg";
-
-    const head = document.createElement("div");
-    head.className = "dm-msg-head";
-    const time = document.createElement("span");
-    time.className = "dm-msg-time";
-    time.textContent = formatTime(msg.timestamp);
-    const author = document.createElement("span");
-    author.style.color = sanitizeColor(msg.color);
-    author.style.fontWeight = "700";
-    author.textContent = msg.author;
-    head.append(time, author);
-    box.appendChild(head);
-
-    if (msg.type === "roll") {
-      const card = document.createElement("div");
-      card.className = "roll-card";
-      const info = document.createElement("div");
-      info.className = "roll-info";
-      if (msg.reason) {
-        const r = document.createElement("div");
-        r.className = "roll-reason";
-        r.textContent = msg.reason;
-        info.appendChild(r);
-      }
-      const vals = (msg.rolls || []).map((r) => (r.sign < 0 ? `-${r.value}` : String(r.value)));
-      for (const mod of extractModifiers(msg.formula)) vals.push(mod);
-      const line = document.createElement("div");
-      line.className = "roll-line";
-      line.textContent = `${msg.formula} (${vals.join(",")})`;
-      info.appendChild(line);
-      const total = document.createElement("div");
-      total.className = "roll-total-box";
-      total.textContent = String(msg.total);
-      card.append(info, total);
-      box.appendChild(card);
-    } else {
-      const text = document.createElement("div");
-      appendTextWithLinks(text, String(msg.text || ""));
-      box.appendChild(text);
-    }
-
-    dmMessagesEl.appendChild(box);
-  }
-  dmMessagesEl.scrollTop = dmMessagesEl.scrollHeight;
-}
-
-function subscribeWhisperThread(threadId) {
-  if (!db || !currentSession || whisperThreadUnsubs.has(threadId)) return;
-  const parts = threadId.split("__");
-  if (parts.length !== 2 || !parts.includes(currentSession.authorId)) return;
-
-  const peerId = parts[0] === currentSession.authorId ? parts[1] : parts[0];
-  const peerUser = roomUsersList.find((u) => u.id === peerId);
-  const thread = getOrCreateDmThread(peerId, peerUser?.name || "Jogador", peerUser?.color);
-
-  const threadRef = query(
-    ref(db, `rooms/${currentSession.roomKey}/whispers/${threadId}`),
-    limitToLast(50)
-  );
-  const unsub = onChildAdded(threadRef, (snapshot) => {
-    const msg = snapshot.val();
-    if (!msg) return;
-    if (msg.authorId !== currentSession.authorId && msg.author) {
-      thread.peerName = msg.author;
-      if (msg.color) thread.peerColor = sanitizeColor(msg.color);
-    }
-    thread.messages.push(msg);
-
-    const isFresh = (msg.timestamp || Date.now()) >= roomEnteredAt;
-    const isViewingThis = isDmOpen && activeDmThreadId === thread.id && !document.hidden;
-    if (isFresh && msg.authorId !== currentSession.authorId && !isViewingThis) {
-      thread.unread += 1;
-    }
-
-    if (isDmOpen && activeDmThreadId === thread.id) {
-      renderDmMessages();
-    }
-    renderDmTabs();
-  });
-  whisperThreadUnsubs.set(threadId, unsub);
-}
-
-function openDmWith(peerId, peerName, peerColor) {
-  if (!currentSession || peerId === currentSession.authorId) return;
-  const thread = getOrCreateDmThread(peerId, peerName, peerColor);
-  if (!thread) return;
-  subscribeWhisperThread(thread.id);
-  activeDmThreadId = thread.id;
-  thread.unread = 0;
-  isDmOpen = true;
-  dmWindow.hidden = false;
-  renderDmTabs();
-  renderDmMessages();
-  dmInput.focus();
-}
-
-async function sendWhisperPayload(thread, rawText) {
-  const text = String(rawText || "").trim();
-  if (!text || !thread || !currentSession) return null;
-
-  let payload;
-  const rollMatch = text.match(/^\/(?:r|roll)\s+([\s\S]+)$/i);
-  if (rollMatch) {
-    const result = rollExpression(rollMatch[1]);
-    if (result.error) {
-      showToast(result.error);
-      return null;
-    }
-    payload = {
-      type: "roll",
-      formula: result.formula,
-      reason: result.reason,
-      rolls: result.rolls,
-      total: result.total
-    };
-  } else {
-    payload = {
-      type: "chat",
-      text: text.slice(0, 500)
-    };
-  }
-
-  const base = {
-    author: currentSession.name,
-    authorId: currentSession.authorId,
-    color: currentSession.color,
-    timestamp: serverTimestamp()
-  };
-
-  if (db) {
-    subscribeWhisperThread(thread.id);
-    try {
-      await push(ref(db, `rooms/${currentSession.roomKey}/whispers/${thread.id}`), {
-        ...base,
-        ...payload
-      });
-    } catch {
-      showToast("Erro ao enviar sussurro. Verifique as regras do Firebase.");
-      return null;
-    }
-  } else {
-    thread.messages.push({ ...base, ...payload, timestamp: Date.now() });
-    if (isDmOpen && activeDmThreadId === thread.id) renderDmMessages();
-    renderDmTabs();
-  }
-  return payload;
-}
-
 function appendWhisperEcho(label, content) {
   const shouldScroll = isNearBottom();
   lastGroup = null;
@@ -1750,18 +1896,85 @@ function appendWhisperEcho(label, content) {
   if (shouldScroll) scrollToBottom(true);
 }
 
-function findWhisperTarget(rawArgs) {
-  const candidates = roomUsersList
-    .filter((u) => u && u.id !== currentSession.authorId && u.name)
-    .sort((a, b) => b.name.length - a.name.length);
-  const lower = rawArgs.toLowerCase();
-  for (const user of candidates) {
-    const targetName = String(user.name).toLowerCase();
-    if (lower.startsWith(`${targetName} `)) {
-      return { user, message: rawArgs.slice(user.name.length + 1).trim() };
-    }
+const SLASH_COMMANDS = [
+  { insert: "/r ", label: "/r 2d10+3 — rolar dados" },
+  { insert: "/gm ", label: "/gm 1d20+2 — rolagem secreta" },
+  { insert: "/d ", label: "/d texto — diálogo com travessão" },
+  { insert: "/me ", label: "/me ação — narração indireta" },
+  { insert: "/w ", label: "/w Nome mensagem — sussurro" },
+  { insert: "/nick ", label: "/nick NovoNome — mudar nome" },
+  { insert: "/help", label: "/help — listar comandos" }
+];
+
+function hideAutocomplete() {
+  acItems = [];
+  acSelectedIndex = 0;
+  cmdAutocompleteEl.hidden = true;
+  cmdAutocompleteEl.textContent = "";
+}
+
+function applyAutocomplete(item) {
+  messageInput.value = item.insert;
+  hideAutocomplete();
+  autoResizeMessageInput();
+  messageInput.focus();
+}
+
+function updateAutocomplete() {
+  const val = messageInput.value;
+  if (!val.startsWith("/") || editingMsgId) {
+    hideAutocomplete();
+    return;
   }
-  return null;
+
+  const whisperPrefix = val.match(/^\/w\s+([^\n]*)$/i);
+  if (whisperPrefix) {
+    const queryStr = whisperPrefix[1].toLowerCase();
+    const candidates = (roomUsersList || [])
+      .filter((u) => u && u.id !== currentSession?.authorId && u.name)
+      .filter((u) => String(u.name).toLowerCase().startsWith(queryStr));
+    acItems = candidates.map((u) => ({
+      insert: `/w ${u.name} `,
+      label: `/w ${u.name}`
+    }));
+  } else if (!val.includes(" ")) {
+    const lower = val.toLowerCase();
+    acItems = SLASH_COMMANDS.filter((c) => c.insert.toLowerCase().startsWith(lower));
+  } else {
+    acItems = [];
+  }
+
+  if (acItems.length === 0) {
+    hideAutocomplete();
+    return;
+  }
+
+  acSelectedIndex = Math.min(acSelectedIndex, acItems.length - 1);
+  cmdAutocompleteEl.textContent = "";
+  acItems.forEach((item, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = idx === acSelectedIndex ? "cmd-ac-item is-active" : "cmd-ac-item";
+    btn.setAttribute("role", "option");
+    btn.textContent = item.label;
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      applyAutocomplete(item);
+    });
+    cmdAutocompleteEl.appendChild(btn);
+  });
+  cmdAutocompleteEl.hidden = false;
+}
+
+function pushCommandHistory(rawText) {
+  const clean = String(rawText || "").trim();
+  if (!clean) return;
+  if (commandHistory[commandHistory.length - 1] !== clean) {
+    commandHistory.push(clean);
+    if (commandHistory.length > 40) commandHistory.shift();
+  }
+  historyIndex = -1;
+  draftBeforeHistory = "";
 }
 
 function disconnectRoom() {
@@ -1795,37 +2008,25 @@ function disconnectRoom() {
     unsubscribeHandouts();
     unsubscribeHandouts = null;
   }
+  if (typeof unsubscribeHandoutFolders === "function") {
+    unsubscribeHandoutFolders();
+    unsubscribeHandoutFolders = null;
+  }
+  handoutFolders = {};
+  roomHandouts = [];
   if (typeof unsubscribePin === "function") {
     unsubscribePin();
     unsubscribePin = null;
-  }
-  if (typeof unsubscribeLogs === "function") {
-    unsubscribeLogs();
-    unsubscribeLogs = null;
   }
   if (typeof unsubscribeChatLock === "function") {
     unsubscribeChatLock();
     unsubscribeChatLock = null;
   }
-  if (typeof unsubscribeWhispersIndex === "function") {
-    unsubscribeWhispersIndex();
-    unsubscribeWhispersIndex = null;
-  }
-  for (const unsub of whisperThreadUnsubs.values()) {
-    unsub();
-  }
-  whisperThreadUnsubs.clear();
-  dmThreads.clear();
-  activeDmThreadId = null;
-  isDmOpen = false;
-  dmWindow.hidden = true;
-  dmHeaderTabs.textContent = "";
-  dmMessagesEl.textContent = "";
+  logsController.disconnect();
+  whispersController.disconnect();
   isChatLocked = false;
   chatLockInitialized = false;
   currentPin = null;
-  roomLogs = [];
-  selectedLogId = null;
   roomUsersList = [];
   pinDot.hidden = true;
   gmSpeakerSelect.hidden = true;
@@ -2035,6 +2236,7 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
   roomTitle.textContent = roomSlug;
   profileBadge.textContent = isGm ? `${name} [GM]` : name;
   handoutAddOpenBtn.hidden = !isGm;
+  handoutFolderAddBtn.hidden = !isGm;
   pinEditToggleBtn.hidden = !isGm;
   refreshGmSpeakers();
   applyChatLockUI();
@@ -2044,11 +2246,9 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
 
   if (!database) {
     roomUsersList = [{ id: authorId, name, color, isGm, avatarUrl: safeAvatar, sheet: safeSheet }];
-    roomLogs = localLogs;
     renderUsers(roomUsersList);
     renderHandouts(localHandouts);
-    renderLogList();
-    renderLogViewer();
+    logsController.connect();
     boardController.connect();
     appendSystemMessage("Modo de demonstração local", [
       "Preencha o arquivo config.js com as credenciais do Firebase para sincronizar em tempo real.",
@@ -2115,6 +2315,12 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
     renderPinView();
   });
 
+  const handoutFoldersRef = ref(database, `rooms/${roomKey}/handoutFolders`);
+  unsubscribeHandoutFolders = onValue(handoutFoldersRef, (snapshot) => {
+    handoutFolders = snapshot.val() || {};
+    renderHandouts(roomHandouts);
+  });
+
   const handoutsRef = ref(database, `rooms/${roomKey}/handouts`);
   unsubscribeHandouts = onValue(handoutsRef, (snapshot) => {
     const data = snapshot.val() || {};
@@ -2124,26 +2330,8 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
     renderHandouts(list);
   });
 
-  const logsRef = ref(database, `rooms/${roomKey}/logs`);
-  unsubscribeLogs = onValue(
-    logsRef,
-    (snapshot) => {
-      const data = snapshot.val() || {};
-      roomLogs = Object.entries(data)
-        .map(([id, value]) => ({ id, ...value }))
-        .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
-      if (!selectedLogId || !roomLogs.some((l) => l.id === selectedLogId)) {
-        selectedLogId = roomLogs[0]?.id || null;
-      }
-      renderLogList();
-      renderLogViewer();
-    },
-    (err) => {
-      console.warn("Erro ao ler logs:", err);
-      logErrorEl.textContent = "Sem permissão para ler os logs. Publique o database.rules.json atualizado.";
-      logErrorEl.hidden = false;
-    }
-  );
+  logsController.connect();
+  whispersController.connect();
 
   const lockRef = ref(database, `rooms/${roomKey}/chatLocked`);
   unsubscribeChatLock = onValue(lockRef, (snapshot) => {
@@ -2156,14 +2344,6 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
     isChatLocked = nextLocked;
     chatLockInitialized = true;
     applyChatLockUI();
-  });
-
-  const whispersIndexRef = ref(database, `rooms/${roomKey}/whispers`);
-  unsubscribeWhispersIndex = onChildAdded(whispersIndexRef, (snapshot) => {
-    const tid = snapshot.key;
-    if (tid && tid.split("__").includes(authorId)) {
-      subscribeWhisperThread(tid);
-    }
   });
 
   const messagesRef = ref(database, `rooms/${roomKey}/messages`);
@@ -2258,19 +2438,19 @@ async function handleCommandOrMessage(rawText) {
 
   const whisperMatch = text.match(/^\/w\s+([\s\S]+)$/i);
   if (whisperMatch) {
-    const found = findWhisperTarget(whisperMatch[1].trim());
+    const found = whispersController.findTarget(whisperMatch[1].trim());
     if (!found || !found.message) {
       appendSystemMessage("Uso do /w", [
         "Use /w Nome mensagem (ex.: /w Alex Encontrei uma chave)."
       ]);
       return;
     }
-    const thread = getOrCreateDmThread(found.user.id, found.user.name, found.user.color);
-    const sent = await sendWhisperPayload(thread, found.message);
+    const thread = whispersController.getOrCreateThread(found.user.id, found.user.name, found.user.color);
+    const sent = await whispersController.sendPayload(thread, found.message);
     if (sent) {
       const summary = sent.type === "roll" ? `${sent.formula} = ${sent.total}` : sent.text;
       appendWhisperEcho(`[Sussurro → ${found.user.name}]`, summary);
-      renderDmTabs();
+      whispersController.renderTabs();
     }
     return;
   }
@@ -2407,6 +2587,8 @@ messageForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  pushCommandHistory(text);
+  hideAutocomplete();
   messageInput.value = "";
   autoResizeMessageInput();
   clearTypingStatus();
@@ -2416,18 +2598,72 @@ messageForm.addEventListener("submit", async (event) => {
 
 messageInput.addEventListener("input", () => {
   autoResizeMessageInput();
+  updateAutocomplete();
   if (!editingMsgId) notifyTyping();
 });
 
 messageInput.addEventListener("keydown", (event) => {
-  if (event.key === "ArrowUp" && !messageInput.value && lastOwnMessage && !editingMsgId) {
+  if (!cmdAutocompleteEl.hidden && acItems.length > 0) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      acSelectedIndex = (acSelectedIndex + 1) % acItems.length;
+      updateAutocomplete();
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      acSelectedIndex = (acSelectedIndex - 1 + acItems.length) % acItems.length;
+      updateAutocomplete();
+      return;
+    }
+    if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+      event.preventDefault();
+      applyAutocomplete(acItems[acSelectedIndex]);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      hideAutocomplete();
+      return;
+    }
+  }
+
+  if (event.key === "ArrowUp" && !editingMsgId) {
+    if (event.ctrlKey || event.metaKey) {
+      if (commandHistory.length > 0) {
+        event.preventDefault();
+        if (historyIndex === -1) {
+          draftBeforeHistory = messageInput.value;
+          historyIndex = commandHistory.length - 1;
+        } else if (historyIndex > 0) {
+          historyIndex -= 1;
+        }
+        messageInput.value = commandHistory[historyIndex];
+        autoResizeMessageInput();
+      }
+      return;
+    }
+    if (!messageInput.value && lastOwnMessage) {
+      event.preventDefault();
+      editingMsgId = lastOwnMessage.id;
+      editingMsgType = lastOwnMessage.type;
+      messageInput.value = lastOwnMessage.text;
+      autoResizeMessageInput();
+      typingIndicatorEl.textContent = "Editando última mensagem · Enter para salvar · Esc para cancelar";
+      typingIndicatorEl.classList.add("is-editing");
+      return;
+    }
+  }
+  if (event.key === "ArrowDown" && !editingMsgId && historyIndex !== -1) {
     event.preventDefault();
-    editingMsgId = lastOwnMessage.id;
-    editingMsgType = lastOwnMessage.type;
-    messageInput.value = lastOwnMessage.text;
+    if (historyIndex < commandHistory.length - 1) {
+      historyIndex += 1;
+      messageInput.value = commandHistory[historyIndex];
+    } else {
+      historyIndex = -1;
+      messageInput.value = draftBeforeHistory;
+    }
     autoResizeMessageInput();
-    typingIndicatorEl.textContent = "Editando última mensagem · Enter para salvar · Esc para cancelar";
-    typingIndicatorEl.classList.add("is-editing");
     return;
   }
   if (event.key === "Escape" && editingMsgId) {
@@ -2622,9 +2858,12 @@ handoutsToggleBtn.addEventListener("click", () => {
   handoutsToggleBtn.setAttribute("aria-expanded", String(!hidden));
 });
 
+handoutFolderAddBtn.addEventListener("click", () => promptCreateHandoutFolder(""));
+
 handoutAddOpenBtn.addEventListener("click", () => {
   handoutAddError.hidden = true;
   handoutAddForm.reset();
+  populateHandoutFolderSelect("geral");
   handoutAddModal.hidden = false;
   handoutTitleInput.focus();
 });
@@ -2651,8 +2890,10 @@ handoutAddForm.addEventListener("submit", async (event) => {
   if (!currentSession?.isGm) return;
 
   const title = handoutTitleInput.value.trim().slice(0, 40);
+  const folder = handoutFolderInput.value || "geral";
   const imageUrl = normalizeImageUrl(handoutUrlInput.value);
   const description = handoutDescInput.value.trim().slice(0, 500);
+  const visible = handoutVisibleInput.checked;
 
   if (!title) {
     handoutAddError.textContent = "Informe o nome do botão.";
@@ -2669,8 +2910,10 @@ handoutAddForm.addEventListener("submit", async (event) => {
     try {
       await push(ref(db, `rooms/${currentSession.roomKey}/handouts`), {
         title,
+        folder,
         imageUrl,
         description,
+        visible,
         createdAt: serverTimestamp()
       });
     } catch {
@@ -2682,8 +2925,10 @@ handoutAddForm.addEventListener("submit", async (event) => {
     localHandouts.push({
       id: String(Date.now()),
       title,
+      folder,
       imageUrl,
       description,
+      visible,
       createdAt: Date.now()
     });
     renderHandouts(localHandouts);
@@ -2771,199 +3016,27 @@ pinClearBtn.addEventListener("click", async () => {
   showToast("Pin removido");
 });
 
-logBtn.addEventListener("click", async () => {
-  logErrorEl.hidden = true;
-  logSaveForm.hidden = !currentSession?.isGm;
-  logModal.hidden = false;
-  if (db && currentSession) {
-    try {
-      const snap = await get(ref(db, `rooms/${currentSession.roomKey}/logs`));
-      const data = snap.val() || {};
-      roomLogs = Object.entries(data)
-        .map(([id, value]) => ({ id, ...value }))
-        .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
-      if (!selectedLogId || !roomLogs.some((l) => l.id === selectedLogId)) {
-        selectedLogId = roomLogs[0]?.id || null;
-      }
-    } catch (err) {
-      console.warn("Erro ao atualizar logs:", err);
-    }
-  }
-  renderLogList();
-  renderLogViewer();
-});
-
-logCloseBtn.addEventListener("click", () => {
-  logModal.hidden = true;
-});
-
-logModal.addEventListener("click", (event) => {
-  if (event.target === logModal) logModal.hidden = true;
-});
-
-logSaveForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  logErrorEl.hidden = true;
-  if (!currentSession?.isGm) return;
-
-  const title = logTitleInput.value.trim().slice(0, 60);
-  if (!title) {
-    logErrorEl.textContent = "Informe um título para a sessão.";
-    logErrorEl.hidden = false;
-    return;
-  }
-
-  const includeSecret = logIncludeSecretInput.checked;
-
-  if (db) {
-    try {
-      const msgRef = ref(db, `rooms/${currentSession.roomKey}/messages`);
-      const snap = await get(msgRef);
-      const raw = snap.val() || {};
-      const entries = Object.values(raw)
-        .filter((m) => m && (includeSecret || m.type !== "gmroll"))
-        .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
-        .map((m) => ({
-          type: m.type || "chat",
-          author: String(m.author || "?"),
-          timestamp: m.timestamp || 0,
-          text: m.text || "",
-          formula: m.formula || "",
-          reason: m.reason || "",
-          total: typeof m.total === "number" ? m.total : 0,
-          rolls: Array.isArray(m.rolls) ? m.rolls : []
-        }));
-
-      const newLogRef = push(ref(db, `rooms/${currentSession.roomKey}/logs`));
-      await set(newLogRef, {
-        title,
-        savedAt: serverTimestamp(),
-        entries
-      });
-      await remove(msgRef);
-      selectedLogId = newLogRef.key;
-      roomLogs = [
-        { id: newLogRef.key, title, savedAt: Date.now(), entries },
-        ...roomLogs.filter((l) => l.id !== newLogRef.key)
-      ];
-      messagesEl.textContent = "";
-      lastGroup = null;
-      logTitleInput.value = "";
-      renderLogList();
-      renderLogViewer();
-      appendSystemMessage("Log salvo", [`Sessão "${title}" arquivada e chat limpo.`]);
-      showToast("Log salvo");
-    } catch {
-      logErrorEl.textContent = "Não foi possível salvar o Log. Verifique as regras do Firebase.";
-      logErrorEl.hidden = false;
-    }
-  } else {
-    const entries = localMessages.filter((m) => includeSecret || m.type !== "gmroll");
-    const newLog = {
-      id: `log_${Date.now()}`,
-      title,
-      savedAt: Date.now(),
-      entries
-    };
-    localLogs.unshift(newLog);
-    roomLogs = localLogs;
-    selectedLogId = newLog.id;
-    localMessages = [];
-    messagesEl.textContent = "";
-    lastGroup = null;
-    logTitleInput.value = "";
-    renderLogList();
-    renderLogViewer();
-    appendSystemMessage("Log salvo", [`Sessão "${title}" arquivada e chat limpo.`]);
-    showToast("Log salvo");
-  }
-});
-
-logDlTxtBtn.addEventListener("click", () => {
-  const log = getSelectedLog();
-  if (!log) return;
-  const safeName = slugifyRoom(log.title) || "log-sessao";
-  downloadBlob(buildLogPlainText(log), `${safeName}.txt`, "text/plain;charset=utf-8");
-});
-
-logDlDocBtn.addEventListener("click", () => {
-  const log = getSelectedLog();
-  if (!log) return;
-  const safeName = slugifyRoom(log.title) || "log-sessao";
-  downloadBlob(buildLogHtmlDocument(log), `${safeName}.doc`, "application/msword;charset=utf-8");
-});
-
-logDlPdfBtn.addEventListener("click", () => {
-  const log = getSelectedLog();
-  if (!log) return;
-  const win = window.open("", "_blank");
-  if (!win) {
-    showToast("Permita pop-ups para gerar o PDF");
-    return;
-  }
-  win.document.open();
-  win.document.write(buildLogHtmlDocument(log));
-  win.document.close();
-  win.focus();
-  setTimeout(() => win.print(), 250);
-});
-
-statCloseBtn.addEventListener("click", () => {
-  statModal.hidden = true;
-});
-
-statModal.addEventListener("click", (event) => {
-  if (event.target === statModal) statModal.hidden = true;
-});
-
-statForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (!currentSession || !editingStatDef) return;
-  if (editingStatDef.labelKey) {
-    currentSession.sheet[editingStatDef.labelKey] = statNameInput.value.trim().slice(0, 6);
-  }
-  let curVal = statCurInput.value.trim().slice(0, 8) || "0";
-  let maxVal = statMaxInput.value.trim().slice(0, 8) || "0";
-  const curNum = Number(curVal);
-  const maxNum = Number(maxVal);
-  if (Number.isFinite(curNum) && Number.isFinite(maxNum) && maxNum >= 0) {
-    curVal = String(Math.min(maxNum, curNum));
-  }
-  currentSession.sheet[editingStatDef.curKey] = curVal;
-  currentSession.sheet[editingStatDef.maxKey] = maxVal;
-  scheduleSheetSave();
-  statModal.hidden = true;
-  renderUsers(
-    roomUsersList.map((u) =>
-      u.id === currentSession.authorId ? { ...u, sheet: currentSession.sheet } : u
-    )
-  );
-});
-
-dmCloseBtn.addEventListener("click", () => {
-  isDmOpen = false;
-  dmWindow.hidden = true;
-  renderDmTabs();
-});
-
-dmForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const thread = activeDmThreadId ? dmThreads.get(activeDmThreadId) : null;
-  if (!thread) return;
-  const text = dmInput.value;
-  dmInput.value = "";
-  await sendWhisperPayload(thread, text);
-});
-
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     handoutViewModal.hidden = true;
     handoutAddModal.hidden = true;
     avatarModal.hidden = true;
     pinModal.hidden = true;
-    logModal.hidden = true;
+    logsController.close();
     statModal.hidden = true;
+    bodyModal.hidden = true;
   }
+});
+
+function updateSfxButton() {
+  const muted = sfx.isMuted();
+  sfxToggleBtn.textContent = muted ? "🔇" : "🔊";
+  sfxToggleBtn.title = muted ? "Ativar sons sutis" : "Silenciar sons sutis";
+}
+
+sfxToggleBtn.addEventListener("click", () => {
+  sfx.toggleMute();
+  updateSfxButton();
 });
 
 document.addEventListener("visibilitychange", () => {
@@ -3004,6 +3077,7 @@ gateForm.addEventListener("submit", (event) => {
 });
 
 function init() {
+  updateSfxButton();
   const saved = loadProfile();
   const urlParams = new URLSearchParams(window.location.search);
   const urlRoom = slugifyRoom(urlParams.get("sala") || "");
