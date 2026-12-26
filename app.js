@@ -17,10 +17,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261225zs";
-import { createWhispersController } from "./whispers.js?v=20261225zs";
-import { createLogsController } from "./logs.js?v=20261225zs";
-import { createSfx } from "./sfx.js?v=20261225zs";
+import { createBoardController } from "./board.js?v=20261226k";
+import { createWhispersController } from "./whispers.js?v=20261226k";
+import { createLogsController } from "./logs.js?v=20261226k";
+import { createSfx } from "./sfx.js?v=20261226k";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -3319,6 +3319,160 @@ sfxToggleBtn.addEventListener("click", () => {
   sfx.toggleMute();
   updateSfxButton();
 });
+
+const toolsStripEl = document.getElementById("tools-strip");
+const toolsStripToggleBtn = document.getElementById("tools-strip-toggle-btn");
+const TOOLS_STRIP_COLLAPSED_KEY = "mesarpg_tools_strip_collapsed_v1";
+
+function setToolsStripCollapsed(collapsed) {
+  if (!toolsStripEl || !toolsStripToggleBtn) return;
+  const isCollapsed = Boolean(collapsed);
+  toolsStripEl.classList.toggle("is-collapsed", isCollapsed);
+  toolsStripToggleBtn.textContent = isCollapsed ? "+" : "−";
+  toolsStripToggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
+  toolsStripToggleBtn.title = isCollapsed ? "Expandir painéis" : "Minimizar painéis";
+  try {
+    localStorage.setItem(TOOLS_STRIP_COLLAPSED_KEY, isCollapsed ? "1" : "0");
+  } catch {}
+  requestAnimationFrame(() => {
+    if (boardController && typeof boardController.resize === "function") {
+      boardController.resize();
+    }
+  });
+}
+
+if (toolsStripToggleBtn) {
+  toolsStripToggleBtn.addEventListener("click", () => {
+    setToolsStripCollapsed(!toolsStripEl.classList.contains("is-collapsed"));
+  });
+  try {
+    if (localStorage.getItem(TOOLS_STRIP_COLLAPSED_KEY) === "1") {
+      setToolsStripCollapsed(true);
+    }
+  } catch {}
+}
+
+const privDiceList = document.getElementById("priv-dice-list");
+const privDiceForm = document.getElementById("priv-dice-form");
+const privDiceInput = document.getElementById("priv-dice-input");
+const privDiceClear = document.getElementById("priv-dice-clear");
+
+function clearPrivateDice() {
+  if (!privDiceList) return;
+  privDiceList.textContent = "";
+  const empty = document.createElement("div");
+  empty.className = "priv-dice-empty";
+  empty.textContent = "Só você vê estas rolagens";
+  privDiceList.appendChild(empty);
+}
+
+function runPrivateRoll(raw) {
+  if (!privDiceList) return;
+  if (/^\/?cls$/i.test(String(raw || "").trim())) {
+    clearPrivateDice();
+    return;
+  }
+  const cleaned = String(raw || "").trim().replace(/^\/(?:r|roll|gm|gmroll)\s+/i, "");
+  if (!cleaned) return;
+  const parsed = parseRollWithDt(cleaned);
+  const res = rollExpression(parsed.expr);
+  if (res.error) {
+    const errRow = document.createElement("div");
+    errRow.className = "priv-dice-row";
+    errRow.textContent = res.error;
+    privDiceList.appendChild(errRow);
+    privDiceList.scrollTop = privDiceList.scrollHeight;
+    return;
+  }
+  const emptyEl = privDiceList.querySelector(".priv-dice-empty");
+  if (emptyEl) emptyEl.remove();
+
+  const row = document.createElement("div");
+  row.className = "priv-dice-row";
+
+  const meta = document.createElement("span");
+  meta.className = "priv-dice-meta";
+  const diceStr = res.rolls.map((r) => (r.sign < 0 ? `-${r.value}` : String(r.value))).join(",");
+  meta.textContent = `${res.formula} (${diceStr})${parsed.dt !== null ? ` : ${parsed.dt}` : ""}`;
+  meta.title = meta.textContent;
+
+  const totalEl = document.createElement("span");
+  totalEl.className = "priv-dice-total";
+  totalEl.textContent = String(res.total);
+
+  const outcome = getRollOutcome({ ...res, dt: parsed.dt });
+  if (outcome) {
+    if (outcome.cls === "roll-outcome-crit-ok") totalEl.classList.add("is-crit-ok");
+    else if (outcome.cls === "roll-outcome-crit-fail" || outcome.cls === "roll-outcome-fail") totalEl.classList.add("is-fail");
+    else if (outcome.cls === "roll-outcome-ok") totalEl.classList.add("is-ok");
+    totalEl.title = outcome.label;
+  }
+
+  row.append(meta, totalEl);
+  privDiceList.appendChild(row);
+  while (privDiceList.children.length > 40) {
+    privDiceList.firstChild.remove();
+  }
+  privDiceList.scrollTop = privDiceList.scrollHeight;
+}
+
+if (privDiceList) {
+  const empty = document.createElement("div");
+  empty.className = "priv-dice-empty";
+  empty.textContent = "Só você vê estas rolagens";
+  privDiceList.appendChild(empty);
+}
+
+if (privDiceForm) {
+  privDiceForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    runPrivateRoll(privDiceInput.value);
+    privDiceInput.value = "";
+  });
+}
+
+document.querySelectorAll(".priv-dice-chip[data-pdice]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    runPrivateRoll(btn.dataset.pdice || "2d10");
+  });
+});
+
+if (privDiceClear) {
+  privDiceClear.addEventListener("click", clearPrivateDice);
+}
+
+const rightTabProfilesBtn = document.getElementById("right-tab-profiles");
+const rightTabNotesBtn = document.getElementById("right-tab-notes");
+const RIGHT_TAB_KEY = "mesarpg_right_tab_v1";
+
+function setRightPanelTab(tab) {
+  const showNotes = tab === "notes";
+  if (usersListEl) usersListEl.hidden = showNotes;
+  if (notesPanel) notesPanel.hidden = !showNotes;
+  if (rightTabProfilesBtn) {
+    rightTabProfilesBtn.classList.toggle("is-active", !showNotes);
+    rightTabProfilesBtn.setAttribute("aria-selected", String(!showNotes));
+  }
+  if (rightTabNotesBtn) {
+    rightTabNotesBtn.classList.toggle("is-active", showNotes);
+    rightTabNotesBtn.setAttribute("aria-selected", String(showNotes));
+  }
+  try {
+    localStorage.setItem(RIGHT_TAB_KEY, showNotes ? "notes" : "profiles");
+  } catch {}
+}
+
+if (rightTabProfilesBtn) {
+  rightTabProfilesBtn.addEventListener("click", () => setRightPanelTab("profiles"));
+}
+if (rightTabNotesBtn) {
+  rightTabNotesBtn.addEventListener("click", () => setRightPanelTab("notes"));
+}
+try {
+  setRightPanelTab(localStorage.getItem(RIGHT_TAB_KEY) === "notes" ? "notes" : "profiles");
+} catch {
+  setRightPanelTab("profiles");
+}
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && unreadCount > 0) {
