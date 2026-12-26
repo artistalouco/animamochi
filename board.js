@@ -162,6 +162,8 @@ export function createBoardController(getContext) {
   const rulerBtn = document.getElementById("board-ruler-btn");
   const aoeBtn = document.getElementById("board-aoe-btn");
   const cameraBtn = document.getElementById("board-camera-btn");
+  const preview3dBtn = document.getElementById("board-3d-btn");
+  const preview3dOverlayEl = document.getElementById("board-3d-overlay");
   const terrainBtn = document.getElementById("board-terrain-btn");
   const terrainBarEl = document.getElementById("board-terrain-bar");
   const terrainHDecBtn = document.getElementById("terrain-h-dec");
@@ -396,6 +398,8 @@ export function createBoardController(getContext) {
   let draftTerrainProps = null;
 
   let isCameraMode = false;
+  let is3dPreview = false;
+  let preview3dCtrl = null;
   let isOrbiting = false;
   let orbitMoved = false;
   let camYaw = Math.PI / 4;
@@ -4982,6 +4986,38 @@ export function createBoardController(getContext) {
         delete maps[map.id].terrain;
         delete maps[map.id].terrainProps;
         scheduleRender();
+      }
+    });
+  }
+
+  if (preview3dBtn && preview3dOverlayEl) {
+    preview3dBtn.addEventListener("click", async () => {
+      const map = getActiveMap();
+      if (!map) return;
+      is3dPreview = !is3dPreview;
+      preview3dBtn.classList.toggle("is-active", is3dPreview);
+      if (is3dPreview) {
+        if (!preview3dCtrl) {
+          try {
+            const mod = await import("./preview3d.js?v=20261226zr");
+            preview3dCtrl = mod.createPreview3D(preview3dOverlayEl);
+          } catch (err) {
+            is3dPreview = false;
+            preview3dBtn.classList.remove("is-active");
+            return;
+          }
+        }
+        const { cells } = getMapCells(map);
+        preview3dCtrl.open({
+          map,
+          cells,
+          terrain: getTerrainObj(map),
+          terrainProps: getTerrainPropsObj(map),
+          tokens: getVisibleMapTokens(),
+          palette: TERRAIN_PALETTE
+        });
+      } else if (preview3dCtrl) {
+        preview3dCtrl.close();
       }
     });
   }
