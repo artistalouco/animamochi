@@ -378,7 +378,8 @@ export function createBoardController(getContext) {
     dirt:   { top: "#6e4f35", sideL: "#563d28", sideR: "#3e2c1d", stroke: "rgba(28, 20, 14, 0.55)" },
     sand:   { top: "#a98860", sideL: "#886d4c", sideR: "#675238", stroke: "rgba(42, 32, 20, 0.55)" },
     stone:  { top: "#6b6e70", sideL: "#525557", sideR: "#3b3e40", stroke: "rgba(22, 24, 26, 0.55)" },
-    water:  { top: "#3e6e94", sideL: "#2f5675", sideR: "#213f57", stroke: "rgba(16, 32, 48, 0.55)" }
+    water:  { top: "#3e6e94", sideL: "#2f5675", sideR: "#213f57", stroke: "rgba(16, 32, 48, 0.55)" },
+    none:   { top: "rgba(0,0,0,0)", sideL: "rgba(0,0,0,0)", sideR: "rgba(0,0,0,0)", stroke: "rgba(240, 190, 150, 0.48)" }
   };
 
   let isTerrainMode = false;
@@ -393,6 +394,40 @@ export function createBoardController(getContext) {
   let tilesetLayerMode = "ground"; // "ground" | "prop"
   let terrainEditMode = "height"; // "height" | "paint"
   let terrainHoverCell = null;
+  const terrainUndoStack = []; // até 15 passos de Ctrl+Z
+  const TERRAIN_UNDO_MAX = 15;
+
+  function pushTerrainUndo(map) {
+    if (!map) return;
+    terrainUndoStack.push({
+      mapId: map.id,
+      terrain: JSON.parse(JSON.stringify(map.terrain || {})),
+      terrainProps: JSON.parse(JSON.stringify(map.terrainProps || {}))
+    });
+    if (terrainUndoStack.length > TERRAIN_UNDO_MAX) {
+      terrainUndoStack.shift();
+    }
+  }
+
+  function undoTerrainEdit() {
+    const { isGm } = getContext();
+    const map = getActiveMap();
+    if (!isGm || !map) return false;
+    for (let i = terrainUndoStack.length - 1; i >= 0; i--) {
+      if (terrainUndoStack[i].mapId === map.id) {
+        const snap = terrainUndoStack.splice(i, 1)[0];
+        if (maps[map.id]) {
+          maps[map.id].terrain = snap.terrain;
+          maps[map.id].terrainProps = snap.terrainProps;
+        }
+        commitTerrain(map.id, snap.terrain);
+        commitTerrainProps(map.id, snap.terrainProps);
+        scheduleRender();
+        return true;
+      }
+    }
+    return false;
+  }
   let selectedTileX = 0;
   let selectedTileY = 0;
   let draftTerrainProps = null;
@@ -1604,7 +1639,7 @@ export function createBoardController(getContext) {
     if (terrainEditMode === "height") {
       if (!add) return null;
       if (cur && TERRAIN_PALETTE[cur.c]) {
-        return { ...cur, h: terrainHeight };
+        return { ...cur, c: terrainColor, h: terrainHeight };
       }
       return { c: terrainColor, h: terrainHeight };
     }
@@ -1734,7 +1769,7 @@ export function createBoardController(getContext) {
     return planeToCell(plane.x, plane.y, map);
   }
 
-  function drawTerrainBlocks(map, cells, cellSet, isIso) {
+  function drawTerrainBlocks(map, cells, cellSet, isIso, bgImg, bgFlat, bounds) {
     const terrainObj = getTerrainObj(map);
     const entries = [];
     for (const [key, val] of Object.entries(terrainObj)) {
@@ -1883,11 +1918,19 @@ export function createBoardController(getContext) {
           ctx.lineTo(b2.x, b2.y);
           ctx.lineTo(b1.x, b1.y);
           ctx.closePath();
-          ctx.fillStyle = midX < e.wPos.x ? pal.sideL : pal.sideR;
-          ctx.fill();
-          ctx.strokeStyle = pal.stroke;
-          ctx.lineWidth = 0.7;
-          ctx.stroke();
+          if (e.c !== "none") {
+            ctx.fillStyle = midX < e.wPos.x ? pal.sideL : pal.sideR;
+            ctx.fill();
+            ctx.strokeStyle = pal.stroke;
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = midX < e.wPos.x ? "#1c1815" : "#110e0c";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
+          }
         }
       }
 
@@ -1923,7 +1966,7 @@ export function createBoardController(getContext) {
           );
         }
         ctx.restore();
-      } else {
+      } else if (e.c !== "none") {
         ctx.beginPath();
         topPts.forEach((pt, idx) => {
           if (idx === 0) ctx.moveTo(pt.x, pt.y);
@@ -1935,6 +1978,49 @@ export function createBoardController(getContext) {
         ctx.strokeStyle = pal.stroke;
         ctx.lineWidth = 1;
         ctx.stroke();
+      } else if (e.c === "none" && bgImg && !bgFlat && bounds) {
+        // Puxa o recorte da imagem de fundo do mapa para o topo do bloco elevado
+        ctx.save();
+        ctx.beginPath();
+        topPts.forEach((pt, idx) => {
+          if (idx === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        });
+        ctx.closePath();
+        ctx.clip();
+        ctx.translate(0, yOff);
+        if (isIso) applyPlaneTransform(ctx, map);
+        ctx.drawImage(bgImg, bounds.minX, bounds.minY, bounds.width, bounds.height);
+        ctx.restore();
+        if (isTerrainMode) {
+          ctx.save();
+          ctx.beginPath();
+          topPts.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.closePath();
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = "rgba(240, 190, 150, 0.58)";
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else if (isTerrainMode) {
+        ctx.save();
+        ctx.beginPath();
+        topPts.forEach((pt, idx) => {
+          if (idx === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = "rgba(240, 190, 150, 0.08)";
+        ctx.fill();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "rgba(240, 190, 150, 0.58)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.restore();
       }
 
       // Mostra altura apenas durante o modo editar terreno
@@ -2907,7 +2993,7 @@ export function createBoardController(getContext) {
     ctx.restore();
 
     // Terreno 2.5D colorido com blocos extrudados (compatível com iso, iso34 e Câmera)
-    drawTerrainBlocks(map, cells, cellSet, isIso);
+    drawTerrainBlocks(map, cells, cellSet, isIso, bgImg, bgFlat, bounds);
 
     // Helper para desenhar face de tile no topo da altura do terreno
     const effTiltAoe = isIso ? getEffectiveCamAngles(map).tilt : 1;
@@ -3988,7 +4074,10 @@ export function createBoardController(getContext) {
       modeBannerEl.textContent = `🎥 MODO CÂMERA — ${deg}° · incl. ${camTilt.toFixed(2)} · Esq.: mover · Dir.: rotacionar`;
       modeBannerEl.hidden = false;
     } else if (isTerrainMode) {
-      modeBannerEl.textContent = `▦ TERRENO (${terrainHeight >= 0 ? `+${terrainHeight}` : terrainHeight}m) — Esq.: pintar · dir.: apagar`;
+      const modeLbl = terrainEditMode === "paint"
+        ? (tilesetLayerMode === "prop" ? "PINTAR OBJETO" : "PINTAR CHÃO")
+        : `ALTURAS (${terrainHeight >= 0 ? `+${terrainHeight}` : terrainHeight}m)`;
+      modeBannerEl.textContent = `▦ ${modeLbl} — Esq.: pintar/remover · Dir.: girar câmera · Ctrl+Z: desfazer`;
       modeBannerEl.hidden = false;
     } else if (isEditingTiles) {
       modeBannerEl.textContent = "✎ EDITANDO TILES — Clique ou arraste para remover/restaurar";
@@ -5075,7 +5164,7 @@ export function createBoardController(getContext) {
   if (fogPaintBtn) {
     fogPaintBtn.addEventListener("click", () => {
       isFogPaintMode = !isFogPaintMode;
-      if (isIsoMode(map) && event.button === 2 && !isTerrainMode && !isFogPaintMode && !isLosWallMode && !(isAoeMode && isAoePinMode)) {
+      if (isIsoMode(map) && event.button === 2 && !isFogPaintMode && !isLosWallMode && !(isAoeMode && isAoePinMode)) {
       isOrbiting = true;
       orbitMoved = false;
       orbitStartX = event.clientX;
@@ -5112,19 +5201,24 @@ export function createBoardController(getContext) {
 
     if (isTerrainMode) {
       const { isGm } = getContext();
-      if (isGm && (event.button === 0 || event.button === 2)) {
+      // Botão direito gira a câmera livremente durante edição de terreno
+      if (isGm && event.button === 0) {
         const { cellSet } = getMapCells(map);
         const cell = pickCellAtWorld(world.x, world.y, map);
         const key = `${cell.q},${cell.r}`;
         if (cellSet.has(key)) {
+          pushTerrainUndo(map);
           isPaintingTerrain = true;
-          terrainPaintAdd = event.button === 0;
           terrainDirty = true;
           if (terrainEditMode === "paint" && tilesetLayerMode === "prop" && isSquareGrid(map) && map.tilesetUrl) {
             draftTerrainProps = { ...(map.terrainProps || {}) };
+            const curProp = draftTerrainProps[key];
+            const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+            const isSameProp = curProp && curProp.ts === nextTs && Number(curProp.tx) === selectedTileX && Number(curProp.ty) === selectedTileY;
+            terrainPaintAdd = !isSameProp;
             if (terrainPaintAdd) {
               draftTerrainProps[key] = {
-                ts: normalizeTilesetUrl(map.tilesetUrl),
+                ts: nextTs,
                 tsSz: getTilesetSize(map),
                 tx: selectedTileX,
                 ty: selectedTileY
@@ -5134,7 +5228,16 @@ export function createBoardController(getContext) {
             }
           } else {
             draftTerrain = { ...(map.terrain || {}) };
-            const nextVal = applyTerrainBrush(draftTerrain[key], terrainPaintAdd);
+            const cur = draftTerrain[key];
+            if (terrainEditMode === "height") {
+              const isSameHeightBlock = cur && cur.c === terrainColor && Number(cur.h) === terrainHeight;
+              terrainPaintAdd = !isSameHeightBlock;
+            } else {
+              const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+              const isSameSprite = cur && cur.ts === nextTs && Number(cur.tx) === selectedTileX && Number(cur.ty) === selectedTileY;
+              terrainPaintAdd = !isSameSprite;
+            }
+            const nextVal = applyTerrainBrush(cur, terrainPaintAdd);
             if (nextVal) draftTerrain[key] = nextVal;
             else delete draftTerrain[key];
           }
@@ -5536,7 +5639,7 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { orientation } = getMapCells(map);
 
-    if (isIsoMode(map) && event.button === 2 && !isTerrainMode && !isFogPaintMode && !isLosWallMode && !(isAoeMode && isAoePinMode)) {
+    if (isIsoMode(map) && event.button === 2 && !isFogPaintMode && !isLosWallMode && !(isAoeMode && isAoePinMode)) {
       isOrbiting = true;
       orbitMoved = false;
       orbitStartX = event.clientX;
@@ -5573,19 +5676,24 @@ export function createBoardController(getContext) {
 
     if (isTerrainMode) {
       const { isGm } = getContext();
-      if (isGm && (event.button === 0 || event.button === 2)) {
+      // Botão direito gira a câmera livremente durante edição de terreno
+      if (isGm && event.button === 0) {
         const { cellSet } = getMapCells(map);
         const cell = pickCellAtWorld(world.x, world.y, map);
         const key = `${cell.q},${cell.r}`;
         if (cellSet.has(key)) {
+          pushTerrainUndo(map);
           isPaintingTerrain = true;
-          terrainPaintAdd = event.button === 0;
           terrainDirty = true;
           if (terrainEditMode === "paint" && tilesetLayerMode === "prop" && isSquareGrid(map) && map.tilesetUrl) {
             draftTerrainProps = { ...(map.terrainProps || {}) };
+            const curProp = draftTerrainProps[key];
+            const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+            const isSameProp = curProp && curProp.ts === nextTs && Number(curProp.tx) === selectedTileX && Number(curProp.ty) === selectedTileY;
+            terrainPaintAdd = !isSameProp;
             if (terrainPaintAdd) {
               draftTerrainProps[key] = {
-                ts: normalizeTilesetUrl(map.tilesetUrl),
+                ts: nextTs,
                 tsSz: getTilesetSize(map),
                 tx: selectedTileX,
                 ty: selectedTileY
@@ -5595,7 +5703,16 @@ export function createBoardController(getContext) {
             }
           } else {
             draftTerrain = { ...(map.terrain || {}) };
-            const nextVal = applyTerrainBrush(draftTerrain[key], terrainPaintAdd);
+            const cur = draftTerrain[key];
+            if (terrainEditMode === "height") {
+              const isSameHeightBlock = cur && cur.c === terrainColor && Number(cur.h) === terrainHeight;
+              terrainPaintAdd = !isSameHeightBlock;
+            } else {
+              const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+              const isSameSprite = cur && cur.ts === nextTs && Number(cur.tx) === selectedTileX && Number(cur.ty) === selectedTileY;
+              terrainPaintAdd = !isSameSprite;
+            }
+            const nextVal = applyTerrainBrush(cur, terrainPaintAdd);
             if (nextVal) draftTerrain[key] = nextVal;
             else delete draftTerrain[key];
           }
@@ -6349,6 +6466,13 @@ export function createBoardController(getContext) {
     const active = document.activeElement;
     const isTyping = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
     const { isGm } = getContext();
+
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey && !isTyping && isTerrainMode && isGm) {
+      if (undoTerrainEdit()) {
+        event.preventDefault();
+        return;
+      }
+    }
 
     if (event.key === "Escape") {
       closeContextMenu();
