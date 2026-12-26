@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226zv">
-  <link rel="stylesheet" href="style.css?v=20261226zv">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226zy">
+  <link rel="stylesheet" href="style.css?v=20261226zy">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -303,8 +303,21 @@
                 <span id="terrain-h-val" class="terrain-h-val">0m</span>
                 <button id="terrain-h-inc" type="button" class="board-aoe-shape" title="Aumentar altura">+</button>
               </span>
+              <button id="terrain-gen-open-btn" type="button" class="board-aoe-shape" title="Gerar terreno procedural por seed (cores e alturas)">Gerar</button>
               <button id="terrain-clear-btn" type="button" class="board-aoe-shape board-aoe-clear-btn" title="Limpar todo o terreno do mapa">Limpar</button>
               <button id="terrain-tileset-btn" type="button" class="board-aoe-shape" title="Usar tileset de imagem (mapas quadrados)" hidden>Tileset</button>
+            </div>
+            <div id="board-terrain-gen-bar" class="board-terrain-gen-bar" hidden>
+              <input id="terrain-gen-seed" type="text" maxlength="32" placeholder="seed (ex: bosque42)" aria-label="Seed do mapa">
+              <select id="terrain-gen-biome" class="board-aoe-select" aria-label="Bioma">
+                <option value="island">Ilha / Vale</option>
+                <option value="mountain">Montanhas</option>
+                <option value="river">Rio / Pântano</option>
+                <option value="plateau">Planalto / Ruínas</option>
+              </select>
+              <button id="terrain-gen-random-btn" type="button" class="board-aoe-shape" title="Nova seed aleatória e gerar">🎲</button>
+              <button id="terrain-gen-apply-btn" type="button" class="board-aoe-shape is-active" title="Gerar terreno com esta seed">Aplicar</button>
+              <button id="terrain-gen-close-btn" type="button" class="combat-icon-btn" title="Fechar gerador">×</button>
             </div>
             <aside id="board-tileset-panel" class="board-tileset-panel" aria-label="Seletor de tileset" hidden>
               <div class="tileset-panel-head">
@@ -947,6 +960,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261226zv"></script>
+  <script type="module" src="app.js?v=20261226zy"></script>
 </body>
 </html>

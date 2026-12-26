@@ -4136,6 +4136,35 @@ code {
   display: none !important;
 }
 
+.board-terrain-gen-bar {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  z-index: 15;
+  padding: 4px 7px;
+  background: rgba(18, 15, 13, 0.96);
+  border: 1px solid rgba(184, 122, 78, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.board-terrain-gen-bar[hidden] {
+  display: none !important;
+}
+
+#terrain-gen-seed {
+  width: 120px;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+  background: #14110f;
+  color: #f0e6dc;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
 .terrain-swatch {
   width: 20px;
   height: 20px;

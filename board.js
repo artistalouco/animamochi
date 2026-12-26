@@ -170,6 +170,13 @@ export function createBoardController(getContext) {
   const terrainHValEl = document.getElementById("terrain-h-val");
   const terrainHIncBtn = document.getElementById("terrain-h-inc");
   const terrainClearBtn = document.getElementById("terrain-clear-btn");
+  const terrainGenOpenBtn = document.getElementById("terrain-gen-open-btn");
+  const terrainGenBarEl = document.getElementById("board-terrain-gen-bar");
+  const terrainGenSeedInput = document.getElementById("terrain-gen-seed");
+  const terrainGenBiomeSelect = document.getElementById("terrain-gen-biome");
+  const terrainGenRandomBtn = document.getElementById("terrain-gen-random-btn");
+  const terrainGenApplyBtn = document.getElementById("terrain-gen-apply-btn");
+  const terrainGenCloseBtn = document.getElementById("terrain-gen-close-btn");
   const terrainTilesetBtn = document.getElementById("terrain-tileset-btn");
   const terrainModeHeightBtn = document.getElementById("terrain-mode-height-btn");
   const terrainModePaintBtn = document.getElementById("terrain-mode-paint-btn");
@@ -1632,6 +1639,183 @@ export function createBoardController(getContext) {
       maps[mapId].terrainProps = clean;
       scheduleRender();
     }
+  }
+
+  function hashSeedString(str) {
+    let h = 2166136261 >>> 0;
+    const s = String(str || "mesarpg");
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function makeValueNoise2D(seed) {
+    const table = new Map();
+    const hash2 = (ix, iy) => {
+      const k = `${ix},${iy}`;
+      if (table.has(k)) return table.get(k);
+      let h = (ix * 374761393 + iy * 668265263 + seed * 1442695041) | 0;
+      h = (h ^ (h >>> 13)) | 0;
+      h = Math.imul(h, 1274126177);
+      const val = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+      table.set(k, val);
+      return val;
+    };
+    const smooth = (t) => t * t * (3 - 2 * t);
+    return (x, y) => {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const fx = smooth(x - ix);
+      const fy = smooth(y - iy);
+      const v00 = hash2(ix, iy);
+      const v10 = hash2(ix + 1, iy);
+      const v01 = hash2(ix, iy + 1);
+      const v11 = hash2(ix + 1, iy + 1);
+      const i0 = v00 + (v10 - v00) * fx;
+      const i1 = v01 + (v11 - v01) * fx;
+      return i0 + (i1 - i0) * fy;
+    };
+  }
+
+  function fbm2D(noise, x, y, octaves = 3) {
+    let sum = 0;
+    let amp = 0.5;
+    let freq = 1;
+    let norm = 0;
+    for (let i = 0; i < octaves; i++) {
+      sum += noise(x * freq, y * freq) * amp;
+      norm += amp;
+      amp *= 0.5;
+      freq *= 2;
+    }
+    return sum / norm;
+  }
+
+  function generateSeededTerrain(map, seedStr, biome) {
+    if (!map) return;
+    const { cells, orientation } = getMapCells(map);
+    const bounds = getMapBounds(cells, orientation, map);
+    const seed = hashSeedString(seedStr);
+    const rand = mulberry32(seed);
+    const nElev = makeValueNoise2D(seed);
+    const nDetail = makeValueNoise2D((seed ^ 0x9e3779b9) >>> 0);
+    const riverAngle = rand() * Math.PI * 2;
+    const riverCos = Math.cos(riverAngle);
+    const riverSin = Math.sin(riverAngle);
+    const riverPhase = rand() * Math.PI * 2;
+
+    const next = {};
+    const cx = bounds.minX + bounds.width / 2;
+    const cy = bounds.minY + bounds.height / 2;
+    const rx = Math.max(1, bounds.width / 2);
+    const ry = Math.max(1, bounds.height / 2);
+
+    for (const cell of cells) {
+      const p = cellToPlane(cell.q, cell.r, map);
+      const nx = (p.x - cx) / rx; // -1..1
+      const ny = (p.y - cy) / ry; // -1..1
+      const radial = Math.min(1.4, Math.hypot(nx, ny));
+      const baseN = fbm2D(nElev, (nx + 1) * 2.1, (ny + 1) * 2.1, 3);
+      const detN = fbm2D(nDetail, (nx + 3) * 4.0, (ny + 3) * 4.0, 2);
+
+      let c = "grass";
+      let h = 0;
+
+      if (biome === "mountain") {
+        const elev = baseN * 1.2 - radial * 0.24 + (detN - 0.5) * 0.22;
+        if (elev < 0.22) {
+          c = "water"; h = -Math.max(2, Math.min(4, Math.round((0.24 - elev) * 18) + 1));
+        } else if (elev < 0.30) {
+          c = "water"; h = -1;
+        } else if (elev < 0.38) {
+          c = "dirt"; h = 0;
+        } else if (elev < 0.52) {
+          c = detN > 0.55 ? "meadow" : "grass"; h = 1 + Math.round((elev - 0.38) * 18);
+        } else if (elev < 0.68) {
+          c = "dirt"; h = 4 + Math.round((elev - 0.52) * 24);
+        } else {
+          c = "stone"; h = Math.min(15, 8 + Math.round((elev - 0.68) * 24));
+        }
+      } else if (biome === "river") {
+        const along = nx * riverCos + ny * riverSin;
+        const across = -nx * riverSin + ny * riverCos;
+        const meander = Math.sin(along * 3.1 + riverPhase) * 0.26 + (detN - 0.5) * 0.22;
+        const distRiver = Math.abs(across - meander);
+        if (distRiver < 0.08) {
+          c = "water"; h = -3;
+        } else if (distRiver < 0.14) {
+          c = "water"; h = -2;
+        } else if (distRiver < 0.19) {
+          c = "water"; h = -1;
+        } else if (distRiver < 0.30) {
+          c = detN > 0.55 ? "sand" : "dirt"; h = 0;
+        } else {
+          const elev = baseN * 0.95 + distRiver * 0.55;
+          if (elev < 0.66) {
+            c = detN > 0.48 ? "meadow" : "grass"; h = 0;
+          } else if (elev < 0.88) {
+            c = "grass"; h = 1 + Math.round((elev - 0.66) * 8);
+          } else {
+            c = detN > 0.5 ? "stone" : "dirt"; h = Math.min(6, 3 + Math.round((elev - 0.88) * 10));
+          }
+        }
+      } else if (biome === "plateau") {
+        const elev = baseN * 1.2 - radial * 0.22;
+        const tier = Math.max(0, Math.min(5, Math.floor(elev * 5.8)));
+        if (tier === 0) {
+          c = "water"; h = -2;
+        } else if (tier === 1) {
+          c = detN > 0.5 ? "dirt" : "grass"; h = 0;
+        } else if (tier === 2) {
+          c = detN > 0.45 ? "meadow" : "grass"; h = 2;
+        } else if (tier === 3) {
+          c = detN > 0.6 ? "stone" : "grass"; h = 4;
+        } else if (tier === 4) {
+          c = detN > 0.4 ? "stone" : "dirt"; h = 7;
+        } else {
+          c = "stone"; h = 10;
+        }
+      } else {
+        // island / vale
+        const falloff = Math.max(0, 1 - radial * radial * 0.85);
+        const elev = baseN * 0.98 * (0.42 + falloff * 0.82) + (detN - 0.5) * 0.14;
+        if (elev < 0.14) {
+          c = "water"; h = -3;
+        } else if (elev < 0.21) {
+          c = "water"; h = -2;
+        } else if (elev < 0.27) {
+          c = "water"; h = -1;
+        } else if (elev < 0.35) {
+          c = "sand"; h = 0;
+        } else if (elev < 0.52) {
+          c = detN > 0.58 ? "meadow" : "grass"; h = Math.round((elev - 0.35) * 8);
+        } else if (elev < 0.68) {
+          c = detN > 0.6 ? "dirt" : "grass"; h = 2 + Math.round((elev - 0.52) * 18);
+        } else {
+          c = "stone"; h = Math.min(11, 5 + Math.round((elev - 0.68) * 20));
+        }
+      }
+
+      next[`${cell.q},${cell.r}`] = { c, h: Math.max(ELEV_MIN, Math.min(ELEV_MAX, h)) };
+    }
+
+    pushTerrainUndo(map);
+    if (maps[map.id]) maps[map.id].terrain = next;
+    commitTerrain(map.id, next);
+    scheduleRender();
   }
 
   function applyTerrainBrush(cur, add) {
@@ -3284,7 +3468,8 @@ export function createBoardController(getContext) {
       const { isGm } = getContext();
       const combat = getActiveCombat(map);
       const steps = pathPreview.length - 1;
-      const paCost = computePaForPath(steps, map);
+      const { totalMeters, climbMeters } = computePathDistanceMeters(pathPreview, map);
+      const paCost = computePaForMeters(totalMeters, map);
       const availPa = combat ? getMyTurnPa(combat) : 3;
       const overPa = !isGm && Boolean(combat) && paCost > availPa;
       const lineColor = overPa ? "#ff6b6b" : "#8cc4ff";
@@ -3340,7 +3525,10 @@ export function createBoardController(getContext) {
       ctx.arc(ePos.x, ePos.y, 5, 0, Math.PI * 2);
       ctx.fill();
 
-      const distLabel = `${steps} · ${formatDistance(steps, map)} · ${paCost} PA`;
+      const unit = String(map?.distUnit || "m");
+      const distStr = Number.isInteger(totalMeters) ? `${totalMeters}${unit}` : `${totalMeters.toFixed(1)}${unit}`;
+      const climbStr = climbMeters > 0 ? ` ↑${climbMeters}${unit}` : "";
+      const distLabel = `${steps} · ${distStr}${climbStr} · ${paCost} PA`;
       ctx.font = "800 11px ui-monospace, monospace";
       const tw = ctx.measureText(distLabel).width + 12;
       const ly = ePos.y - (isIso ? 28 : 24);
@@ -3801,21 +3989,40 @@ export function createBoardController(getContext) {
     scheduleRender();
   }
 
-  function computePaForPath(steps, map) {
-    if (steps <= 0) return 0;
+  function computePathDistanceMeters(path, map) {
+    if (!Array.isArray(path) || path.length < 2) return { totalMeters: 0, climbMeters: 0 };
+    const distPer = Math.max(0.01, Number(map?.distPerHex) || 1);
+    let totalMeters = 0;
+    let climbMeters = 0;
+    for (let i = 0; i < path.length - 1; i++) {
+      const hA = getCellTerrainHeight(map, path[i].q, path[i].r);
+      const hB = getCellTerrainHeight(map, path[i + 1].q, path[i + 1].r);
+      const dh = Math.abs(hB - hA);
+      totalMeters += distPer + dh;
+      climbMeters += dh;
+    }
+    return { totalMeters, climbMeters };
+  }
+
+  function computePaForMeters(totalMeters, map) {
+    if (totalMeters <= 0) return 0;
     const { getMyMov } = getContext();
     const baseMov = typeof getMyMov === "function" ? Math.max(0.5, Number(getMyMov()) || 4) : 4;
-    const distPer = Math.max(0.01, Number(map?.distPerHex) || 1);
-    let rem = steps;
+    let rem = totalMeters;
     let usedPa = 0;
     let combo = playerMoveCombo;
     while (rem > 0 && usedPa < 12) {
-      const cap = Math.max(1, Math.floor((combo ? baseMov * 1.5 : baseMov) / distPer));
+      const cap = Math.max(0.5, combo ? baseMov * 1.5 : baseMov);
       rem -= cap;
       usedPa += 1;
       combo = true;
     }
     return usedPa;
+  }
+
+  function computePaForPath(steps, map) {
+    const distPer = Math.max(0.01, Number(map?.distPerHex) || 1);
+    return computePaForMeters(steps * distPer, map);
   }
 
   function rebuildPathPreview(hoverCell, map) {
@@ -3847,24 +4054,34 @@ export function createBoardController(getContext) {
     const out = new Set();
     if (!token || !map || maxSteps <= 0) return out;
     const { cellSet } = getMapCells(map);
+    const distPer = Math.max(0.01, Number(map?.distPerHex) || 1);
+    const maxDist = maxSteps * distPer;
     const startQ = Number(token.q) || 0;
     const startR = Number(token.r) || 0;
     const startKey = `${startQ},${startR}`;
+    const best = new Map([[startKey, 0]]);
     const queue = [{ q: startQ, r: startR, d: 0 }];
-    const visited = new Set([startKey]);
 
     while (queue.length > 0) {
+      queue.sort((a, b) => a.d - b.d);
       const cur = queue.shift();
-      if (cur.d >= maxSteps) continue;
+      const curKey = `${cur.q},${cur.r}`;
+      if (cur.d > (best.get(curKey) ?? Infinity)) continue;
+      const curH = getCellTerrainHeight(map, cur.q, cur.r);
       for (const n of getNeighbors(cur.q, cur.r, map)) {
         const key = `${n.q},${n.r}`;
-        if (visited.has(key) || !cellSet.has(key)) continue;
+        if (!cellSet.has(key)) continue;
         if (isCellBlocked(map, n.q, n.r)) continue;
         if (isHexOccupied(map.id, n.q, n.r, token.id)) continue;
         if (isStepBlockedByLosWall(map, cur, n)) continue;
-        visited.add(key);
-        out.add(key);
-        queue.push({ q: n.q, r: n.r, d: cur.d + 1 });
+        const nH = getCellTerrainHeight(map, n.q, n.r);
+        const nextDist = cur.d + distPer + Math.abs(nH - curH);
+        if (nextDist > maxDist + 1e-6) continue;
+        if (nextDist < (best.get(key) ?? Infinity)) {
+          best.set(key, nextDist);
+          out.add(key);
+          queue.push({ q: n.q, r: n.r, d: nextDist });
+        }
       }
     }
     return out;
@@ -4122,6 +4339,9 @@ export function createBoardController(getContext) {
       terrainBtn.classList.toggle("is-active", isTerrainMode && isGm && Boolean(map));
     }
     if (terrainBarEl) terrainBarEl.hidden = !isTerrainMode || !isGm || !map;
+    if (terrainGenBarEl && (!isTerrainMode || !isGm || !map)) {
+      terrainGenBarEl.hidden = true;
+    }
     if (terrainModeHeightBtn) {
       terrainModeHeightBtn.classList.toggle("is-active", terrainEditMode === "height");
     }
@@ -5063,6 +5283,46 @@ export function createBoardController(getContext) {
     });
   }
 
+  if (terrainGenOpenBtn && terrainGenBarEl) {
+    terrainGenOpenBtn.addEventListener("click", () => {
+      terrainGenBarEl.hidden = !terrainGenBarEl.hidden;
+      terrainGenOpenBtn.classList.toggle("is-active", !terrainGenBarEl.hidden);
+      if (!terrainGenBarEl.hidden && terrainGenSeedInput && !terrainGenSeedInput.value.trim()) {
+        terrainGenSeedInput.value = `mapa-${Math.floor(Math.random() * 9000 + 1000)}`;
+      }
+    });
+  }
+
+  if (terrainGenCloseBtn && terrainGenBarEl) {
+    terrainGenCloseBtn.addEventListener("click", () => {
+      terrainGenBarEl.hidden = true;
+      if (terrainGenOpenBtn) terrainGenOpenBtn.classList.remove("is-active");
+    });
+  }
+
+  if (terrainGenRandomBtn) {
+    terrainGenRandomBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      const words = ["bosque", "vale", "serra", "lago", "ruina", "ilha", "pico", "pantano"];
+      const seed = `${words[Math.floor(Math.random() * words.length)]}-${Math.floor(Math.random() * 900 + 100)}`;
+      if (terrainGenSeedInput) terrainGenSeedInput.value = seed;
+      const biome = terrainGenBiomeSelect ? terrainGenBiomeSelect.value : "island";
+      generateSeededTerrain(map, seed, biome);
+    });
+  }
+
+  if (terrainGenApplyBtn) {
+    terrainGenApplyBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      const seed = (terrainGenSeedInput?.value || "").trim() || `mapa-${Math.floor(Math.random() * 9000 + 1000)}`;
+      if (terrainGenSeedInput) terrainGenSeedInput.value = seed;
+      const biome = terrainGenBiomeSelect ? terrainGenBiomeSelect.value : "island";
+      generateSeededTerrain(map, seed, biome);
+    });
+  }
+
   if (terrainClearBtn) {
     terrainClearBtn.addEventListener("click", () => {
       const map = getActiveMap();
@@ -5891,8 +6151,8 @@ export function createBoardController(getContext) {
         if (cellSet.has(key) && !isCellBlocked(map, cell.q, cell.r) && !isHexOccupied(map.id, cell.q, cell.r, movingId)) {
           rebuildPathPreview(cell, map);
           if (pathPreview.length > 1) {
-            const steps = pathPreview.length - 1;
-            const paCost = computePaForPath(steps, map);
+            const { totalMeters } = computePathDistanceMeters(pathPreview, map);
+            const paCost = computePaForMeters(totalMeters, map);
             const enforcePa = !isGm && Boolean(combat);
             const availPa = combat ? getMyTurnPa(combat) : 3;
             if (!enforcePa || paCost <= availPa) {
