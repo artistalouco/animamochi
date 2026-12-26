@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226x">
-  <link rel="stylesheet" href="style.css?v=20261226x">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226zo">
+  <link rel="stylesheet" href="style.css?v=20261226zo">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -285,18 +285,73 @@
               <button id="board-ruler-btn" type="button" class="board-ruler-btn" title="Medir distância do ponto A ao B arrastando">Régua</button>
             </div>
             <div id="board-terrain-bar" class="board-terrain-bar" hidden>
-              <button type="button" class="terrain-swatch is-active" data-terrain="grass" title="Verde" style="background:#4f7d46"></button>
-              <button type="button" class="terrain-swatch" data-terrain="meadow" title="Verde claro" style="background:#7ba65b"></button>
-              <button type="button" class="terrain-swatch" data-terrain="dirt" title="Marrom" style="background:#6e4f35"></button>
-              <button type="button" class="terrain-swatch" data-terrain="sand" title="Marrom claro" style="background:#a98860"></button>
-              <button type="button" class="terrain-swatch" data-terrain="stone" title="Cinza" style="background:#6b6e70"></button>
-              <button type="button" class="terrain-swatch" data-terrain="water" title="Azul" style="background:#3e6e94"></button>
+              <button id="terrain-mode-height-btn" type="button" class="board-aoe-shape is-active" title="Sculptar alturas e blocos base sem alterar a arte">Alturas</button>
+              <button id="terrain-mode-paint-btn" type="button" class="board-aoe-shape" title="Pintar tilesets e objetos mantendo as alturas criadas" hidden>Pintar</button>
               <span class="terrain-sep"></span>
-              <button id="terrain-h-dec" type="button" class="board-aoe-shape" title="Diminuir altura">−</button>
-              <span id="terrain-h-val" class="terrain-h-val">0m</span>
-              <button id="terrain-h-inc" type="button" class="board-aoe-shape" title="Aumentar altura">+</button>
+              <span id="terrain-height-controls" style="display:inline-flex;align-items:center;gap:4px">
+                <button type="button" class="terrain-swatch is-active" data-terrain="grass" title="Verde" style="background:#4f7d46"></button>
+                <button type="button" class="terrain-swatch" data-terrain="meadow" title="Verde claro" style="background:#7ba65b"></button>
+                <button type="button" class="terrain-swatch" data-terrain="dirt" title="Marrom" style="background:#6e4f35"></button>
+                <button type="button" class="terrain-swatch" data-terrain="sand" title="Marrom claro" style="background:#a98860"></button>
+                <button type="button" class="terrain-swatch" data-terrain="stone" title="Cinza" style="background:#6b6e70"></button>
+                <button type="button" class="terrain-swatch" data-terrain="water" title="Azul" style="background:#3e6e94"></button>
+                <span class="terrain-sep"></span>
+                <button id="terrain-h-dec" type="button" class="board-aoe-shape" title="Diminuir altura">−</button>
+                <span id="terrain-h-val" class="terrain-h-val">0m</span>
+                <button id="terrain-h-inc" type="button" class="board-aoe-shape" title="Aumentar altura">+</button>
+              </span>
               <button id="terrain-clear-btn" type="button" class="board-aoe-shape board-aoe-clear-btn" title="Limpar todo o terreno do mapa">Limpar</button>
+              <button id="terrain-tileset-btn" type="button" class="board-aoe-shape" title="Usar tileset de imagem (mapas quadrados)" hidden>Tileset</button>
             </div>
+            <aside id="board-tileset-panel" class="board-tileset-panel" aria-label="Seletor de tileset" hidden>
+              <div class="tileset-panel-head">
+                <span>Tileset (RPG Maker)</span>
+                <button id="tileset-panel-close" type="button" class="combat-icon-btn" title="Fechar seletor">×</button>
+              </div>
+              <div class="tileset-panel-quick">
+                <select id="tileset-local-select" aria-label="Tilesets locais">
+                  <option value="">Tilesets locais...</option>
+                  <optgroup label="./tiles/">
+                    <option value="./tiles/A1.png">A1.png</option>
+                    <option value="./tiles/A2.png">A2.png (Autotile)</option>
+                    <option value="./tiles/A4.png">A4.png</option>
+                    <option value="./tiles/A5.png">A5.png</option>
+                    <option value="./tiles/B.png">B.png</option>
+                  </optgroup>
+                  <optgroup label="./chars/">
+                    <option value="./chars/!Chest.png">!Chest.png</option>
+                    <option value="./chars/$basetest1x%(9).png">$basetest1x%(9).png</option>
+                    <option value="./chars/birb1x.png">birb1x.png</option>
+                    <option value="./chars/charset_01.png">charset_01.png</option>
+                    <option value="./chars/chick.png">chick.png</option>
+                    <option value="./chars/colorbattlertest1x.png">colorbattlertest1x.png</option>
+                    <option value="./chars/hare.png">hare.png</option>
+                    <option value="./chars/IconSet.png">IconSet.png</option>
+                    <option value="./chars/lizard.png">lizard.png</option>
+                  </optgroup>
+                </select>
+                <label class="tileset-auto-toggle" title="Ativar conexão automática 2×3 (padrão RPG Maker A2)">
+                  <input id="tileset-autotile-check" type="checkbox">
+                  <span>Auto A2</span>
+                </label>
+              </div>
+              <div class="tileset-layer-row">
+                <button id="tileset-layer-ground" type="button" class="board-aoe-shape is-active" title="Pintar no chão (com altura)">Chão</button>
+                <button id="tileset-layer-prop" type="button" class="board-aoe-shape" title="Colocar sprite billboard em pé (árvore, pedra, móvel)">Objeto</button>
+              </div>
+              <div class="tileset-panel-controls">
+                <input id="tileset-url-input" type="url" maxlength="500" placeholder="https://.../tileset.png">
+                <select id="tileset-size-select" aria-label="Tamanho do tile">
+                  <option value="16">16</option>
+                  <option value="32">32</option>
+                  <option value="48">48</option>
+                </select>
+                <button id="tileset-load-btn" type="button" class="board-aoe-shape">OK</button>
+              </div>
+              <div class="tileset-canvas-wrap">
+                <canvas id="tileset-picker-canvas" class="tileset-picker-canvas"></canvas>
+              </div>
+            </aside>
             <div id="board-aoe-bar" class="board-aoe-bar" hidden>
               <button type="button" class="board-aoe-shape is-active" data-aoe-shape="circle">Círculo</button>
               <button type="button" class="board-aoe-shape" data-aoe-shape="cone">Cone</button>
@@ -889,6 +944,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261226x"></script>
+  <script type="module" src="app.js?v=20261226zo"></script>
 </body>
 </html>

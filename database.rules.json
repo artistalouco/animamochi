@@ -117,6 +117,17 @@
               "terrain": {
                 ".write": true
               },
+              "terrainProps": {
+                ".write": true
+              },
+              "tilesetUrl": {
+                ".write": true,
+                ".validate": "newData.isString() && newData.val().length <= 500 && (newData.val() === '' || newData.val().matches(/^https?:\\/\\//) || newData.val().matches(/^\\.\\/(tiles|chars)\\/[A-Za-z0-9._$%!()+-]+$/))"
+              },
+              "tilesetSize": {
+                ".write": true,
+                ".validate": "newData.val() === 16 || newData.val() === 32 || newData.val() === 48"
+              },
               "fog": {
                 ".write": true
               },

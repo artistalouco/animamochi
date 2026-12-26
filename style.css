@@ -4136,3 +4136,105 @@ code {
   font-weight: 800;
   color: #f0be96;
 }
+
+/* Mini painel flutuante de Tileset (RPG Maker 16/32/48) */
+.board-tileset-panel {
+  position: absolute;
+  left: 8px;
+  bottom: 42px;
+  z-index: 18;
+  width: 268px;
+  max-height: 62%;
+  display: flex;
+  flex-direction: column;
+  background: rgba(18, 15, 13, 0.96);
+  border: 1px solid var(--accent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+
+.board-tileset-panel[hidden] {
+  display: none !important;
+}
+
+.tileset-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f0be96;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.tileset-panel-controls {
+  display: grid;
+  grid-template-columns: 1fr 44px 32px;
+  gap: 3px;
+  padding: 5px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tileset-panel-controls input,
+.tileset-panel-controls select {
+  min-width: 0;
+  padding: 2px 4px;
+  font-size: 10px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.tileset-canvas-wrap {
+  flex: 1 1 auto;
+  min-height: 80px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px;
+  background: #0d0b0a;
+}
+
+.tileset-picker-canvas {
+  display: block;
+  image-rendering: pixelated;
+  cursor: crosshair;
+}
+
+.tileset-panel-quick {
+  padding: 4px 5px 0;
+}
+
+.tileset-panel-quick select {
+  width: 100%;
+  padding: 2px 4px;
+  font-size: 10px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.tileset-panel-quick {
+  display: grid !important;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 5px;
+}
+
+.tileset-auto-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #f0be96;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tileset-layer-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px 5px 0;
+}
