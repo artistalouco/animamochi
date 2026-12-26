@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225ze">
-  <link rel="stylesheet" href="style.css?v=20261225ze">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225zk">
+  <link rel="stylesheet" href="style.css?v=20261225zk">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -37,16 +37,13 @@
         <form id="setup-form" class="setup-form" autocomplete="off">
           <div class="field">
             <div class="rooms-field-header">
-              <span>Salas existentes</span>
+              <span>Salas</span>
               <span id="rooms-slots" class="rooms-slots">0/5</span>
             </div>
-            <div id="rooms-list" class="rooms-list" role="listbox" aria-label="Salas existentes"></div>
+            <div id="rooms-list" class="rooms-list" role="listbox" aria-label="Salas"></div>
           </div>
 
-          <label class="field">
-            <span>Sala selecionada ou nova sala</span>
-            <input id="room-input" type="text" maxlength="40" placeholder="ex.: campanha-sexta" required>
-          </label>
+          <input id="room-input" type="hidden">
 
           <label class="field">
             <span>Seu nome</span>
@@ -797,6 +794,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261225ze"></script>
+  <script type="module" src="app.js?v=20261225zk"></script>
 </body>
 </html>

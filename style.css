@@ -2018,18 +2018,98 @@ code {
 }
 
 .roll-total-box.is-revealed {
-  animation: rollTotalPop 0.36s cubic-bezier(0.22, 1.35, 0.36, 1);
+  animation: rollTotalPop 0.52s cubic-bezier(0.18, 1.55, 0.34, 1);
+}
+
+.roll-total-box.is-crit-ok {
+  color: #161108;
+  background: #f2c96b;
+}
+
+.roll-total-box.is-crit-fail {
+  color: #ffffff;
+  background: #c93b3b;
 }
 
 @keyframes rollTotalPop {
   0% {
-    transform: scale(1.7);
-    opacity: 0.25;
+    transform: scale(2.45);
+    opacity: 0.15;
+    filter: brightness(2.2);
+  }
+  55% {
+    transform: scale(0.94);
+    opacity: 1;
+    filter: brightness(1.35);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+    filter: brightness(1);
+  }
+}
+
+.roll-outcome {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  align-self: center;
+}
+
+.roll-outcome.is-hidden {
+  opacity: 0;
+}
+
+.roll-outcome-ok {
+  color: #5ad17a;
+  background: rgba(90, 209, 122, 0.16);
+}
+
+.roll-outcome-fail {
+  color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.16);
+}
+
+.roll-outcome-crit-ok {
+  color: #161108;
+  background: #f2c96b;
+}
+
+.roll-outcome-crit-fail {
+  color: #ffffff;
+  background: #c93b3b;
+}
+
+.roll-outcome.is-revealed {
+  animation: rollOutcomePop 0.42s cubic-bezier(0.2, 1.5, 0.35, 1);
+}
+
+.roll-outcome-crit-fail.is-revealed {
+  animation: rollCritShake 0.45s ease;
+}
+
+@keyframes rollOutcomePop {
+  0% {
+    transform: scale(1.65);
+    opacity: 0;
   }
   100% {
     transform: scale(1);
     opacity: 1;
   }
+}
+
+@keyframes rollCritShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
 }
 
 .roll-mod-hidden {
@@ -3267,4 +3347,71 @@ code {
 
 .board-fog-bar[hidden] {
   display: none !important;
+}
+
+/* Gerenciamento de salas (renomear, excluir, online & data) */
+.room-option-row {
+  display: grid;
+  grid-template-columns: 1fr 28px 28px;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.room-option-row .room-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+}
+
+.room-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-option-meta {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.room-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.room-action-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.room-action-del:hover {
+  color: #f28b82;
+  border-color: #c94b4b;
+}
+
+.room-slot-empty {
+  width: 100%;
+  text-align: left;
+  color: var(--muted) !important;
+  background: transparent !important;
+  border: 1px dashed var(--border) !important;
+  font-size: 11px;
+  padding: 7px 10px;
+}
+
+.room-slot-empty:hover {
+  color: var(--text) !important;
+  border-color: var(--accent) !important;
 }

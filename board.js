@@ -2317,7 +2317,16 @@ export function createBoardController(getContext) {
         if (isTokenHidden && isGm) btn.classList.add("is-hidden-token");
         if (!isOnMap) btn.classList.add("is-off-map");
         btn.textContent = isTokenHidden && isGm ? `🙈 ${token.name}` : token.name;
-        btn.title = isOnMap ? token.name : `${token.name} (fora do mapa atual)`;
+        btn.title = isGm
+          ? (isOnMap ? `${token.name} (arraste para o mapa para adicionar outra cópia)` : `${token.name} (arraste para o mapa para adicionar)`)
+          : (isOnMap ? token.name : `${token.name} (fora do mapa atual)`);
+        if (isGm) {
+          btn.draggable = true;
+          btn.addEventListener("dragstart", (event) => {
+            event.dataTransfer.setData("text/mesarpg-token", token.id);
+            event.dataTransfer.effectAllowed = "copy";
+          });
+        }
         btn.addEventListener("click", () => {
           const map = getActiveMap();
           if (map && isOnMap) {
@@ -2357,30 +2366,6 @@ export function createBoardController(getContext) {
             }
           });
           li.appendChild(visBtn);
-
-          const deployBtn = document.createElement("button");
-          deployBtn.type = "button";
-          deployBtn.className = isOnMap ? "board-token-deploy-btn is-on-map" : "board-token-deploy-btn";
-          deployBtn.textContent = isOnMap ? "−" : "+";
-          deployBtn.title = isOnMap ? "Recolher do mapa" : "Adicionar ao mapa atual";
-          deployBtn.addEventListener("click", () => {
-            const map = getActiveMap();
-            if (!map) return;
-            if (isOnMap) {
-              const ids = getTokenInstancesOnMap(token, map);
-              for (const id of ids) {
-                const inst = tokens[id];
-                if (inst && inst.isClone) {
-                  deleteToken(id);
-                } else {
-                  saveTokenPatch(id, { onMap: false });
-                }
-              }
-            } else {
-              duplicateToken(token);
-            }
-          });
-          li.appendChild(deployBtn);
         }
 
         ul.appendChild(li);
@@ -2585,10 +2570,19 @@ export function createBoardController(getContext) {
     syncModeBanner();
   }
 
-  async function duplicateToken(sourceToken) {
+  async function duplicateToken(sourceToken, targetCell = null) {
     const map = getActiveMap();
     if (!map || !sourceToken) return;
-    const freeHex = findFreeHex(map);
+    let freeHex = null;
+    if (targetCell) {
+      const { cellSet } = getMapCells(map);
+      const q = Number(targetCell.q) || 0;
+      const r = Number(targetCell.r) || 0;
+      if (cellSet.has(`${q},${r}`) && !isCellBlocked(map, q, r) && !isHexOccupied(map.id, q, r)) {
+        freeHex = { q, r };
+      }
+    }
+    if (!freeHex) freeHex = findFreeHex(map);
     const kind = ["player", "prop", "info"].includes(sourceToken.kind) ? sourceToken.kind : "npc";
     const payload = {
       mapId: map.id,
@@ -2882,6 +2876,24 @@ export function createBoardController(getContext) {
         duplicateToken(token);
       });
 
+      ctxMenu.appendChild(dupBtn);
+
+      if (token.onMap !== false) {
+        const recallBtn = document.createElement("button");
+        recallBtn.type = "button";
+        recallBtn.className = "ctx-item";
+        recallBtn.textContent = "Recolher do mapa";
+        recallBtn.addEventListener("click", () => {
+          closeContextMenu();
+          if (token.isClone) {
+            deleteToken(token.id);
+          } else {
+            saveTokenPatch(token.id, { onMap: false });
+          }
+        });
+        ctxMenu.appendChild(recallBtn);
+      }
+
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "ctx-item ctx-danger";
@@ -2891,7 +2903,7 @@ export function createBoardController(getContext) {
         deleteToken(token.id);
       });
 
-      ctxMenu.append(dupBtn, delBtn);
+      ctxMenu.appendChild(delBtn);
     }
 
     ctxMenu.hidden = false;
@@ -4080,6 +4092,31 @@ export function createBoardController(getContext) {
     camY += before.y - after.y;
     scheduleRender();
   }, { passive: false });
+
+  canvas.addEventListener("dragover", (event) => {
+    const { isGm } = getContext();
+    if (!isGm || !getActiveMap()) return;
+    if (event.dataTransfer && event.dataTransfer.types.includes("text/mesarpg-token")) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    }
+  });
+
+  canvas.addEventListener("drop", (event) => {
+    const { isGm } = getContext();
+    const map = getActiveMap();
+    if (!isGm || !map || !event.dataTransfer) return;
+    const tokenId = event.dataTransfer.getData("text/mesarpg-token");
+    if (!tokenId) return;
+    event.preventDefault();
+    const source = tokens[tokenId];
+    if (!source) return;
+    const rect = canvas.getBoundingClientRect();
+    const world = screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
+    const plane = worldToPlane(world.x, world.y, map);
+    const cell = planeToCell(plane.x, plane.y, map);
+    duplicateToken({ id: tokenId, ...source }, cell);
+  });
 
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();

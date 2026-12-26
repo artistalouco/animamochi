@@ -5,12 +5,13 @@
     "roomsMeta": {
       ".read": true,
       "$roomId": {
-        ".write": "!data.exists() && newData.exists()",
-        ".validate": "newData.hasChildren(['name', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 40 && newData.child('createdAt').val() === now"
+        ".write": true,
+        ".validate": "!newData.exists() || (newData.hasChildren(['name', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 40 && (data.exists() ? newData.child('createdAt').val() === data.child('createdAt').val() : newData.child('createdAt').val() === now) && (!newData.child('lastActiveAt').exists() || newData.child('lastActiveAt').isNumber()))"
       }
     },
     "rooms": {
       "$roomId": {
+        ".write": "!newData.exists()",
         "users": {
           ".read": true,
           "$userId": {
@@ -206,6 +207,9 @@
               ".validate": "newData.isString() && newData.val().length <= 120"
             },
             "total": {
+              ".validate": "newData.isNumber()"
+            },
+            "dt": {
               ".validate": "newData.isNumber()"
             },
             "rolls": {

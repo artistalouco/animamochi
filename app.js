@@ -17,10 +17,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261225ze";
-import { createWhispersController } from "./whispers.js?v=20261225ze";
-import { createLogsController } from "./logs.js?v=20261225ze";
-import { createSfx } from "./sfx.js?v=20261225ze";
+import { createBoardController } from "./board.js?v=20261225zk";
+import { createWhispersController } from "./whispers.js?v=20261225zk";
+import { createLogsController } from "./logs.js?v=20261225zk";
+import { createSfx } from "./sfx.js?v=20261225zk";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -602,6 +602,41 @@ function appendSystemMessage(title, lines) {
   if (shouldScroll) scrollToBottom(true);
 }
 
+function parseRollWithDt(rawInput) {
+  const str = String(rawInput || "");
+  const match = str.match(/^(.*?)\s*:\s*(-?\d+)(?:\s+([\s\S]*))?$/);
+  if (!match) return { expr: str.trim(), dt: null };
+  const baseExpr = match[1].trim();
+  const dt = Number(match[2]);
+  const trailing = match[3] ? ` ${match[3].trim()}` : "";
+  return {
+    expr: `${baseExpr}${trailing}`.trim(),
+    dt: Number.isFinite(dt) ? dt : null
+  };
+}
+
+function getRollOutcome(msg) {
+  const rolls = Array.isArray(msg.rolls) ? msg.rolls : [];
+  if (rolls.length > 0) {
+    const allMax = rolls.every((r) => r && Number(r.sides) >= 2 && Number(r.value) === Number(r.sides));
+    const allMin = rolls.every((r) => r && Number(r.value) === 1);
+    if (allMax) {
+      return { label: "SUCESSO CRÍTICO!", cls: "roll-outcome-crit-ok" };
+    }
+    if (allMin) {
+      return { label: "FALHA CRÍTICA!", cls: "roll-outcome-crit-fail" };
+    }
+  }
+  if (msg.dt !== undefined && msg.dt !== null && Number.isFinite(Number(msg.dt))) {
+    const dt = Number(msg.dt);
+    if (Number(msg.total) >= dt) {
+      return { label: `DT ${dt} · SUCESSO`, cls: "roll-outcome-ok" };
+    }
+    return { label: `DT ${dt} · FALHA`, cls: "roll-outcome-fail" };
+  }
+  return null;
+}
+
 function extractModifiers(formula) {
   const mods = [];
   const tokenRegex = /([+-]?)(\d*d\d+|\d+)/gi;
@@ -798,7 +833,16 @@ function appendMessage(msg, msgId = null) {
     totalBox.className = isFreshRoll ? "roll-total-box is-pending" : "roll-total-box";
     totalBox.textContent = isFreshRoll ? "?" : String(msg.total);
 
+    const outcome = getRollOutcome(msg);
+    let outcomeEl = null;
     card.append(info, totalBox);
+    if (outcome) {
+      outcomeEl = document.createElement("span");
+      outcomeEl.className = isFreshRoll ? `roll-outcome is-hidden` : `roll-outcome ${outcome.cls}`;
+      outcomeEl.textContent = outcome.label;
+      card.appendChild(outcomeEl);
+    }
+
     groupEl.appendChild(card);
     targetEl = card;
 
@@ -833,9 +877,17 @@ function appendMessage(msg, msgId = null) {
           totalBox.classList.remove("is-pending");
           totalBox.textContent = String(msg.total);
           totalBox.classList.add("is-revealed");
+          if (outcome && outcomeEl) {
+            outcomeEl.className = `roll-outcome ${outcome.cls} is-revealed`;
+            if (outcome.cls === "roll-outcome-crit-ok") totalBox.classList.add("is-crit-ok");
+            if (outcome.cls === "roll-outcome-crit-fail") totalBox.classList.add("is-crit-fail");
+          }
           sfx.playDiceReveal();
         }, revealDelay);
       }, 750);
+    } else if (outcome) {
+      if (outcome.cls === "roll-outcome-crit-ok") totalBox.classList.add("is-crit-ok");
+      if (outcome.cls === "roll-outcome-crit-fail") totalBox.classList.add("is-crit-fail");
     }
   } else {
     const body = document.createElement("div");
@@ -2054,6 +2106,49 @@ function ensureDatabase() {
   return db;
 }
 
+const roomOnlineCounts = new Map();
+const roomCountUnsubs = new Map();
+
+function formatShortDate(ts) {
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  try {
+    return new Date(n).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  } catch {
+    return "";
+  }
+}
+
+function syncRoomPresenceListeners(rooms) {
+  const database = ensureDatabase();
+  if (!database) return;
+  const activeSlugs = new Set(rooms.map((r) => r.slug));
+
+  for (const [slug, unsub] of roomCountUnsubs.entries()) {
+    if (!activeSlugs.has(slug)) {
+      unsub();
+      roomCountUnsubs.delete(slug);
+      roomOnlineCounts.delete(slug);
+    }
+  }
+
+  for (const room of rooms) {
+    if (roomCountUnsubs.has(room.slug)) continue;
+    const usersRef = ref(database, `rooms/${room.slug}/users`);
+    const unsub = onValue(
+      usersRef,
+      (snap) => {
+        const val = snap.val();
+        const count = val && typeof val === "object" ? Object.keys(val).length : 0;
+        roomOnlineCounts.set(room.slug, count);
+        if (!setupView.hidden) renderRoomsList(knownRooms);
+      },
+      () => {}
+    );
+    roomCountUnsubs.set(room.slug, unsub);
+  }
+}
+
 function renderRoomsList(rooms) {
   knownRooms = rooms;
   roomsSlotsEl.textContent = `${rooms.length}/${MAX_ROOMS}`;
@@ -2061,28 +2156,128 @@ function renderRoomsList(rooms) {
 
   const currentSlug = slugifyRoom(roomInput.value);
 
-  if (rooms.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "rooms-empty";
-    empty.textContent = "Nenhuma sala criada ainda. Digite um nome abaixo para criar.";
-    roomsListEl.appendChild(empty);
-    return;
-  }
-
   for (const room of rooms) {
+    const row = document.createElement("div");
+    row.className = "room-option-row";
+    if (room.slug === currentSlug) row.classList.add("is-selected");
+
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "room-option";
     if (room.slug === currentSlug) btn.classList.add("is-selected");
     btn.setAttribute("role", "option");
     btn.setAttribute("aria-selected", String(room.slug === currentSlug));
-    btn.textContent = room.slug;
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "room-option-name";
+    nameSpan.textContent = room.name || room.slug;
+
+    const metaSpan = document.createElement("span");
+    metaSpan.className = "room-option-meta";
+    const online = roomOnlineCounts.get(room.slug) || 0;
+    const dateStr = formatShortDate(room.lastActiveAt || room.createdAt);
+    const parts = [];
+    if (online > 0) parts.push(`${online} online`);
+    if (dateStr) parts.push(dateStr);
+    metaSpan.textContent = parts.join(" · ");
+
+    btn.append(nameSpan, metaSpan);
     btn.addEventListener("click", () => {
       roomInput.value = room.slug;
       setupError.hidden = true;
       renderRoomsList(knownRooms);
     });
-    roomsListEl.appendChild(btn);
+
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "room-action-btn";
+    renameBtn.textContent = "✎";
+    renameBtn.title = `Renomear "${room.name || room.slug}"`;
+    renameBtn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const next = window.prompt("Novo nome da sala (máx. 40 caracteres):", room.name || room.slug);
+      if (!next) return;
+      const clean = next.trim().slice(0, 40);
+      if (!clean) return;
+      const database = ensureDatabase();
+      if (!database) return;
+      try {
+        await update(ref(database, `roomsMeta/${room.slug}`), { name: clean });
+        showToast("Sala renomeada");
+      } catch {
+        setupError.textContent = "Não foi possível renomear. Verifique as regras do Firebase.";
+        setupError.hidden = false;
+      }
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "room-action-btn room-action-del";
+    delBtn.textContent = "×";
+    delBtn.title = `Excluir "${room.name || room.slug}"`;
+    delBtn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const label = room.name || room.slug;
+      if (!window.confirm(`Excluir a sala "${label}" e todo o histórico dela (chat, logs, pistas, mapas)?`)) return;
+      const database = ensureDatabase();
+      if (!database) return;
+      try {
+        await remove(ref(database, `rooms/${room.slug}`));
+        await remove(ref(database, `roomsMeta/${room.slug}`));
+        if (slugifyRoom(roomInput.value) === room.slug) {
+          roomInput.value = "";
+        }
+        showToast("Sala excluída");
+      } catch {
+        setupError.textContent = "Não foi possível excluir. Verifique as regras do Firebase.";
+        setupError.hidden = false;
+      }
+    });
+
+    row.append(btn, renameBtn, delBtn);
+    roomsListEl.appendChild(row);
+  }
+
+  const emptyCount = Math.max(0, MAX_ROOMS - rooms.length);
+  for (let i = 0; i < emptyCount; i++) {
+    const slotBtn = document.createElement("button");
+    slotBtn.type = "button";
+    slotBtn.className = "room-option room-slot-empty";
+    slotBtn.textContent = `+ Slot vazio (${rooms.length + i + 1}/${MAX_ROOMS})`;
+    slotBtn.title = "Clique para criar uma nova sala neste slot";
+    slotBtn.addEventListener("click", async () => {
+      const next = window.prompt("Nome da nova sala (máx. 40 caracteres):", "");
+      if (!next) return;
+      const cleanName = next.trim().slice(0, 40);
+      const slug = slugifyRoom(cleanName);
+      if (!cleanName || !slug) {
+        setupError.textContent = "Informe um nome de sala válido (letras ou números).";
+        setupError.hidden = false;
+        return;
+      }
+      if (rooms.some((r) => r.slug === slug)) {
+        roomInput.value = slug;
+        setupError.hidden = true;
+        renderRoomsList(knownRooms);
+        return;
+      }
+      const database = ensureDatabase();
+      if (!database) return;
+      try {
+        await set(ref(database, `roomsMeta/${slug}`), {
+          name: cleanName,
+          createdAt: serverTimestamp(),
+          lastActiveAt: serverTimestamp()
+        });
+        roomInput.value = slug;
+        setupError.hidden = true;
+        showToast("Sala criada");
+      } catch {
+        setupError.textContent = "Não foi possível criar a sala. Verifique as regras do Firebase.";
+        setupError.hidden = false;
+      }
+    });
+    roomsListEl.appendChild(slotBtn);
   }
 }
 
@@ -2101,9 +2296,12 @@ function subscribeRoomsMeta() {
       const list = Object.entries(data)
         .map(([slug, val]) => ({
           slug,
-          createdAt: val?.createdAt || 0
+          name: typeof val?.name === "string" && val.name.trim() ? val.name.trim() : slug,
+          createdAt: val?.createdAt || 0,
+          lastActiveAt: val?.lastActiveAt || 0
         }))
-        .sort((a, b) => a.createdAt - b.createdAt);
+        .sort((a, b) => (b.lastActiveAt || b.createdAt) - (a.lastActiveAt || a.createdAt));
+      syncRoomPresenceListeners(list);
       renderRoomsList(list);
     },
     () => {
@@ -2198,8 +2396,13 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
       if (!exists) {
         await set(ref(database, `roomsMeta/${roomSlug}`), {
           name: roomSlug,
-          createdAt: serverTimestamp()
+          createdAt: serverTimestamp(),
+          lastActiveAt: serverTimestamp()
         });
+      } else {
+        update(ref(database, `roomsMeta/${roomSlug}`), {
+          lastActiveAt: serverTimestamp()
+        }).catch(() => {});
       }
     } catch {}
   }
@@ -2475,37 +2678,64 @@ async function handleCommandOrMessage(rawText) {
     return;
   }
 
+  if (/^\/cls$/i.test(text)) {
+    if (!currentSession?.isGm) {
+      appendSystemMessage("Acesso negado", ["Apenas o Mestre pode usar /cls."]);
+      return;
+    }
+    if (db) {
+      try {
+        await remove(ref(db, `rooms/${currentSession.roomKey}/messages`));
+      } catch {
+        appendSystemMessage("Erro", ["Não foi possível limpar o chat. Verifique as regras do Firebase."]);
+        return;
+      }
+    }
+    localMessages = [];
+    messagesEl.textContent = "";
+    lastGroup = null;
+    lastOwnMessage = null;
+    appendNotice("Chat limpo pelo Mestre.");
+    return;
+  }
+
   const gmRollMatch = text.match(/^\/(?:gm|gmroll)\s+([\s\S]+)$/i);
   if (gmRollMatch) {
-    const result = rollExpression(gmRollMatch[1]);
+    const parsed = parseRollWithDt(gmRollMatch[1]);
+    const result = rollExpression(parsed.expr);
     if (result.error) {
       appendSystemMessage("Rolagem inválida", [result.error]);
       return;
     }
-    await sendPayload({
+    const payload = {
       type: "gmroll",
       formula: result.formula,
       reason: result.reason,
       rolls: result.rolls,
       total: result.total
-    });
+    };
+    if (parsed.dt !== null) payload.dt = parsed.dt;
+    await sendPayload(payload);
     return;
   }
 
   const rollMatch = text.match(/^\/(?:r|roll)\s+([\s\S]+)$/i);
   if (rollMatch) {
-    const result = rollExpression(rollMatch[1]);
+    const parsed = parseRollWithDt(rollMatch[1]);
+    const result = rollExpression(parsed.expr);
     if (result.error) {
       appendSystemMessage("Rolagem inválida", [result.error]);
       return;
     }
-    await sendPayload({
+    const payload = {
       type: "roll",
       formula: result.formula,
       reason: result.reason,
       rolls: result.rolls,
       total: result.total
-    });
+    };
+    if (parsed.dt !== null) payload.dt = parsed.dt;
+    await sendPayload(payload);
     return;
   }
 
@@ -2654,17 +2884,28 @@ messageInput.addEventListener("keydown", (event) => {
       return;
     }
   }
-  if (event.key === "ArrowDown" && !editingMsgId && historyIndex !== -1) {
-    event.preventDefault();
-    if (historyIndex < commandHistory.length - 1) {
-      historyIndex += 1;
+  if (event.key === "ArrowDown" && !editingMsgId) {
+    if (historyIndex === -1 && !messageInput.value && commandHistory.length > 0) {
+      event.preventDefault();
+      draftBeforeHistory = "";
+      historyIndex = commandHistory.length - 1;
       messageInput.value = commandHistory[historyIndex];
-    } else {
-      historyIndex = -1;
-      messageInput.value = draftBeforeHistory;
+      autoResizeMessageInput();
+      messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
+      return;
     }
-    autoResizeMessageInput();
-    return;
+    if (historyIndex !== -1) {
+      event.preventDefault();
+      if (historyIndex < commandHistory.length - 1) {
+        historyIndex += 1;
+        messageInput.value = commandHistory[historyIndex];
+      } else {
+        historyIndex = -1;
+        messageInput.value = draftBeforeHistory;
+      }
+      autoResizeMessageInput();
+      return;
+    }
   }
   if (event.key === "Escape" && editingMsgId) {
     event.preventDefault();
