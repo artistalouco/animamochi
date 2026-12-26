@@ -3415,3 +3415,94 @@ code {
   color: var(--text) !important;
   border-color: var(--accent) !important;
 }
+
+/* Linha Pontos de Vida + Mov no perfil */
+.stat-pv-row {
+  display: grid;
+  grid-template-columns: 1fr 56px;
+  gap: 4px;
+  align-items: stretch;
+}
+
+.stat-mov-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.stat-mov-tag {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.stat-mov-input {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 1px;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  background: transparent;
+  color: var(--text);
+  border: none;
+  outline: none;
+}
+
+.stat-mov-readonly {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text);
+  text-align: center;
+  width: 100%;
+}
+
+/* Menu tático compacto do jogador durante Iniciativa */
+.board-action-menu {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 102px;
+  padding: 5px;
+  background: rgba(20, 17, 15, 0.96);
+  border: 1px solid var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+}
+
+.board-action-menu[hidden] {
+  display: none !important;
+}
+
+.action-menu-btn {
+  width: 100%;
+  padding: 5px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-align: center;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.action-menu-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: #f0be96;
+}
+
+.action-menu-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.action-menu-end {
+  margin-top: 2px;
+  border-color: #6b4e38;
+  color: #e8c7ab;
+}

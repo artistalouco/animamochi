@@ -17,10 +17,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261225zk";
-import { createWhispersController } from "./whispers.js?v=20261225zk";
-import { createLogsController } from "./logs.js?v=20261225zk";
-import { createSfx } from "./sfx.js?v=20261225zk";
+import { createBoardController } from "./board.js?v=20261225zs";
+import { createWhispersController } from "./whispers.js?v=20261225zs";
+import { createLogsController } from "./logs.js?v=20261225zs";
+import { createSfx } from "./sfx.js?v=20261225zs";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -269,6 +269,9 @@ async function executeTokenRoll({ tokenName, title, formula, costPm, costPe, cos
       )
     );
   }
+  if (boardController && typeof boardController.onPlayerTokenRollSent === "function") {
+    boardController.onPlayerTokenRollSent();
+  }
 
   const reasonBase = tokenName ? `${tokenName} — ${title}` : title;
   const reasonText = costParts.length > 0 ? `${reasonBase} (${costParts.join(", ")})` : reasonBase;
@@ -290,6 +293,8 @@ const boardController = createBoardController(() => ({
   authorId: currentSession?.authorId || "",
   users: roomUsersList,
   sfx,
+  getMyMov: () => Number(currentSession?.sheet?.mov) || 0,
+  onTurnChange: (name) => appendNotice(`Turno de ${name}`),
   onExecuteTokenRoll: executeTokenRoll
 }));
 let currentUserRef = null;
@@ -384,6 +389,7 @@ function defaultSheet() {
     c2Label: "",
     c2Cur: "0",
     c2Max: "0",
+    mov: "4",
     note: "",
     parts: defaultBodyParts()
   };
@@ -399,6 +405,9 @@ function normalizeSheet(raw) {
   for (const key of ["c1Label", "c2Label"]) {
     base[key] = typeof raw[key] === "string" ? raw[key].slice(0, 6) : "";
   }
+  base.mov = raw.mov === undefined || raw.mov === null || String(raw.mov).trim() === ""
+    ? "4"
+    : String(raw.mov).trim().slice(0, 6);
   base.note = typeof raw.note === "string" ? raw.note.slice(0, 200) : "";
   base.parts = normalizeBodyParts(raw.parts);
   return base;
@@ -1263,13 +1272,44 @@ if (statForm) {
 
 function buildStatRow(def, sheet, isSelf, user = null) {
   if (def.curKey === "pvCur") {
+    const pvRow = document.createElement("div");
+    pvRow.className = "stat-pv-row";
+
     const pvBtn = document.createElement("button");
     pvBtn.type = "button";
     pvBtn.className = "stat-pv-btn";
     pvBtn.textContent = "Pontos de Vida";
     pvBtn.title = isSelf ? "Abrir Pontos de Vida & RD" : `Ver Pontos de Vida de ${user?.name || "jogador"}`;
     pvBtn.addEventListener("click", () => openBodyModal(user, isSelf));
-    return pvBtn;
+
+    const movWrap = document.createElement("label");
+    movWrap.className = "stat-mov-wrap";
+    movWrap.title = "Deslocamento por ação (em metros/unidade do mapa)";
+    const movTag = document.createElement("span");
+    movTag.className = "stat-mov-tag";
+    movTag.textContent = "Mov";
+    if (isSelf) {
+      const movInput = document.createElement("input");
+      movInput.type = "text";
+      movInput.inputMode = "numeric";
+      movInput.maxLength = 5;
+      movInput.className = "stat-mov-input";
+      movInput.value = sheet.mov ?? "4";
+      movInput.addEventListener("input", () => {
+        if (!currentSession) return;
+        currentSession.sheet.mov = movInput.value.trim().slice(0, 5) || "0";
+        scheduleSheetSave();
+      });
+      movWrap.append(movTag, movInput);
+    } else {
+      const movVal = document.createElement("span");
+      movVal.className = "stat-mov-readonly";
+      movVal.textContent = `${sheet.mov ?? "4"}`;
+      movWrap.append(movTag, movVal);
+    }
+
+    pvRow.append(pvBtn, movWrap);
+    return pvRow;
   }
 
   const wrap = document.createElement("div");

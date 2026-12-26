@@ -51,6 +51,7 @@
               "c2Label": { ".validate": "newData.isString() && newData.val().length <= 6" },
               "c2Cur": { ".validate": "newData.isString() && newData.val().length <= 8" },
               "c2Max": { ".validate": "newData.isString() && newData.val().length <= 8" },
+              "mov": { ".validate": "newData.isString() && newData.val().length <= 6" },
               "note": { ".validate": "newData.isString() && newData.val().length <= 200" },
               "parts": {
                 "$partId": {

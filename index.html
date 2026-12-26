@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225zk">
-  <link rel="stylesheet" href="style.css?v=20261225zk">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261225zs">
+  <link rel="stylesheet" href="style.css?v=20261225zs">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -263,6 +263,7 @@
             </div>
             <div class="board-top-controls">
               <button id="board-combat-open-btn" type="button" class="board-ruler-btn" title="Gerar ou editar iniciativa do combate" hidden>Iniciativa</button>
+              <button id="board-camera-btn" type="button" class="board-ruler-btn" title="Modo câmera: rotacionar e inclinar o mapa (botão dir. gira, esq. move)" hidden>Câmera</button>
               <button id="board-aoe-btn" type="button" class="board-ruler-btn" title="Desenhar área de efeito (Círculo, Cone ou Linha)">AoE</button>
               <button id="board-ruler-btn" type="button" class="board-ruler-btn" title="Medir distância do ponto A ao B arrastando">Régua</button>
             </div>
@@ -673,6 +674,7 @@
   </div>
 
   <div id="board-context-menu" class="board-context-menu" hidden></div>
+  <div id="board-action-menu" class="board-action-menu" hidden></div>
 
   <div id="log-modal" class="modal-backdrop" hidden>
     <div class="modal-card log-modal-card" role="dialog" aria-modal="true" aria-labelledby="log-modal-title">
@@ -794,6 +796,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261225zk"></script>
+  <script type="module" src="app.js?v=20261225zs"></script>
 </body>
 </html>

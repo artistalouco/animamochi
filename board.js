@@ -161,6 +161,7 @@ export function createBoardController(getContext) {
   const emptyHintEl = document.getElementById("board-empty-hint");
   const rulerBtn = document.getElementById("board-ruler-btn");
   const aoeBtn = document.getElementById("board-aoe-btn");
+  const cameraBtn = document.getElementById("board-camera-btn");
   const aoeBar = document.getElementById("board-aoe-bar");
   const aoePresetSelect = document.getElementById("board-aoe-preset");
   const aoePinBtn = document.getElementById("board-aoe-pin-btn");
@@ -257,6 +258,7 @@ export function createBoardController(getContext) {
   const rollErrorEl = document.getElementById("board-roll-error");
 
   const ctxMenu = document.getElementById("board-context-menu");
+  const actionMenuEl = document.getElementById("board-action-menu");
 
   const ctx = canvas.getContext("2d");
   const imageCache = new Map();
@@ -332,6 +334,24 @@ export function createBoardController(getContext) {
   let isDrawingLosWall = false;
   let losWallStart = null;
   let losWallEnd = null;
+
+  let isCameraMode = false;
+  let isOrbiting = false;
+  let camYaw = Math.PI / 4;
+  let camTilt = ISO_Y_SCALE;
+  let orbitStartX = 0;
+  let orbitStartY = 0;
+  let orbitStartYaw = Math.PI / 4;
+  let orbitStartTilt = ISO_Y_SCALE;
+  let orbitPivotPlane = { x: 0, y: 0 };
+
+  let playerMoveTokenId = null;
+  let playerMoveReachable = new Set();
+  let playerPaRemaining = 3;
+  let playerPaLocked = false;
+  let playerMoveCombo = false;
+  let lastPaTurnSig = "";
+  let autoEndTurnTimer = null;
 
   const FOG_EXPLORED_KEY = "mesarpg_fog_explored_v1";
   let fogExploredAll = {};
@@ -571,30 +591,56 @@ export function createBoardController(getContext) {
     return Boolean(map && (map.viewMode === "iso" || map.viewMode === "iso34"));
   }
 
+  function defaultCamAngles(map) {
+    if (!map) return { yaw: 0, tilt: 1 };
+    if (map.viewMode === "iso34") return { yaw: Math.PI / 4, tilt: ISO_Y_SCALE };
+    if (map.viewMode === "iso") return { yaw: 0, tilt: ISO_Y_SCALE };
+    return { yaw: 0, tilt: 1 };
+  }
+
+  function getEffectiveCamAngles(map) {
+    if (isCameraMode && isIsoMode(map)) {
+      return { yaw: camYaw, tilt: camTilt };
+    }
+    return defaultCamAngles(map);
+  }
+
+  function resetCamAnglesToMap(map = getActiveMap()) {
+    const def = defaultCamAngles(map);
+    camYaw = def.yaw;
+    camTilt = def.tilt;
+  }
+
+  function applyPlaneTransform(context, map) {
+    const { yaw, tilt } = getEffectiveCamAngles(map);
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    context.transform(c, tilt * s, -s, tilt * c, 0, 0);
+  }
+
   function planeToWorld(px, py, map) {
     if (!map) return { x: px, y: py };
-    if (map.viewMode === "iso") {
-      return { x: px, y: py * ISO_Y_SCALE };
-    }
-    if (map.viewMode === "iso34") {
-      const rx = (px - py) * COS45;
-      const ry = (px + py) * COS45;
-      return { x: rx, y: ry * ISO_Y_SCALE };
+    if (isIsoMode(map)) {
+      const { yaw, tilt } = getEffectiveCamAngles(map);
+      const c = Math.cos(yaw);
+      const s = Math.sin(yaw);
+      return { x: px * c - py * s, y: (px * s + py * c) * tilt };
     }
     return { x: px, y: py };
   }
 
   function worldToPlane(wx, wy, map) {
     if (!map) return { x: wx, y: wy };
-    if (map.viewMode === "iso") {
-      return { x: wx, y: wy / ISO_Y_SCALE };
-    }
-    if (map.viewMode === "iso34") {
+    if (isIsoMode(map)) {
+      const { yaw, tilt } = getEffectiveCamAngles(map);
+      const safeTilt = Math.max(0.04, tilt);
+      const c = Math.cos(yaw);
+      const s = Math.sin(yaw);
       const rx = wx;
-      const ry = wy / ISO_Y_SCALE;
+      const ry = wy / safeTilt;
       return {
-        x: (rx + ry) * COS45,
-        y: (ry - rx) * COS45
+        x: rx * c + ry * s,
+        y: -rx * s + ry * c
       };
     }
     return { x: wx, y: wy };
@@ -1175,7 +1221,8 @@ export function createBoardController(getContext) {
       ? Math.max(0, Math.min(order.length - 1, Math.round(Number(map.combat.turnIndex) || 0)))
       : 0;
     const skipped = map.combat.skipped && typeof map.combat.skipped === "object" ? map.combat.skipped : {};
-    return { active: true, round, turnIndex, order, skipped };
+    const pa = map.combat.pa !== undefined && Number.isFinite(Number(map.combat.pa)) ? Math.max(0, Math.round(Number(map.combat.pa))) : 3;
+    return { active: true, round, turnIndex, order, skipped, pa };
   }
 
   function isTokenUnavailableInCombat(tokenId, combat, map = getActiveMap()) {
@@ -1251,8 +1298,14 @@ export function createBoardController(getContext) {
           round,
           turnIndex: idx,
           order: combat.order,
-          skipped: combat.skipped
+          skipped: combat.skipped,
+          pa: 3
         });
+        const { onTurnChange } = getContext();
+        const nextTok = tokens[candidateId];
+        if (typeof onTurnChange === "function" && nextTok?.name) {
+          onTurnChange(nextTok.name);
+        }
         return;
       }
     }
@@ -1446,7 +1499,9 @@ export function createBoardController(getContext) {
     const radius = baseRadius * tokenScale;
     const borderColor = isValidHexColor(token.color) ? token.color : "#b87a4e";
     const elev = isIso ? clampElevation(token.elevation) : 0;
-    const drawY = isIso ? y - baseRadius * 0.45 - elev * ELEV_STEP_PX : y;
+    const effTilt = isIso ? getEffectiveCamAngles(getActiveMap()).tilt : 1;
+    const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+    const drawY = isIso ? y - baseRadius * 0.45 * elevProj - elev * ELEV_STEP_PX * elevProj : y;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1454,13 +1509,14 @@ export function createBoardController(getContext) {
     if (isIso && token.kind !== "info") {
       const heightRatio = Math.max(0, Math.min(1, Math.max(0, elev) / ELEV_MAX));
       const shadowScale = elev > 0 ? Math.max(0.2, 1 - heightRatio * 0.8) : 1;
+      const shadowYScale = Math.max(0.18, effTilt / ISO_Y_SCALE);
 
       ctx.beginPath();
-      ctx.ellipse(x, y + 2, baseRadius * 0.82 * shadowScale, baseRadius * 0.34 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + 2, baseRadius * 0.82 * shadowScale, baseRadius * 0.34 * shadowScale * shadowYScale, 0, 0, Math.PI * 2);
       ctx.fillStyle = "#000000";
       ctx.fill();
 
-      if (elev > 0) {
+      if (elev > 0 && elevProj > 0.05) {
         ctx.save();
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
@@ -1617,8 +1673,29 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
+    const activeTurnCombat = getActiveCombat();
+    const isActiveTurnTok = Boolean(activeTurnCombat && activeTurnCombat.order[activeTurnCombat.turnIndex] === token.id);
+    if (isActiveTurnTok && token.kind !== "info") {
+      const paNum = getMyTurnPa(activeTurnCombat);
+      const paLabel = `${paNum} PA`;
+      ctx.save();
+      ctx.font = "800 11px ui-monospace, monospace";
+      const tw = ctx.measureText(paLabel).width + 10;
+      const py = drawY - radius - (badgeItems.length > 0 ? 37 : 21);
+      ctx.fillStyle = "rgba(18, 15, 13, 0.94)";
+      ctx.fillRect(x - tw / 2, py, tw, 17);
+      ctx.strokeStyle = paNum > 0 ? "#f0be96" : "#c94b4b";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x - tw / 2 + 0.5, py + 0.5, tw - 1, 16);
+      ctx.fillStyle = paNum > 0 ? "#f0be96" : "#ff8a8a";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(paLabel, x, py + 8.5);
+      ctx.restore();
+    }
+
     if (hoveredTokenId === token.id && !draggingToken) {
-      const offsetY = badgeItems.length > 0 ? 22 : 6;
+      const offsetY = (badgeItems.length > 0 ? 22 : 6) + (isActiveTurnTok && token.kind !== "info" ? 20 : 0);
       ctx.save();
       ctx.font = "600 12px system-ui, sans-serif";
       const label = String(token.name || "Token");
@@ -1654,7 +1731,7 @@ export function createBoardController(getContext) {
     const bgFlat = Boolean(map.bgFlat);
     const bgFlipX = Boolean(map.bgFlipX);
     const bgFlipY = Boolean(map.bgFlipY);
-    const bgImg = loadImage(map.bgUrl);
+    const bgImg = isCameraMode ? null : loadImage(map.bgUrl);
 
     const drawBg = (img, x, y, w, h) => {
       ctx.save();
@@ -1704,10 +1781,8 @@ export function createBoardController(getContext) {
     }
 
     ctx.save();
-    if (map.viewMode === "iso") {
-      ctx.transform(1, 0, 0, ISO_Y_SCALE, 0, 0);
-    } else if (map.viewMode === "iso34") {
-      ctx.transform(COS45, ISO_Y_SCALE * COS45, -COS45, ISO_Y_SCALE * COS45, 0, 0);
+    if (isIso) {
+      applyPlaneTransform(ctx, map);
     }
 
     if (!bgFlat) {
@@ -1821,6 +1896,19 @@ export function createBoardController(getContext) {
       }
     }
 
+    if (playerMoveTokenId && playerMoveReachable.size > 0) {
+      ctx.fillStyle = "rgba(72, 148, 240, 0.34)";
+      ctx.strokeStyle = "rgba(140, 196, 255, 0.85)";
+      ctx.lineWidth = 1.4;
+      for (const key of playerMoveReachable) {
+        const [qs, rs] = key.split(",");
+        const pos = cellToPlane(Number(qs) || 0, Number(rs) || 0, map);
+        traceCellPath(pos.x, pos.y, 1, map);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     if (rangePreview && rangePreview.mapId === map.id && tokens[rangePreview.tokenId]) {
       const src = tokens[rangePreview.tokenId];
       const origin = { q: Number(src.q) || 0, r: Number(src.r) || 0 };
@@ -1906,10 +1994,8 @@ export function createBoardController(getContext) {
       const exploredSet = getFogExploredForMap(map);
 
       ctx.save();
-      if (map.viewMode === "iso") {
-        ctx.transform(1, 0, 0, ISO_Y_SCALE, 0, 0);
-      } else if (map.viewMode === "iso34") {
-        ctx.transform(COS45, ISO_Y_SCALE * COS45, -COS45, ISO_Y_SCALE * COS45, 0, 0);
+      if (isIso) {
+        applyPlaneTransform(ctx, map);
       }
 
       for (const cell of cells) {
@@ -2137,7 +2223,22 @@ export function createBoardController(getContext) {
         activeMapId = map.id;
         lastTurnSignature = "";
         setViewingMapPresence(map.id);
-        renderMapsList();
+        const curCombat = getActiveCombat(getActiveMap());
+    const turnSig = curCombat ? `${activeMapId}|${curCombat.round}|${curCombat.turnIndex}` : "";
+    if (turnSig !== lastPaTurnSig) {
+      lastPaTurnSig = turnSig;
+      playerPaRemaining = curCombat ? curCombat.pa : 3;
+      playerPaLocked = false;
+      playerMoveCombo = false;
+      clearPlayerMoveMode();
+      clearRangePreview();
+      closeActionMenu();
+    } else if (curCombat) {
+      playerPaRemaining = curCombat.pa;
+      if (playerPaRemaining <= 0) playerPaLocked = true;
+    }
+
+    renderMapsList();
         renderTokensList();
         renderCombatPanel(false);
         centerView();
@@ -2437,6 +2538,156 @@ export function createBoardController(getContext) {
     }
   }
 
+  function closeActionMenu() {
+    if (actionMenuEl) actionMenuEl.hidden = true;
+  }
+
+  function clearPlayerMoveMode() {
+    playerMoveTokenId = null;
+    playerMoveReachable = new Set();
+    scheduleRender();
+  }
+
+  function getMyTurnPa(combat) {
+    if (!combat) return 3;
+    return combat.pa !== undefined ? combat.pa : playerPaRemaining;
+  }
+
+  function computeReachableCells(token, map, maxSteps) {
+    const out = new Set();
+    if (!token || !map || maxSteps <= 0) return out;
+    const { cellSet } = getMapCells(map);
+    const startQ = Number(token.q) || 0;
+    const startR = Number(token.r) || 0;
+    const startKey = `${startQ},${startR}`;
+    const queue = [{ q: startQ, r: startR, d: 0 }];
+    const visited = new Set([startKey]);
+
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      if (cur.d >= maxSteps) continue;
+      for (const n of getNeighbors(cur.q, cur.r, map)) {
+        const key = `${n.q},${n.r}`;
+        if (visited.has(key) || !cellSet.has(key)) continue;
+        if (isCellBlocked(map, n.q, n.r)) continue;
+        if (isHexOccupied(map.id, n.q, n.r, token.id)) continue;
+        visited.add(key);
+        out.add(key);
+        queue.push({ q: n.q, r: n.r, d: cur.d + 1 });
+      }
+    }
+    return out;
+  }
+
+  function spendPlayerActionPoint(map) {
+    const combat = getActiveCombat(map);
+    if (!combat) return;
+    const nextPa = Math.max(0, getMyTurnPa(combat) - 1);
+    playerPaRemaining = nextPa;
+    saveCombatState(map.id, {
+      active: true,
+      round: combat.round,
+      turnIndex: combat.turnIndex,
+      order: combat.order,
+      skipped: combat.skipped,
+      pa: nextPa
+    });
+    if (nextPa <= 0) {
+      playerPaLocked = true;
+      closeActionMenu();
+      clearPlayerMoveMode();
+      clearRangePreview();
+      clearTimeout(autoEndTurnTimer);
+      autoEndTurnTimer = setTimeout(() => {
+        stepCombatTurn(1);
+      }, 500);
+    }
+  }
+
+  function onPlayerTokenRollSent() {
+    const { isGm } = getContext();
+    const map = getActiveMap();
+    if (isGm || !map) return;
+    const combat = getActiveCombat(map);
+    if (!combat) return;
+    const activeTokenId = combat.order[combat.turnIndex];
+    if (activeTokenId && activeTokenId === activeRollsTokenId && tokens[activeTokenId] && canMoveToken({ id: activeTokenId, ...tokens[activeTokenId] })) {
+      playerMoveCombo = false;
+      spendPlayerActionPoint(map);
+    }
+  }
+
+  function openActionMenu(token, clientX, clientY) {
+    const map = getActiveMap();
+    const combat = getActiveCombat(map);
+    if (!actionMenuEl || !map || !combat) return;
+    const pa = getMyTurnPa(combat);
+    const locked = playerPaLocked || pa <= 0;
+
+    actionMenuEl.textContent = "";
+
+    const moveBtn = document.createElement("button");
+    moveBtn.type = "button";
+    moveBtn.className = "action-menu-btn";
+    moveBtn.textContent = playerMoveCombo ? "Move ×1.5" : "Move";
+    moveBtn.title = playerMoveCombo ? "Bônus de corrida: deslocamento ×1.5" : "Mover token";
+    moveBtn.disabled = locked;
+    moveBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeActionMenu();
+      const { getMyMov } = getContext();
+      const baseMov = typeof getMyMov === "function" ? Math.max(0, Number(getMyMov()) || 0) : 0;
+      const movDist = playerMoveCombo ? baseMov * 1.5 : baseMov;
+      const distPer = Math.max(0.01, Number(map.distPerHex) || 1);
+      const maxSteps = Math.max(0, Math.floor(movDist / distPer));
+      if (maxSteps <= 0) {
+        return;
+      }
+      playerMoveTokenId = token.id;
+      playerMoveReachable = computeReachableCells(token, map, maxSteps);
+      clearRangePreview();
+      scheduleRender();
+    });
+
+    const rollBtn = document.createElement("button");
+    rollBtn.type = "button";
+    rollBtn.className = "action-menu-btn";
+    rollBtn.textContent = "Roll";
+    rollBtn.disabled = locked;
+    rollBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeActionMenu();
+      clearPlayerMoveMode();
+      openRollsModal(token);
+    });
+
+    const endBtn = document.createElement("button");
+    endBtn.type = "button";
+    endBtn.className = "action-menu-btn action-menu-end";
+    endBtn.textContent = "EndTurn";
+    endBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeActionMenu();
+      clearPlayerMoveMode();
+      clearRangePreview();
+      playerMoveCombo = false;
+      playerPaLocked = true;
+      stepCombatTurn(1);
+    });
+
+    actionMenuEl.append(moveBtn, rollBtn, endBtn);
+    actionMenuEl.hidden = false;
+
+    const rect = actionMenuEl.getBoundingClientRect();
+    const sideOffset = 76;
+    const fitsLeft = clientX - sideOffset - rect.width >= 8;
+    const rawX = fitsLeft ? clientX - sideOffset - rect.width : clientX + sideOffset;
+    const x = Math.max(8, Math.min(rawX, window.innerWidth - rect.width - 8));
+    const y = Math.max(8, Math.min(clientY - rect.height / 2, window.innerHeight - rect.height - 8));
+    actionMenuEl.style.left = `${x}px`;
+    actionMenuEl.style.top = `${y}px`;
+  }
+
   function closeContextMenu() {
     ctxMenu.hidden = true;
   }
@@ -2521,7 +2772,11 @@ export function createBoardController(getContext) {
 
   function syncModeBanner() {
     if (!modeBannerEl) return;
-    if (isEditingTiles) {
+    if (isCameraMode) {
+      const deg = Math.round(((camYaw * 180) / Math.PI) % 360 + 360) % 360;
+      modeBannerEl.textContent = `🎥 MODO CÂMERA — ${deg}° · incl. ${camTilt.toFixed(2)} · Esq.: mover · Dir.: rotacionar`;
+      modeBannerEl.hidden = false;
+    } else if (isEditingTiles) {
       modeBannerEl.textContent = "✎ EDITANDO TILES — Clique ou arraste para remover/restaurar";
       modeBannerEl.hidden = false;
     } else if (isFogPaintMode) {
@@ -2542,9 +2797,22 @@ export function createBoardController(getContext) {
     }
   }
 
+  function syncCameraButton() {
+    if (!cameraBtn) return;
+    const map = getActiveMap();
+    const canCam = isIsoMode(map);
+    cameraBtn.hidden = !canCam;
+    if (!canCam && isCameraMode) {
+      isCameraMode = false;
+      isOrbiting = false;
+    }
+    cameraBtn.classList.toggle("is-active", isCameraMode && canCam);
+  }
+
   function syncFogControls() {
     const { isGm } = getContext();
     const map = getActiveMap();
+    syncCameraButton();
     if (!fogBarEl) return;
     fogBarEl.hidden = !isGm || !map;
     if (!isGm || !map) return;
@@ -3055,6 +3323,21 @@ export function createBoardController(getContext) {
       localViewedMapId = activeMapId;
     }
 
+    const curCombat = getActiveCombat(getActiveMap());
+    const turnSig = curCombat ? `${activeMapId}|${curCombat.round}|${curCombat.turnIndex}` : "";
+    if (turnSig !== lastPaTurnSig) {
+      lastPaTurnSig = turnSig;
+      playerPaRemaining = curCombat ? curCombat.pa : 3;
+      playerPaLocked = false;
+      playerMoveCombo = false;
+      clearPlayerMoveMode();
+      clearRangePreview();
+      closeActionMenu();
+    } else if (curCombat) {
+      playerPaRemaining = curCombat.pa;
+      if (playerPaRemaining <= 0) playerPaLocked = true;
+    }
+
     renderMapsList();
     renderTokensList();
     renderCombatPanel(true);
@@ -3183,6 +3466,28 @@ export function createBoardController(getContext) {
 
   aoeBtn.addEventListener("click", () => {
     isAoeMode = !isAoeMode;
+    if (isCameraMode && isIsoMode(map)) {
+      if (event.button === 2) {
+        isOrbiting = true;
+        orbitStartX = event.clientX;
+        orbitStartY = event.clientY;
+        orbitStartYaw = camYaw;
+        orbitStartTilt = camTilt;
+        orbitPivotPlane = worldToPlane(camX, camY, map);
+        canvas.style.cursor = "grabbing";
+        canvas.setPointerCapture(event.pointerId);
+      } else if (event.button === 0) {
+        isPanning = true;
+        panStartX = event.clientX;
+        panStartY = event.clientY;
+        panOriginX = camX;
+        panOriginY = camY;
+        canvas.style.cursor = "grabbing";
+        canvas.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
+
     if (isFogPaintMode) {
       const { isGm } = getContext();
       if (isGm && (event.button === 0 || event.button === 2)) {
@@ -3285,6 +3590,40 @@ export function createBoardController(getContext) {
     });
   }
 
+  if (cameraBtn) {
+    cameraBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!isIsoMode(map)) return;
+      isCameraMode = !isCameraMode;
+      isOrbiting = false;
+      if (isCameraMode) {
+        resetCamAnglesToMap(map);
+        const { cells, orientation } = getMapCells(map);
+        const bounds = getMapBounds(cells, orientation, map);
+        const proj = getProjectedBounds(bounds, map);
+        camX = proj.centerX;
+        camY = proj.centerY;
+        isEditingTiles = false;
+        isRulerMode = false;
+        isAoeMode = false;
+        isFogPaintMode = false;
+        isLosWallMode = false;
+        editTilesBtn.classList.remove("is-active");
+        rulerBtn.classList.remove("is-active");
+        aoeBtn.classList.remove("is-active");
+        aoeBar.hidden = true;
+        closeContextMenu();
+        canvas.style.cursor = "grab";
+      } else {
+        resetCamAnglesToMap(map);
+        canvas.style.cursor = "default";
+      }
+      syncFogControls();
+      syncModeBanner();
+      scheduleRender();
+    });
+  }
+
   if (fogToggleBtn) {
     fogToggleBtn.addEventListener("click", () => {
       const map = getActiveMap();
@@ -3304,7 +3643,29 @@ export function createBoardController(getContext) {
   if (fogPaintBtn) {
     fogPaintBtn.addEventListener("click", () => {
       isFogPaintMode = !isFogPaintMode;
-      if (isFogPaintMode) {
+      if (isCameraMode && isIsoMode(map)) {
+      if (event.button === 2) {
+        isOrbiting = true;
+        orbitStartX = event.clientX;
+        orbitStartY = event.clientY;
+        orbitStartYaw = camYaw;
+        orbitStartTilt = camTilt;
+        orbitPivotPlane = worldToPlane(camX, camY, map);
+        canvas.style.cursor = "grabbing";
+        canvas.setPointerCapture(event.pointerId);
+      } else if (event.button === 0) {
+        isPanning = true;
+        panStartX = event.clientX;
+        panStartY = event.clientY;
+        panOriginX = camX;
+        panOriginY = camY;
+        canvas.style.cursor = "grabbing";
+        canvas.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
+
+    if (isFogPaintMode) {
         isLosWallMode = false;
         isEditingTiles = false;
         isAoeMode = false;
@@ -3685,6 +4046,7 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("pointerdown", (event) => {
     closeContextMenu();
+    if (rangePreview) clearRangePreview();
     const map = getActiveMap();
     if (!map) return;
 
@@ -3693,6 +4055,28 @@ export function createBoardController(getContext) {
     const sy = event.clientY - rect.top;
     const world = screenToWorld(sx, sy);
     const { orientation } = getMapCells(map);
+
+    if (isCameraMode && isIsoMode(map)) {
+      if (event.button === 2) {
+        isOrbiting = true;
+        orbitStartX = event.clientX;
+        orbitStartY = event.clientY;
+        orbitStartYaw = camYaw;
+        orbitStartTilt = camTilt;
+        orbitPivotPlane = worldToPlane(camX, camY, map);
+        canvas.style.cursor = "grabbing";
+        canvas.setPointerCapture(event.pointerId);
+      } else if (event.button === 0) {
+        isPanning = true;
+        panStartX = event.clientX;
+        panStartY = event.clientY;
+        panOriginX = camX;
+        panOriginY = camY;
+        canvas.style.cursor = "grabbing";
+        canvas.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
 
     if (isFogPaintMode) {
       const { isGm } = getContext();
@@ -3824,7 +4208,46 @@ export function createBoardController(getContext) {
     }
 
     if (event.button === 1 || event.button === 0) {
+      const { isGm } = getContext();
+      const combat = getActiveCombat(map);
+
+      // Se jogador estiver no modo Move (tiles azuis), clicar em um tile azul move o token e gasta 1 PA
+      if (event.button === 0 && !isGm && playerMoveTokenId && combat) {
+        const plane = worldToPlane(world.x, world.y, map);
+        const cell = planeToCell(plane.x, plane.y, map);
+        const key = `${cell.q},${cell.r}`;
+        if (playerMoveReachable.has(key) && tokens[playerMoveTokenId]) {
+          const mvId = playerMoveTokenId;
+          tokens[mvId].q = cell.q;
+          tokens[mvId].r = cell.r;
+          saveTokenPatch(mvId, { q: cell.q, r: cell.r });
+          clearPlayerMoveMode();
+          playerMoveCombo = true;
+          spendPlayerActionPoint(map);
+          render();
+          return;
+        }
+        clearPlayerMoveMode();
+      }
+
       const token = event.button === 0 ? findTokenAtWorld(world.x, world.y, orientation, map) : null;
+      if (token && !isGm && combat) {
+        selectedTokenId = token.id;
+        renderTokensList();
+        if (token.kind === "info") {
+          openInfoNoteModal(token);
+          return;
+        }
+        const activeTurnId = combat.order[combat.turnIndex];
+        if (token.id === activeTurnId && canMoveToken(token) && !playerPaLocked && getMyTurnPa(combat) > 0) {
+          openActionMenu(token, event.clientX, event.clientY);
+          return;
+        }
+        closeActionMenu();
+        return;
+      }
+
+      closeActionMenu();
       if (token && canMoveToken(token)) {
         selectedTokenId = token.id;
         draggingToken = token;
@@ -3861,6 +4284,19 @@ export function createBoardController(getContext) {
     const sy = event.clientY - rect.top;
     const world = screenToWorld(sx, sy);
     const { cellSet, orientation } = getMapCells(map);
+
+    if (isOrbiting && isCameraMode) {
+      const dx = event.clientX - orbitStartX;
+      const dy = event.clientY - orbitStartY;
+      camYaw = orbitStartYaw + dx * 0.008;
+      camTilt = Math.max(0.06, Math.min(1.0, orbitStartTilt - dy * 0.004));
+      const pivotW = planeToWorld(orbitPivotPlane.x, orbitPivotPlane.y, map);
+      camX = pivotW.x;
+      camY = pivotW.y;
+      syncModeBanner();
+      scheduleRender();
+      return;
+    }
 
     if (isPaintingFog && draftFogTiles) {
       const plane = worldToPlane(world.x, world.y, map);
@@ -3989,6 +4425,11 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("pointerup", () => {
     const map = getActiveMap();
+    if (isOrbiting) {
+      isOrbiting = false;
+      canvas.style.cursor = isCameraMode ? "grab" : "default";
+      return;
+    }
     if (isPaintingFog && map) {
       const toCommit = draftFogTiles;
       isPaintingFog = false;
@@ -4120,7 +4561,7 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    if ((isAoeMode && isAoePinMode) || isFogPaintMode || isLosWallMode) return;
+    if (isCameraMode || (isAoeMode && isAoePinMode) || isFogPaintMode || isLosWallMode) return;
     const map = getActiveMap();
     if (!map) return;
     const rect = canvas.getBoundingClientRect();
@@ -4145,7 +4586,11 @@ export function createBoardController(getContext) {
     zoom = Math.max(0.35, zoom * 0.85);
     render();
   });
-  resetViewBtn.addEventListener("click", centerView);
+  resetViewBtn.addEventListener("click", () => {
+    resetCamAnglesToMap(getActiveMap());
+    syncModeBanner();
+    centerView();
+  });
 
   document.addEventListener("click", (event) => {
     if (!ctxMenu.hidden && !ctxMenu.contains(event.target)) {
@@ -4266,6 +4711,7 @@ export function createBoardController(getContext) {
     disconnect,
     resize: resizeCanvas,
     refreshUsers: renderMapsList,
-    getNpcSpeakers
+    getNpcSpeakers,
+    onPlayerTokenRollSent
   };
 }
