@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226r">
-  <link rel="stylesheet" href="style.css?v=20261226r">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226x">
+  <link rel="stylesheet" href="style.css?v=20261226x">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -280,8 +280,22 @@
             <div class="board-top-controls">
               <button id="board-combat-open-btn" type="button" class="board-ruler-btn" title="Gerar ou editar iniciativa do combate" hidden>Iniciativa</button>
               <button id="board-camera-btn" type="button" class="board-ruler-btn" title="Modo câmera: rotacionar e inclinar o mapa (botão dir. gira, esq. move)" hidden>Câmera</button>
+              <button id="board-terrain-btn" type="button" class="board-ruler-btn" title="Editar terreno 2.5D (cores e altura)" hidden>Terreno</button>
               <button id="board-aoe-btn" type="button" class="board-ruler-btn" title="Desenhar área de efeito (Círculo, Cone ou Linha)">AoE</button>
               <button id="board-ruler-btn" type="button" class="board-ruler-btn" title="Medir distância do ponto A ao B arrastando">Régua</button>
+            </div>
+            <div id="board-terrain-bar" class="board-terrain-bar" hidden>
+              <button type="button" class="terrain-swatch is-active" data-terrain="grass" title="Verde" style="background:#4f7d46"></button>
+              <button type="button" class="terrain-swatch" data-terrain="meadow" title="Verde claro" style="background:#7ba65b"></button>
+              <button type="button" class="terrain-swatch" data-terrain="dirt" title="Marrom" style="background:#6e4f35"></button>
+              <button type="button" class="terrain-swatch" data-terrain="sand" title="Marrom claro" style="background:#a98860"></button>
+              <button type="button" class="terrain-swatch" data-terrain="stone" title="Cinza" style="background:#6b6e70"></button>
+              <button type="button" class="terrain-swatch" data-terrain="water" title="Azul" style="background:#3e6e94"></button>
+              <span class="terrain-sep"></span>
+              <button id="terrain-h-dec" type="button" class="board-aoe-shape" title="Diminuir altura">−</button>
+              <span id="terrain-h-val" class="terrain-h-val">0m</span>
+              <button id="terrain-h-inc" type="button" class="board-aoe-shape" title="Aumentar altura">+</button>
+              <button id="terrain-clear-btn" type="button" class="board-aoe-shape board-aoe-clear-btn" title="Limpar todo o terreno do mapa">Limpar</button>
             </div>
             <div id="board-aoe-bar" class="board-aoe-bar" hidden>
               <button type="button" class="board-aoe-shape is-active" data-aoe-shape="circle">Círculo</button>
@@ -875,6 +889,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261226r"></script>
+  <script type="module" src="app.js?v=20261226x"></script>
 </body>
 </html>

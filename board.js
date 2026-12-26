@@ -162,6 +162,12 @@ export function createBoardController(getContext) {
   const rulerBtn = document.getElementById("board-ruler-btn");
   const aoeBtn = document.getElementById("board-aoe-btn");
   const cameraBtn = document.getElementById("board-camera-btn");
+  const terrainBtn = document.getElementById("board-terrain-btn");
+  const terrainBarEl = document.getElementById("board-terrain-bar");
+  const terrainHDecBtn = document.getElementById("terrain-h-dec");
+  const terrainHValEl = document.getElementById("terrain-h-val");
+  const terrainHIncBtn = document.getElementById("terrain-h-inc");
+  const terrainClearBtn = document.getElementById("terrain-clear-btn");
   const aoeBar = document.getElementById("board-aoe-bar");
   const aoePresetSelect = document.getElementById("board-aoe-preset");
   const aoePinBtn = document.getElementById("board-aoe-pin-btn");
@@ -347,8 +353,26 @@ export function createBoardController(getContext) {
   let losWallStart = null;
   let losWallEnd = null;
 
+  const TERRAIN_PALETTE = {
+    grass:  { top: "#4f7d46", sideL: "#3d6336", sideR: "#2c4927", stroke: "rgba(20, 32, 18, 0.55)" },
+    meadow: { top: "#7ba65b", sideL: "#618546", sideR: "#486634", stroke: "rgba(32, 46, 22, 0.55)" },
+    dirt:   { top: "#6e4f35", sideL: "#563d28", sideR: "#3e2c1d", stroke: "rgba(28, 20, 14, 0.55)" },
+    sand:   { top: "#a98860", sideL: "#886d4c", sideR: "#675238", stroke: "rgba(42, 32, 20, 0.55)" },
+    stone:  { top: "#6b6e70", sideL: "#525557", sideR: "#3b3e40", stroke: "rgba(22, 24, 26, 0.55)" },
+    water:  { top: "#3e6e94", sideL: "#2f5675", sideR: "#213f57", stroke: "rgba(16, 32, 48, 0.55)" }
+  };
+
+  let isTerrainMode = false;
+  let terrainColor = "grass";
+  let terrainHeight = 0;
+  let isPaintingTerrain = false;
+  let terrainPaintAdd = true;
+  let terrainDirty = false;
+  let draftTerrain = null;
+
   let isCameraMode = false;
   let isOrbiting = false;
+  let orbitMoved = false;
   let camYaw = Math.PI / 4;
   let camTilt = ISO_Y_SCALE;
   let orbitStartX = 0;
@@ -356,6 +380,22 @@ export function createBoardController(getContext) {
   let orbitStartYaw = Math.PI / 4;
   let orbitStartTilt = ISO_Y_SCALE;
   let orbitPivotPlane = { x: 0, y: 0 };
+  const CAM_STATE_KEY = "mesarpg_cam_state_v1";
+  let savedCamStates = {};
+  try {
+    const rawCam = localStorage.getItem(CAM_STATE_KEY);
+    if (rawCam) savedCamStates = JSON.parse(rawCam) || {};
+  } catch {
+    savedCamStates = {};
+  }
+
+  function saveCamStateForMap(mapId) {
+    if (!mapId) return;
+    savedCamStates[mapId] = { yaw: camYaw, tilt: camTilt };
+    try {
+      localStorage.setItem(CAM_STATE_KEY, JSON.stringify(savedCamStates));
+    } catch {}
+  }
 
   let playerMoveTokenId = null;
   let playerMoveReachable = new Set();
@@ -617,10 +657,21 @@ export function createBoardController(getContext) {
   }
 
   function getEffectiveCamAngles(map) {
-    if (isCameraMode && isIsoMode(map)) {
+    if (isIsoMode(map)) {
       return { yaw: camYaw, tilt: camTilt };
     }
     return defaultCamAngles(map);
+  }
+
+  function loadCamAnglesForMap(map = getActiveMap()) {
+    if (!map) return;
+    const saved = savedCamStates[map.id];
+    if (isIsoMode(map) && saved && Number.isFinite(saved.yaw) && Number.isFinite(saved.tilt)) {
+      camYaw = saved.yaw;
+      camTilt = Math.max(0.06, Math.min(1.0, saved.tilt));
+    } else {
+      resetCamAnglesToMap(map);
+    }
   }
 
   function resetCamAnglesToMap(map = getActiveMap()) {
@@ -1054,6 +1105,20 @@ export function createBoardController(getContext) {
     return dirs.map(([dq, dr]) => ({ q: q + dq, r: r + dr }));
   }
 
+  function isStepBlockedByLosWall(map, fromCell, toCell) {
+    const walls = map?.losWalls && typeof map.losWalls === "object" ? Object.values(map.losWalls) : [];
+    if (walls.length === 0) return false;
+    const p1 = cellToPlane(fromCell.q, fromCell.r, map);
+    const p2 = cellToPlane(toCell.q, toCell.r, map);
+    for (const w of walls) {
+      if (!w) continue;
+      if (segmentsIntersect(p1.x, p1.y, p2.x, p2.y, Number(w.x1), Number(w.y1), Number(w.x2), Number(w.y2))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function findCellPath(origin, target, cellSet, map) {
     const targetKey = `${target.q},${target.r}`;
     if (!cellSet.has(targetKey) || isCellBlocked(map, target.q, target.r)) {
@@ -1087,6 +1152,7 @@ export function createBoardController(getContext) {
         const nextKey = `${next.q},${next.r}`;
         if (!cellSet.has(nextKey) || cameFrom.has(nextKey)) continue;
         if (isCellBlocked(map, next.q, next.r)) continue;
+        if (isStepBlockedByLosWall(map, current, next)) continue;
         cameFrom.set(nextKey, current);
         queue.push(next);
       }
@@ -1134,12 +1200,206 @@ export function createBoardController(getContext) {
     return isGm || (token.ownerId && token.ownerId === authorId);
   }
 
+  function getTerrainObj(map) {
+    if (!map) return {};
+    if (isPaintingTerrain && draftTerrain) return draftTerrain;
+    return map.terrain && typeof map.terrain === "object" ? map.terrain : {};
+  }
+
+  function getCellTerrainHeight(map, q, r) {
+    if (!map) return 0;
+    const obj = getTerrainObj(map);
+    const entry = obj[`${q},${r}`];
+    if (!entry) return 0;
+    const h = Math.round(Number(entry.h));
+    return Number.isFinite(h) ? Math.max(ELEV_MIN, Math.min(ELEV_MAX, h)) : 0;
+  }
+
+  function commitTerrain(mapId, nextObj) {
+    const clean = {};
+    for (const [k, v] of Object.entries(nextObj || {})) {
+      if (v && TERRAIN_PALETTE[v.c]) {
+        const h = Math.max(ELEV_MIN, Math.min(ELEV_MAX, Math.round(Number(v.h) || 0)));
+        clean[k] = { c: v.c, h };
+      }
+    }
+    const { db } = getContext();
+    if (db) {
+      set(ref(db, getBoardPath(`maps/${mapId}/terrain`)), Object.keys(clean).length ? clean : null).catch(() => {});
+    } else if (maps[mapId]) {
+      maps[mapId].terrain = clean;
+      scheduleRender();
+    }
+  }
+
+  function getCellCornerPlanePoints(q, r, map) {
+    const center = cellToPlane(q, r, map);
+    const pts = [];
+    if (isSquareGrid(map)) {
+      const half = SQUARE_SIZE / 2;
+      pts.push(
+        { x: center.x - half, y: center.y - half },
+        { x: center.x + half, y: center.y - half },
+        { x: center.x + half, y: center.y + half },
+        { x: center.x - half, y: center.y + half }
+      );
+      return pts;
+    }
+    const orientation = map?.orientation === "flat-top" ? "flat-top" : "pointy-top";
+    const startAngle = orientation === "flat-top" ? 0 : Math.PI / 6;
+    for (let i = 0; i < 6; i++) {
+      const a = startAngle + (i * Math.PI) / 3;
+      pts.push({ x: center.x + Math.cos(a) * HEX_SIZE, y: center.y + Math.sin(a) * HEX_SIZE });
+    }
+    return pts;
+  }
+
+  function pointInPolygon(px, py, pts) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i].x, yi = pts[i].y;
+      const xj = pts[j].x, yj = pts[j].y;
+      const intersect = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function pickCellAtWorld(wx, wy, map) {
+    if (!map) return { q: 0, r: 0 };
+    const isIso = isIsoMode(map);
+    if (isIso) {
+      const terrainObj = getTerrainObj(map);
+      const { cellSet } = getMapCells(map);
+      const effTilt = getEffectiveCamAngles(map).tilt;
+      const elevProj = Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75);
+      const candidates = [];
+      for (const [key, val] of Object.entries(terrainObj)) {
+        if (!val || !cellSet.has(key)) continue;
+        const h = Math.round(Number(val.h) || 0);
+        if (h === 0) continue;
+        const [qs, rs] = key.split(",");
+        const q = Number(qs);
+        const r = Number(rs);
+        const pPos = cellToPlane(q, r, map);
+        const wPos = planeToWorld(pPos.x, pPos.y, map);
+        candidates.push({ q, r, h, wy: wPos.y });
+      }
+      // Ordena da frente para trás (maior Y primeiro)
+      candidates.sort((a, b) => b.wy - a.wy || b.h - a.h);
+      for (const c of candidates) {
+        const yOff = -c.h * ELEV_STEP_PX * elevProj;
+        const topPts = getCellCornerPlanePoints(c.q, c.r, map).map((pt) => {
+          const w = planeToWorld(pt.x, pt.y, map);
+          return { x: w.x, y: w.y + yOff };
+        });
+        if (pointInPolygon(wx, wy, topPts)) {
+          return { q: c.q, r: c.r };
+        }
+      }
+    }
+    const plane = worldToPlane(wx, wy, map);
+    return planeToCell(plane.x, plane.y, map);
+  }
+
+  function drawTerrainBlocks(map, cells, cellSet, isIso) {
+    const terrainObj = getTerrainObj(map);
+    const entries = [];
+    for (const [key, val] of Object.entries(terrainObj)) {
+      if (!val || !TERRAIN_PALETTE[val.c] || !cellSet.has(key)) continue;
+      const [qs, rs] = key.split(",");
+      const q = Number(qs);
+      const r = Number(rs);
+      const pPos = cellToPlane(q, r, map);
+      const wPos = planeToWorld(pPos.x, pPos.y, map);
+      entries.push({ key, q, r, c: val.c, h: Math.max(ELEV_MIN, Math.min(ELEV_MAX, Math.round(Number(val.h) || 0))), wPos });
+    }
+    if (entries.length === 0) return;
+
+    entries.sort((a, b) => a.wPos.y - b.wPos.y);
+    const effTilt = isIso ? getEffectiveCamAngles(map).tilt : 1;
+    const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+
+    for (const e of entries) {
+      const pal = TERRAIN_PALETTE[e.c];
+      const planePts = getCellCornerPlanePoints(e.q, e.r, map);
+      const basePts = planePts.map((pt) => planeToWorld(pt.x, pt.y, map));
+      const yOff = isIso ? -e.h * ELEV_STEP_PX * elevProj : 0;
+      const topPts = basePts.map((pt) => ({ x: pt.x, y: pt.y + yOff }));
+
+      // Faces laterais 2.5D (quando em iso/iso34 e altura != 0)
+      if (isIso && Math.abs(yOff) > 0.5) {
+        const n = basePts.length;
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const b1 = basePts[i];
+          const b2 = basePts[j];
+          const t1 = topPts[i];
+          const t2 = topPts[j];
+          const midX = (b1.x + b2.x) / 2;
+          const midY = (b1.y + b2.y) / 2;
+          // Checa altura do vizinho para fundir tiles adjacentes na mesma altura (sem paredes internas!)
+          const edgeMidP = { x: (planePts[i].x + planePts[j].x) / 2, y: (planePts[i].y + planePts[j].y) / 2 };
+          const cellCenterP = cellToPlane(e.q, e.r, map);
+          const probeP = {
+            x: cellCenterP.x + (edgeMidP.x - cellCenterP.x) * 1.45,
+            y: cellCenterP.y + (edgeMidP.y - cellCenterP.y) * 1.45
+          };
+          const nb = planeToCell(probeP.x, probeP.y, map);
+          const nbH = getCellTerrainHeight(map, nb.q, nb.r);
+          if (e.h > 0 && nbH >= e.h) continue;
+          if (e.h < 0 && nbH <= e.h) continue;
+          if (e.h > 0 && midY < e.wPos.y - 0.5) continue;
+          if (e.h < 0 && midY > e.wPos.y + 0.5) continue;
+          ctx.beginPath();
+          ctx.moveTo(t1.x, t1.y);
+          ctx.lineTo(t2.x, t2.y);
+          ctx.lineTo(b2.x, b2.y);
+          ctx.lineTo(b1.x, b1.y);
+          ctx.closePath();
+          ctx.fillStyle = midX < e.wPos.x ? pal.sideL : pal.sideR;
+          ctx.fill();
+          ctx.strokeStyle = pal.stroke;
+          ctx.lineWidth = 0.7;
+          ctx.stroke();
+        }
+      }
+
+      // Face superior
+      ctx.beginPath();
+      topPts.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = pal.top;
+      ctx.fill();
+      ctx.strokeStyle = pal.stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Mostra altura apenas durante o modo editar terreno
+      if (isTerrainMode && e.h !== 0) {
+        ctx.save();
+        ctx.font = "700 10px ui-monospace, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(0,0,0,0.72)";
+        ctx.fillText(e.h > 0 ? `+${e.h}` : String(e.h), e.wPos.x + 1, e.wPos.y + yOff + 1);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(e.h > 0 ? `+${e.h}` : String(e.h), e.wPos.x, e.wPos.y + yOff);
+        ctx.restore();
+      }
+    }
+  }
+
   function findTokenAtWorld(wx, wy, orientation, map) {
     const list = getVisibleMapTokens();
     const isIso = isIsoMode(map);
     for (let i = list.length - 1; i >= 0; i--) {
       const t = list[i];
-      const elev = isIso ? clampElevation(t.elevation) : 0;
+      const terrainH = getCellTerrainHeight(map, Number(t.q) || 0, Number(t.r) || 0);
+      const elev = isIso ? clampElevation(t.elevation) + terrainH : 0;
       const wPos = getTokenAnchorWorld(t, map);
       const radius = getTokenRadius(t, map) * 1.05;
       const yLift = isIso ? radius * 0.65 : 0;
@@ -1358,7 +1618,8 @@ export function createBoardController(getContext) {
     const pPos = cellToPlane(Number(token.q) || 0, Number(token.r) || 0, map);
     const wPos = planeToWorld(pPos.x, pPos.y, map);
     const isIso = isIsoMode(map);
-    const elev = isIso ? clampElevation(token.elevation) : 0;
+    const terrainH = getCellTerrainHeight(curMapForSize, Number(token.q) || 0, Number(token.r) || 0);
+    const elev = isIso ? clampElevation(token.elevation) + terrainH : 0;
     const yLift = isIso ? HEX_SIZE * 0.72 * 0.45 : 0;
     camX = wPos.x;
     camY = wPos.y - yLift - elev * ELEV_STEP_PX;
@@ -1611,22 +1872,25 @@ export function createBoardController(getContext) {
     const radius = getTokenRadius(token, curMapForSize);
     const baseRadius = HEX_SIZE * 0.72;
     const borderColor = isValidHexColor(token.color) ? token.color : "#b87a4e";
-    const elev = isIso ? clampElevation(token.elevation) : 0;
+    const tokenElev = isIso ? clampElevation(token.elevation) : 0;
+    const terrainH = isIso ? getCellTerrainHeight(curMapForSize, Number(token.q) || 0, Number(token.r) || 0) : 0;
+    const elev = tokenElev + terrainH;
     const effTilt = isIso ? getEffectiveCamAngles(curMapForSize).tilt : 1;
     const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+    const groundY = isIso ? y - terrainH * ELEV_STEP_PX * elevProj : y;
     const yLiftIso = radius * 0.72 * elevProj;
     const drawY = isIso ? y - yLiftIso - elev * ELEV_STEP_PX * elevProj : y;
 
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    if (isIso && token.kind !== "info" && elev > 0) {
-      const heightRatio = Math.max(0, Math.min(1, elev / ELEV_MAX));
+    if (isIso && token.kind !== "info" && tokenElev > 0) {
+      const heightRatio = Math.max(0, Math.min(1, tokenElev / ELEV_MAX));
       const shadowScale = Math.max(0.2, 1 - heightRatio * 0.8);
       const shadowYScale = Math.max(0.18, effTilt / ISO_Y_SCALE);
 
       ctx.beginPath();
-      ctx.ellipse(x, y + 2, baseRadius * 0.82 * shadowScale, baseRadius * 0.34 * shadowScale * shadowYScale, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, groundY + 2, baseRadius * 0.82 * shadowScale, baseRadius * 0.34 * shadowScale * shadowYScale, 0, 0, Math.PI * 2);
       ctx.fillStyle = "#000000";
       ctx.fill();
 
@@ -1634,7 +1898,7 @@ export function createBoardController(getContext) {
         ctx.save();
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
-        ctx.moveTo(x, y + 2);
+        ctx.moveTo(x, groundY + 2);
         ctx.lineTo(x, drawY + radius);
         ctx.strokeStyle = "rgba(0, 0, 0, 0.78)";
         ctx.lineWidth = 4;
@@ -2133,6 +2397,9 @@ export function createBoardController(getContext) {
 
     ctx.restore();
 
+    // Terreno 2.5D colorido com blocos extrudados (compatível com iso, iso34 e Câmera)
+    drawTerrainBlocks(map, cells, cellSet, isIso);
+
     npcBarHitboxes.length = 0;
     const list = getVisibleMapTokens()
       .map((token) => ({
@@ -2301,7 +2568,34 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
-    // Linha de caminho animada (sempre contorna paredes) + custo de PA
+    // Destaque elevado do tile onde o token está / destino do caminho (respeita altura do terreno!)
+    const effTiltHi = isIso ? getEffectiveCamAngles(map).tilt : 1;
+    const elevProjHi = isIso ? Math.sqrt(Math.max(0, 1 - effTiltHi * effTiltHi)) / Math.sqrt(0.75) : 0;
+
+    if (selectedTokenId && tokens[selectedTokenId] && tokens[selectedTokenId].mapId === map.id && tokens[selectedTokenId].onMap !== false) {
+      const selTok = { id: selectedTokenId, ...tokens[selectedTokenId] };
+      const foot = getTokenFootprintCells(selTok, map);
+      ctx.save();
+      ctx.fillStyle = "rgba(240, 190, 150, 0.2)";
+      ctx.strokeStyle = "#f0be96";
+      ctx.lineWidth = 2;
+      for (const c of foot) {
+        const th = getCellTerrainHeight(map, c.q, c.r);
+        const yOff = isIso ? -th * ELEV_STEP_PX * elevProjHi : 0;
+        const pts = getCellCornerPlanePoints(c.q, c.r, map).map((p) => planeToWorld(p.x, p.y, map));
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          if (idx === 0) ctx.moveTo(pt.x, pt.y + yOff);
+          else ctx.lineTo(pt.x, pt.y + yOff);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Linha de caminho animada (sempre contorna paredes e sobe junto do terreno) + custo de PA
     if (pathModeTokenId && pathPreview.length > 1) {
       const { isGm } = getContext();
       const combat = getActiveCombat(map);
@@ -2311,14 +2605,37 @@ export function createBoardController(getContext) {
       const overPa = !isGm && Boolean(combat) && paCost > availPa;
       const lineColor = overPa ? "#ff6b6b" : "#8cc4ff";
 
+      const cellTopWorld = (cell) => {
+        const pPos = cellToPlane(cell.q, cell.r, map);
+        const wPos = planeToWorld(pPos.x, pPos.y, map);
+        const th = getCellTerrainHeight(map, cell.q, cell.r);
+        return { x: wPos.x, y: wPos.y + (isIso ? -th * ELEV_STEP_PX * elevProjHi : 0) };
+      };
+
+      // Highlight do tile selecionado/destino no topo do terreno
+      const end = pathPreview[pathPreview.length - 1];
+      const endTh = getCellTerrainHeight(map, end.q, end.r);
+      const endYOff = isIso ? -endTh * ELEV_STEP_PX * elevProjHi : 0;
+      const endPts = getCellCornerPlanePoints(end.q, end.r, map).map((p) => planeToWorld(p.x, p.y, map));
       ctx.save();
+      ctx.beginPath();
+      endPts.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y + endYOff);
+        else ctx.lineTo(pt.x, pt.y + endYOff);
+      });
+      ctx.closePath();
+      ctx.fillStyle = overPa ? "rgba(255, 107, 107, 0.25)" : "rgba(140, 196, 255, 0.28)";
+      ctx.fill();
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
       ctx.strokeStyle = lineColor;
       ctx.lineWidth = 3;
       ctx.setLineDash([7, 4]);
       ctx.beginPath();
       pathPreview.forEach((step, idx) => {
-        const pPos = cellToPlane(step.q, step.r, map);
-        const wPos = planeToWorld(pPos.x, pPos.y, map);
+        const wPos = cellTopWorld(step);
         if (idx === 0) ctx.moveTo(wPos.x, wPos.y);
         else ctx.lineTo(wPos.x, wPos.y);
       });
@@ -2326,17 +2643,14 @@ export function createBoardController(getContext) {
       ctx.setLineDash([]);
 
       for (const wp of pathWaypoints) {
-        const wpP = cellToPlane(wp.q, wp.r, map);
-        const wpW = planeToWorld(wpP.x, wpP.y, map);
+        const wpW = cellTopWorld(wp);
         ctx.fillStyle = "#f0be96";
         ctx.beginPath();
         ctx.arc(wpW.x, wpW.y, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      const end = pathPreview[pathPreview.length - 1];
-      const ePlane = cellToPlane(end.q, end.r, map);
-      const ePos = planeToWorld(ePlane.x, ePlane.y, map);
+      const ePos = cellTopWorld(end);
       ctx.fillStyle = lineColor;
       ctx.beginPath();
       ctx.arc(ePos.x, ePos.y, 5, 0, Math.PI * 2);
@@ -2863,6 +3177,7 @@ export function createBoardController(getContext) {
         if (visited.has(key) || !cellSet.has(key)) continue;
         if (isCellBlocked(map, n.q, n.r)) continue;
         if (isHexOccupied(map.id, n.q, n.r, token.id)) continue;
+        if (isStepBlockedByLosWall(map, cur, n)) continue;
         visited.add(key);
         out.add(key);
         queue.push({ q: n.q, r: n.r, d: cur.d + 1 });
@@ -3074,6 +3389,9 @@ export function createBoardController(getContext) {
       const deg = Math.round(((camYaw * 180) / Math.PI) % 360 + 360) % 360;
       modeBannerEl.textContent = `🎥 MODO CÂMERA — ${deg}° · incl. ${camTilt.toFixed(2)} · Esq.: mover · Dir.: rotacionar`;
       modeBannerEl.hidden = false;
+    } else if (isTerrainMode) {
+      modeBannerEl.textContent = `▦ TERRENO (${terrainHeight >= 0 ? `+${terrainHeight}` : terrainHeight}m) — Esq.: pintar · dir.: apagar`;
+      modeBannerEl.hidden = false;
     } else if (isEditingTiles) {
       modeBannerEl.textContent = "✎ EDITANDO TILES — Clique ou arraste para remover/restaurar";
       modeBannerEl.hidden = false;
@@ -3107,10 +3425,22 @@ export function createBoardController(getContext) {
     cameraBtn.classList.toggle("is-active", isCameraMode && canCam);
   }
 
+  function syncTerrainControls() {
+    const { isGm } = getContext();
+    const map = getActiveMap();
+    if (terrainBtn) {
+      terrainBtn.hidden = !isGm || !map;
+      terrainBtn.classList.toggle("is-active", isTerrainMode && isGm && Boolean(map));
+    }
+    if (terrainBarEl) terrainBarEl.hidden = !isTerrainMode || !isGm || !map;
+    if (terrainHValEl) terrainHValEl.textContent = `${terrainHeight > 0 ? `+${terrainHeight}` : terrainHeight}m`;
+  }
+
   function syncFogControls() {
     const { isGm } = getContext();
     const map = getActiveMap();
     syncCameraButton();
+    syncTerrainControls();
     if (!fogBarEl) return;
     fogBarEl.hidden = !isGm || !map;
     if (!isGm || !map) return;
@@ -3658,6 +3988,7 @@ export function createBoardController(getContext) {
     if (!rollsModal.hidden && activeRollsTokenId) renderRollsList();
     if (prevMapId !== activeMapId) {
       lastTurnSignature = "";
+      loadCamAnglesForMap(getActiveMap());
       setViewingMapPresence(activeMapId);
       centerView();
     } else {
@@ -3777,9 +4108,22 @@ export function createBoardController(getContext) {
 
   aoeBtn.addEventListener("click", () => {
     isAoeMode = !isAoeMode;
+    if (isIsoMode(map) && event.button === 2 && !isTerrainMode && !isFogPaintMode && !isLosWallMode && !(isAoeMode && isAoePinMode)) {
+      isOrbiting = true;
+      orbitMoved = false;
+      orbitStartX = event.clientX;
+      orbitStartY = event.clientY;
+      orbitStartYaw = camYaw;
+      orbitStartTilt = camTilt;
+      orbitPivotPlane = worldToPlane(camX, camY, map);
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+
     if (isCameraMode && isIsoMode(map)) {
       if (event.button === 2) {
         isOrbiting = true;
+        orbitMoved = false;
         orbitStartX = event.clientX;
         orbitStartY = event.clientY;
         orbitStartYaw = camYaw;
@@ -3797,6 +4141,27 @@ export function createBoardController(getContext) {
         canvas.setPointerCapture(event.pointerId);
       }
       return;
+    }
+
+    if (isTerrainMode) {
+      const { isGm } = getContext();
+      if (isGm && (event.button === 0 || event.button === 2)) {
+        const { cellSet } = getMapCells(map);
+        const plane = worldToPlane(world.x, world.y, map);
+        const cell = planeToCell(plane.x, plane.y, map);
+        const key = `${cell.q},${cell.r}`;
+        if (cellSet.has(key)) {
+          isPaintingTerrain = true;
+          terrainPaintAdd = event.button === 0;
+          terrainDirty = true;
+          draftTerrain = { ...(map.terrain || {}) };
+          if (terrainPaintAdd) draftTerrain[key] = { c: terrainColor, h: terrainHeight };
+          else delete draftTerrain[key];
+          canvas.setPointerCapture(event.pointerId);
+          scheduleRender();
+        }
+        return;
+      }
     }
 
     if (isFogPaintMode) {
@@ -3901,6 +4266,70 @@ export function createBoardController(getContext) {
     });
   }
 
+  if (terrainBtn) {
+    terrainBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      isTerrainMode = !isTerrainMode;
+      if (isTerrainMode) {
+        isEditingTiles = false;
+        isRulerMode = false;
+        isAoeMode = false;
+        isFogPaintMode = false;
+        isLosWallMode = false;
+        isCameraMode = false;
+        editTilesBtn.classList.remove("is-active");
+        rulerBtn.classList.remove("is-active");
+        aoeBtn.classList.remove("is-active");
+        aoeBar.hidden = true;
+        clearPlayerMoveMode();
+      }
+      canvas.style.cursor = isTerrainMode ? "crosshair" : "default";
+      syncFogControls();
+      syncModeBanner();
+      scheduleRender();
+    });
+  }
+
+  document.querySelectorAll(".terrain-swatch[data-terrain]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      terrainColor = btn.dataset.terrain || "grass";
+      document.querySelectorAll(".terrain-swatch[data-terrain]").forEach((b) => {
+        b.classList.toggle("is-active", b === btn);
+      });
+    });
+  });
+
+  if (terrainHDecBtn) {
+    terrainHDecBtn.addEventListener("click", () => {
+      terrainHeight = Math.max(ELEV_MIN, terrainHeight - 1);
+      syncTerrainControls();
+      syncModeBanner();
+    });
+  }
+
+  if (terrainHIncBtn) {
+    terrainHIncBtn.addEventListener("click", () => {
+      terrainHeight = Math.min(ELEV_MAX, terrainHeight + 1);
+      syncTerrainControls();
+      syncModeBanner();
+    });
+  }
+
+  if (terrainClearBtn) {
+    terrainClearBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      const { db } = getContext();
+      if (db) {
+        remove(ref(db, getBoardPath(`maps/${map.id}/terrain`))).catch(() => {});
+      } else {
+        delete maps[map.id].terrain;
+        scheduleRender();
+      }
+    });
+  }
+
   if (cameraBtn) {
     cameraBtn.addEventListener("click", () => {
       const map = getActiveMap();
@@ -3908,7 +4337,7 @@ export function createBoardController(getContext) {
       isCameraMode = !isCameraMode;
       isOrbiting = false;
       if (isCameraMode) {
-        resetCamAnglesToMap(map);
+        loadCamAnglesForMap(map);
         const { cells, orientation } = getMapCells(map);
         const bounds = getMapBounds(cells, orientation, map);
         const proj = getProjectedBounds(bounds, map);
@@ -3919,6 +4348,7 @@ export function createBoardController(getContext) {
         isAoeMode = false;
         isFogPaintMode = false;
         isLosWallMode = false;
+        isTerrainMode = false;
         editTilesBtn.classList.remove("is-active");
         rulerBtn.classList.remove("is-active");
         aoeBtn.classList.remove("is-active");
@@ -3926,7 +4356,6 @@ export function createBoardController(getContext) {
         closeContextMenu();
         canvas.style.cursor = "grab";
       } else {
-        resetCamAnglesToMap(map);
         canvas.style.cursor = "default";
       }
       syncFogControls();
@@ -3954,9 +4383,22 @@ export function createBoardController(getContext) {
   if (fogPaintBtn) {
     fogPaintBtn.addEventListener("click", () => {
       isFogPaintMode = !isFogPaintMode;
-      if (isCameraMode && isIsoMode(map)) {
+      if (isIsoMode(map) && event.button === 2 && !isTerrainMode && !isFogPaintMode && !isLosWallMode && !(isAoeMode && isAoePinMode)) {
+      isOrbiting = true;
+      orbitMoved = false;
+      orbitStartX = event.clientX;
+      orbitStartY = event.clientY;
+      orbitStartYaw = camYaw;
+      orbitStartTilt = camTilt;
+      orbitPivotPlane = worldToPlane(camX, camY, map);
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+
+    if (isCameraMode && isIsoMode(map)) {
       if (event.button === 2) {
         isOrbiting = true;
+        orbitMoved = false;
         orbitStartX = event.clientX;
         orbitStartY = event.clientY;
         orbitStartYaw = camYaw;
@@ -3974,6 +4416,27 @@ export function createBoardController(getContext) {
         canvas.setPointerCapture(event.pointerId);
       }
       return;
+    }
+
+    if (isTerrainMode) {
+      const { isGm } = getContext();
+      if (isGm && (event.button === 0 || event.button === 2)) {
+        const { cellSet } = getMapCells(map);
+        const plane = worldToPlane(world.x, world.y, map);
+        const cell = planeToCell(plane.x, plane.y, map);
+        const key = `${cell.q},${cell.r}`;
+        if (cellSet.has(key)) {
+          isPaintingTerrain = true;
+          terrainPaintAdd = event.button === 0;
+          terrainDirty = true;
+          draftTerrain = { ...(map.terrain || {}) };
+          if (terrainPaintAdd) draftTerrain[key] = { c: terrainColor, h: terrainHeight };
+          else delete draftTerrain[key];
+          canvas.setPointerCapture(event.pointerId);
+          scheduleRender();
+        }
+        return;
+      }
     }
 
     if (isFogPaintMode) {
@@ -4367,9 +4830,22 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { orientation } = getMapCells(map);
 
+    if (isIsoMode(map) && event.button === 2 && !isTerrainMode && !isFogPaintMode && !isLosWallMode && !(isAoeMode && isAoePinMode)) {
+      isOrbiting = true;
+      orbitMoved = false;
+      orbitStartX = event.clientX;
+      orbitStartY = event.clientY;
+      orbitStartYaw = camYaw;
+      orbitStartTilt = camTilt;
+      orbitPivotPlane = worldToPlane(camX, camY, map);
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+
     if (isCameraMode && isIsoMode(map)) {
       if (event.button === 2) {
         isOrbiting = true;
+        orbitMoved = false;
         orbitStartX = event.clientX;
         orbitStartY = event.clientY;
         orbitStartYaw = camYaw;
@@ -4387,6 +4863,27 @@ export function createBoardController(getContext) {
         canvas.setPointerCapture(event.pointerId);
       }
       return;
+    }
+
+    if (isTerrainMode) {
+      const { isGm } = getContext();
+      if (isGm && (event.button === 0 || event.button === 2)) {
+        const { cellSet } = getMapCells(map);
+        const plane = worldToPlane(world.x, world.y, map);
+        const cell = planeToCell(plane.x, plane.y, map);
+        const key = `${cell.q},${cell.r}`;
+        if (cellSet.has(key)) {
+          isPaintingTerrain = true;
+          terrainPaintAdd = event.button === 0;
+          terrainDirty = true;
+          draftTerrain = { ...(map.terrain || {}) };
+          if (terrainPaintAdd) draftTerrain[key] = { c: terrainColor, h: terrainHeight };
+          else delete draftTerrain[key];
+          canvas.setPointerCapture(event.pointerId);
+          scheduleRender();
+        }
+        return;
+      }
     }
 
     if (isFogPaintMode) {
@@ -4535,9 +5032,8 @@ export function createBoardController(getContext) {
         }
       }
 
-      if (event.button === 0 && pathModeTokenId && tokens[pathModeTokenId] && !isEditingTiles && !isRulerMode && !isAoeMode && !isFogPaintMode && !isLosWallMode && !isCameraMode) {
-        const plane = worldToPlane(world.x, world.y, map);
-        const cell = planeToCell(plane.x, plane.y, map);
+      if (event.button === 0 && pathModeTokenId && tokens[pathModeTokenId] && !isEditingTiles && !isRulerMode && !isAoeMode && !isFogPaintMode && !isLosWallMode && !isCameraMode && !isTerrainMode) {
+        const cell = pickCellAtWorld(world.x, world.y, map);
         const key = `${cell.q},${cell.r}`;
         const { cellSet } = getMapCells(map);
 
@@ -4651,27 +5147,48 @@ export function createBoardController(getContext) {
     const world = screenToWorld(sx, sy);
     const { cellSet, orientation } = getMapCells(map);
 
-    if (isOrbiting && isCameraMode) {
+    if (isOrbiting && isIsoMode(map)) {
       const dx = event.clientX - orbitStartX;
       const dy = event.clientY - orbitStartY;
-      camYaw = orbitStartYaw + dx * 0.008;
-      camTilt = Math.max(0.06, Math.min(1.0, orbitStartTilt - dy * 0.004));
+      if (Math.hypot(dx, dy) > 4) orbitMoved = true;
+      camYaw = orbitStartYaw - dx * 0.008;
+      camTilt = Math.max(0.06, Math.min(1.0, orbitStartTilt + dy * 0.004));
       const pivotW = planeToWorld(orbitPivotPlane.x, orbitPivotPlane.y, map);
       camX = pivotW.x;
       camY = pivotW.y;
-      syncModeBanner();
+      if (isCameraMode) syncModeBanner();
       scheduleRender();
       return;
     }
 
-    if (pathModeTokenId && tokens[pathModeTokenId] && !isPanning && !draggingToken && !isCameraMode) {
-      const plane = worldToPlane(world.x, world.y, map);
-      const cell = planeToCell(plane.x, plane.y, map);
+    if (pathModeTokenId && tokens[pathModeTokenId] && !isPanning && !draggingToken && !isCameraMode && !isTerrainMode) {
+      const cell = pickCellAtWorld(world.x, world.y, map);
       if (!pathHoverCell || pathHoverCell.q !== cell.q || pathHoverCell.r !== cell.r) {
         pathHoverCell = cell;
         rebuildPathPreview(cell, map);
         scheduleRender();
       }
+    }
+
+    if (isPaintingTerrain && draftTerrain) {
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      const key = `${cell.q},${cell.r}`;
+      if (cellSet.has(key)) {
+        if (terrainPaintAdd) {
+          const cur = draftTerrain[key];
+          if (!cur || cur.c !== terrainColor || cur.h !== terrainHeight) {
+            draftTerrain[key] = { c: terrainColor, h: terrainHeight };
+            terrainDirty = true;
+            scheduleRender();
+          }
+        } else if (draftTerrain[key]) {
+          delete draftTerrain[key];
+          terrainDirty = true;
+          scheduleRender();
+        }
+      }
+      return;
     }
 
     if (isPaintingFog && draftFogTiles) {
@@ -4803,7 +5320,20 @@ export function createBoardController(getContext) {
     const map = getActiveMap();
     if (isOrbiting) {
       isOrbiting = false;
+      if (orbitMoved && map) {
+        saveCamStateForMap(map.id);
+      }
       canvas.style.cursor = isCameraMode ? "grab" : "default";
+      return;
+    }
+    if (isPaintingTerrain && map) {
+      const toCommit = draftTerrain;
+      isPaintingTerrain = false;
+      draftTerrain = null;
+      if (terrainDirty && toCommit) {
+        terrainDirty = false;
+        commitTerrain(map.id, toCommit);
+      }
       return;
     }
     if (isPaintingFog && map) {
@@ -4948,11 +5478,15 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();
+    if (orbitMoved) {
+      orbitMoved = false;
+      return;
+    }
     if (pathModeTokenId) {
       clearPlayerMoveMode();
       return;
     }
-    if (isCameraMode || (isAoeMode && isAoePinMode) || isFogPaintMode || isLosWallMode) return;
+    if (isTerrainMode || isCameraMode || (isAoeMode && isAoePinMode) || isFogPaintMode || isLosWallMode) return;
     const map = getActiveMap();
     if (!map) return;
     const rect = canvas.getBoundingClientRect();
@@ -4978,7 +5512,9 @@ export function createBoardController(getContext) {
     render();
   });
   resetViewBtn.addEventListener("click", () => {
-    resetCamAnglesToMap(getActiveMap());
+    const map = getActiveMap();
+    resetCamAnglesToMap(map);
+    if (map) saveCamStateForMap(map.id);
     syncModeBanner();
     centerView();
   });

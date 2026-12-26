@@ -114,6 +114,9 @@
               "zoneTiles": {
                 ".write": true
               },
+              "terrain": {
+                ".write": true
+              },
               "fog": {
                 ".write": true
               },
