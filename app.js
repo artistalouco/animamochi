@@ -17,10 +17,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261226k";
-import { createWhispersController } from "./whispers.js?v=20261226k";
-import { createLogsController } from "./logs.js?v=20261226k";
-import { createSfx } from "./sfx.js?v=20261226k";
+import { createBoardController } from "./board.js?v=20261226r";
+import { createWhispersController } from "./whispers.js?v=20261226r";
+import { createLogsController } from "./logs.js?v=20261226r";
+import { createSfx } from "./sfx.js?v=20261226r";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226k">
-  <link rel="stylesheet" href="style.css?v=20261226k">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226r">
+  <link rel="stylesheet" href="style.css?v=20261226r">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -708,6 +708,50 @@
     </div>
   </div>
 
+  <div id="token-bars-modal" class="modal-backdrop" hidden>
+    <div class="modal-card stat-modal-card" role="dialog" aria-modal="true" aria-labelledby="token-bars-title">
+      <div class="modal-header">
+        <h3 id="token-bars-title">Barras do NPC</h3>
+        <button id="token-bars-close-btn" type="button" class="btn btn-ghost">Fechar</button>
+      </div>
+      <form id="token-bars-form" class="avatar-form" autocomplete="off">
+        <div class="board-form-row">
+          <label class="field">
+            <span style="color:#c95a5a">PV Atual</span>
+            <input id="npc-pv-cur" type="number" step="1" placeholder="0">
+          </label>
+          <label class="field">
+            <span style="color:#c95a5a">PV Máx (0=oculta)</span>
+            <input id="npc-pv-max" type="number" min="0" step="1" placeholder="0">
+          </label>
+        </div>
+        <div class="board-form-row">
+          <label class="field">
+            <span style="color:#5a8ec9">PM Atual</span>
+            <input id="npc-pm-cur" type="number" step="1" placeholder="0">
+          </label>
+          <label class="field">
+            <span style="color:#5a8ec9">PM Máx (0=oculta)</span>
+            <input id="npc-pm-max" type="number" min="0" step="1" placeholder="0">
+          </label>
+        </div>
+        <div class="board-form-row">
+          <label class="field">
+            <span style="color:#c9ab4f">PE Atual</span>
+            <input id="npc-pe-cur" type="number" step="1" placeholder="0">
+          </label>
+          <label class="field">
+            <span style="color:#c9ab4f">PE Máx (0=oculta)</span>
+            <input id="npc-pe-max" type="number" min="0" step="1" placeholder="0">
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="board-context-menu" class="board-context-menu" hidden></div>
   <div id="board-action-menu" class="board-action-menu" hidden></div>
 
@@ -831,6 +875,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261226k"></script>
+  <script type="module" src="app.js?v=20261226r"></script>
 </body>
 </html>

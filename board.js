@@ -259,6 +259,18 @@ export function createBoardController(getContext) {
 
   const ctxMenu = document.getElementById("board-context-menu");
   const actionMenuEl = document.getElementById("board-action-menu");
+  const tokenBarsModal = document.getElementById("token-bars-modal");
+  const tokenBarsTitle = document.getElementById("token-bars-title");
+  const tokenBarsCloseBtn = document.getElementById("token-bars-close-btn");
+  const tokenBarsForm = document.getElementById("token-bars-form");
+  const npcPvCurInput = document.getElementById("npc-pv-cur");
+  const npcPvMaxInput = document.getElementById("npc-pv-max");
+  const npcPmCurInput = document.getElementById("npc-pm-cur");
+  const npcPmMaxInput = document.getElementById("npc-pm-max");
+  const npcPeCurInput = document.getElementById("npc-pe-cur");
+  const npcPeMaxInput = document.getElementById("npc-pe-max");
+  let editingBarsTokenId = null;
+  const npcBarHitboxes = [];
 
   const ctx = canvas.getContext("2d");
   const imageCache = new Map();
@@ -352,6 +364,12 @@ export function createBoardController(getContext) {
   let playerMoveCombo = false;
   let lastPaTurnSig = "";
   let autoEndTurnTimer = null;
+
+  let pathModeTokenId = null;
+  let pathWaypoints = [];
+  let pathPreview = [];
+  let pathHoverCell = null;
+  const tokenWalkAnims = new Map();
 
   const FOG_EXPLORED_KEY = "mesarpg_fog_explored_v1";
   let fogExploredAll = {};
@@ -681,9 +699,105 @@ export function createBoardController(getContext) {
     return Math.max(ELEV_MIN, Math.min(ELEV_MAX, n));
   }
 
+  function getTokenSizeTiles(token) {
+    const n = Math.round(Number(token?.sizeTiles));
+    if (n >= 1 && n <= 4) return n;
+    return 1;
+  }
+
+  function getTokenFootprintCells(token, map) {
+    const q = Number(token?.q) || 0;
+    const r = Number(token?.r) || 0;
+    const size = getTokenSizeTiles(token);
+    if (size <= 1) return [{ q, r }];
+    const out = [];
+    if (isSquareGrid(map)) {
+      for (let dq = 0; dq < size; dq++) {
+        for (let dr = 0; dr < size; dr++) {
+          out.push({ q: q + dq, r: r + dr });
+        }
+      }
+      return out;
+    }
+    const { cells } = getMapCells(map);
+    const origin = { q, r };
+    const radius = Math.max(1, size - 1);
+    for (const c of cells) {
+      if (cellDistance(origin, c, map) <= radius) out.push(c);
+    }
+    return out.length > 0 ? out : [{ q, r }];
+  }
+
+  function getTokenAnchorWorld(token, map) {
+    if (!map) return { x: 0, y: 0 };
+    const anim = token && token.id ? tokenWalkAnims.get(token.id) : null;
+    if (anim && Array.isArray(anim.path) && anim.path.length >= 2) {
+      const elapsed = performance.now() - anim.startedAt;
+      const totalSegs = anim.path.length - 1;
+      const posF = Math.max(0, Math.min(totalSegs, elapsed / anim.stepMs));
+      const segIdx = Math.min(totalSegs - 1, Math.floor(posF));
+      const frac = posF - segIdx;
+      const pA = cellToPlane(anim.path[segIdx].q, anim.path[segIdx].r, map);
+      const pB = cellToPlane(anim.path[segIdx + 1].q, anim.path[segIdx + 1].r, map);
+      const ix = pA.x + (pB.x - pA.x) * frac;
+      const iy = pA.y + (pB.y - pA.y) * frac;
+      if (posF >= totalSegs) {
+        tokenWalkAnims.delete(token.id);
+      }
+      return planeToWorld(ix, iy, map);
+    }
+    const foot = getTokenFootprintCells(token, map);
+    let sx = 0;
+    let sy = 0;
+    for (const c of foot) {
+      const p = cellToPlane(c.q, c.r, map);
+      sx += p.x;
+      sy += p.y;
+    }
+    const cx = foot.length > 0 ? sx / foot.length : 0;
+    const cy = foot.length > 0 ? sy / foot.length : 0;
+    return planeToWorld(cx, cy, map);
+  }
+
+  function getTokenRadius(token, map) {
+    const size = getTokenSizeTiles(token);
+    if (size <= 1) return HEX_SIZE * 0.72;
+    if (isSquareGrid(map)) {
+      return (size * SQUARE_SIZE) * 0.45;
+    }
+    return HEX_SIZE * (0.72 + (size - 1) * 1.35);
+  }
+
+  function getNpcBars(token) {
+    const b = token?.bars && typeof token.bars === "object" ? token.bars : {};
+    return {
+      pvCur: Number.isFinite(Number(b.pvCur)) ? Number(b.pvCur) : 0,
+      pvMax: Math.max(0, Number.isFinite(Number(b.pvMax)) ? Number(b.pvMax) : 0),
+      pmCur: Number.isFinite(Number(b.pmCur)) ? Number(b.pmCur) : 0,
+      pmMax: Math.max(0, Number.isFinite(Number(b.pmMax)) ? Number(b.pmMax) : 0),
+      peCur: Number.isFinite(Number(b.peCur)) ? Number(b.peCur) : 0,
+      peMax: Math.max(0, Number.isFinite(Number(b.peMax)) ? Number(b.peMax) : 0)
+    };
+  }
+
+  function openTokenBarsModal(token) {
+    if (!token || !tokenBarsModal || token.kind !== "npc") return;
+    editingBarsTokenId = token.id;
+    const bars = getNpcBars(token);
+    tokenBarsTitle.textContent = `Barras — ${token.name || "NPC"}`;
+    npcPvCurInput.value = String(bars.pvCur);
+    npcPvMaxInput.value = String(bars.pvMax);
+    npcPmCurInput.value = String(bars.pmCur);
+    npcPmMaxInput.value = String(bars.pmMax);
+    npcPeCurInput.value = String(bars.peCur);
+    npcPeMaxInput.value = String(bars.peMax);
+    tokenBarsModal.hidden = false;
+    npcPvCurInput.focus();
+  }
+
   function getTokenScale(token) {
-    const s = Number(token?.scale);
-    if (s === 0.5 || s === 1.5) return s;
+    const sz = getTokenSizeTiles(token);
+    if (sz > 1) return sz === 2 ? 1.85 : sz === 3 ? 2.7 : 3.55;
     return 1;
   }
 
@@ -1022,14 +1136,13 @@ export function createBoardController(getContext) {
 
   function findTokenAtWorld(wx, wy, orientation, map) {
     const list = getVisibleMapTokens();
-    const radius = HEX_SIZE * 0.82;
     const isIso = isIsoMode(map);
-    const yLift = isIso ? radius * 0.45 : 0;
     for (let i = list.length - 1; i >= 0; i--) {
       const t = list[i];
       const elev = isIso ? clampElevation(t.elevation) : 0;
-      const pPos = cellToPlane(Number(t.q) || 0, Number(t.r) || 0, map);
-      const wPos = planeToWorld(pPos.x, pPos.y, map);
+      const wPos = getTokenAnchorWorld(t, map);
+      const radius = getTokenRadius(t, map) * 1.05;
+      const yLift = isIso ? radius * 0.65 : 0;
       const dist = Math.hypot(wx - wPos.x, wy - (wPos.y - yLift - elev * ELEV_STEP_PX));
       if (dist <= radius) return t;
     }
@@ -1494,21 +1607,22 @@ export function createBoardController(getContext) {
     const alpha = hiddenForPlayers && isGm
       ? Math.min(alphaOverride, token.kind === "info" ? 0.38 : 0.5)
       : alphaOverride;
+    const curMapForSize = getActiveMap();
+    const radius = getTokenRadius(token, curMapForSize);
     const baseRadius = HEX_SIZE * 0.72;
-    const tokenScale = getTokenScale(token);
-    const radius = baseRadius * tokenScale;
     const borderColor = isValidHexColor(token.color) ? token.color : "#b87a4e";
     const elev = isIso ? clampElevation(token.elevation) : 0;
-    const effTilt = isIso ? getEffectiveCamAngles(getActiveMap()).tilt : 1;
+    const effTilt = isIso ? getEffectiveCamAngles(curMapForSize).tilt : 1;
     const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
-    const drawY = isIso ? y - baseRadius * 0.45 * elevProj - elev * ELEV_STEP_PX * elevProj : y;
+    const yLiftIso = radius * 0.72 * elevProj;
+    const drawY = isIso ? y - yLiftIso - elev * ELEV_STEP_PX * elevProj : y;
 
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    if (isIso && token.kind !== "info") {
-      const heightRatio = Math.max(0, Math.min(1, Math.max(0, elev) / ELEV_MAX));
-      const shadowScale = elev > 0 ? Math.max(0.2, 1 - heightRatio * 0.8) : 1;
+    if (isIso && token.kind !== "info" && elev > 0) {
+      const heightRatio = Math.max(0, Math.min(1, elev / ELEV_MAX));
+      const shadowScale = Math.max(0.2, 1 - heightRatio * 0.8);
       const shadowYScale = Math.max(0.18, effTilt / ISO_Y_SCALE);
 
       ctx.beginPath();
@@ -1516,7 +1630,7 @@ export function createBoardController(getContext) {
       ctx.fillStyle = "#000000";
       ctx.fill();
 
-      if (elev > 0 && elevProj > 0.05) {
+      if (elevProj > 0.05) {
         ctx.save();
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
@@ -1546,10 +1660,11 @@ export function createBoardController(getContext) {
     } else {
       const img = loadImage(token.imageUrl);
       if (img) {
-        const ratio = Math.min((radius * 2.15) / img.width, (radius * 2.15) / img.height);
+        const ratio = Math.min((radius * 2) / img.width, (radius * 2) / img.height);
         const dw = img.width * ratio;
         const dh = img.height * ratio;
-        ctx.drawImage(img, x - dw / 2, drawY - dh / 2, dw, dh);
+        const imgY = isIso ? (y + baseRadius * 0.25 - elev * ELEV_STEP_PX * elevProj) - dh : y - dh / 2;
+        ctx.drawImage(img, x - dw / 2, imgY, dw, dh);
       } else {
         traceTokenShape(token.kind, x, drawY, radius);
         ctx.fillStyle = "#191614";
@@ -1578,7 +1693,10 @@ export function createBoardController(getContext) {
       }
 
       const activeCombat = getActiveCombat();
+      const npcBars = token.kind === "npc" ? getNpcBars(token) : null;
+      const isPvZero = Boolean(npcBars && npcBars.pvMax > 0 && npcBars.pvCur <= 0);
       const isMarkedDown =
+        isPvZero ||
         Boolean(activeCombat && activeCombat.skipped && activeCombat.skipped[token.id]) ||
         (Array.isArray(token.statuses) && token.statuses.includes("down"));
       if (isMarkedDown) {
@@ -1673,6 +1791,45 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
+    // Barras compactas de PV / PM / PE acima de tokens NPC
+    let barsExtraY = 0;
+    if (token.kind === "npc") {
+      const b = getNpcBars(token);
+      const activeBars = [];
+      if (b.pvMax > 0) activeBars.push({ cur: b.pvCur, max: b.pvMax, color: "#c95a5a" });
+      if (b.pmMax > 0) activeBars.push({ cur: b.pmCur, max: b.pmMax, color: "#5a8ec9" });
+      if (b.peMax > 0) activeBars.push({ cur: b.peCur, max: b.peMax, color: "#c9ab4f" });
+
+      if (activeBars.length > 0) {
+        const bw = Math.max(46, Math.min(88, radius * 1.8));
+        const bh = 5;
+        const gap = 2;
+        const totalH = activeBars.length * bh + (activeBars.length - 1) * gap;
+        const bx = x - bw / 2;
+        const by = drawY - radius - (badgeItems.length > 0 ? 22 : 6) - totalH;
+
+        ctx.save();
+        activeBars.forEach((bar, idx) => {
+          const yRow = by + idx * (bh + gap);
+          const pct = Math.max(0, Math.min(1, bar.max > 0 ? bar.cur / bar.max : 0));
+          ctx.fillStyle = "rgba(10, 8, 6, 0.9)";
+          ctx.fillRect(bx - 1, yRow - 1, bw + 2, bh + 2);
+          ctx.fillStyle = bar.color;
+          ctx.fillRect(bx, yRow, bw * pct, bh);
+        });
+        ctx.restore();
+
+        npcBarHitboxes.push({
+          tokenId: token.id,
+          x1: bx - 3,
+          y1: by - 3,
+          x2: bx + bw + 3,
+          y2: by + totalH + 3
+        });
+        barsExtraY = totalH + 4;
+      }
+    }
+
     const activeTurnCombat = getActiveCombat();
     const isActiveTurnTok = Boolean(activeTurnCombat && activeTurnCombat.order[activeTurnCombat.turnIndex] === token.id);
     if (isActiveTurnTok && token.kind !== "info") {
@@ -1681,7 +1838,7 @@ export function createBoardController(getContext) {
       ctx.save();
       ctx.font = "800 11px ui-monospace, monospace";
       const tw = ctx.measureText(paLabel).width + 10;
-      const py = drawY - radius - (badgeItems.length > 0 ? 37 : 21);
+      const py = drawY - radius - (badgeItems.length > 0 ? 37 : 21) - barsExtraY;
       ctx.fillStyle = "rgba(18, 15, 13, 0.94)";
       ctx.fillRect(x - tw / 2, py, tw, 17);
       ctx.strokeStyle = paNum > 0 ? "#f0be96" : "#c94b4b";
@@ -1695,7 +1852,7 @@ export function createBoardController(getContext) {
     }
 
     if (hoveredTokenId === token.id && !draggingToken) {
-      const offsetY = (badgeItems.length > 0 ? 22 : 6) + (isActiveTurnTok && token.kind !== "info" ? 20 : 0);
+      const offsetY = (badgeItems.length > 0 ? 22 : 6) + barsExtraY + (isActiveTurnTok && token.kind !== "info" ? 20 : 0);
       ctx.save();
       ctx.font = "600 12px system-ui, sans-serif";
       const label = String(token.name || "Token");
@@ -1896,6 +2053,21 @@ export function createBoardController(getContext) {
       }
     }
 
+    // Destaque do(s) tile(s) ocupado(s) pelo token selecionado
+    if (selectedTokenId && tokens[selectedTokenId] && tokens[selectedTokenId].mapId === map.id && tokens[selectedTokenId].onMap !== false) {
+      const selTok = { id: selectedTokenId, ...tokens[selectedTokenId] };
+      const foot = getTokenFootprintCells(selTok, map);
+      ctx.fillStyle = "rgba(240, 190, 150, 0.2)";
+      ctx.strokeStyle = "#f0be96";
+      ctx.lineWidth = 2;
+      for (const c of foot) {
+        const pos = cellToPlane(c.q, c.r, map);
+        traceCellPath(pos.x, pos.y, 0.5, map);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     if (playerMoveTokenId && playerMoveReachable.size > 0) {
       ctx.fillStyle = "rgba(72, 148, 240, 0.34)";
       ctx.strokeStyle = "rgba(140, 196, 255, 0.85)";
@@ -1927,6 +2099,19 @@ export function createBoardController(getContext) {
       }
     }
 
+    if (draggingToken && dragTargetHex) {
+      const destFoot = getTokenFootprintCells({ ...draggingToken, q: dragTargetHex.q, r: dragTargetHex.r }, map);
+      ctx.fillStyle = "rgba(240, 190, 150, 0.28)";
+      ctx.strokeStyle = "#f0be96";
+      ctx.lineWidth = 2;
+      for (const c of destFoot) {
+        const pos = cellToPlane(c.q, c.r, map);
+        traceCellPath(pos.x, pos.y, 0.5, map);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     if (draggingToken && dragTargetHex && dragTrail.length > 0) {
       ctx.fillStyle = "rgba(184, 122, 78, 0.18)";
       for (const step of dragTrail) {
@@ -1948,14 +2133,12 @@ export function createBoardController(getContext) {
 
     ctx.restore();
 
+    npcBarHitboxes.length = 0;
     const list = getVisibleMapTokens()
-      .map((token) => {
-        const pPos = cellToPlane(Number(token.q) || 0, Number(token.r) || 0, map);
-        return {
-          token,
-          wPos: planeToWorld(pPos.x, pPos.y, map)
-        };
-      })
+      .map((token) => ({
+        token,
+        wPos: getTokenAnchorWorld(token, map)
+      }))
       .sort((a, b) => a.wPos.y - b.wPos.y);
 
     // Marcadores de emoji das áreas persistentes (abaixo do fog)
@@ -2116,6 +2299,64 @@ export function createBoardController(getContext) {
       ctx.textBaseline = "middle";
       ctx.fillText(distLabel, destPos.x, ly + 10);
       ctx.restore();
+    }
+
+    // Linha de caminho animada (sempre contorna paredes) + custo de PA
+    if (pathModeTokenId && pathPreview.length > 1) {
+      const { isGm } = getContext();
+      const combat = getActiveCombat(map);
+      const steps = pathPreview.length - 1;
+      const paCost = computePaForPath(steps, map);
+      const availPa = combat ? getMyTurnPa(combat) : 3;
+      const overPa = !isGm && Boolean(combat) && paCost > availPa;
+      const lineColor = overPa ? "#ff6b6b" : "#8cc4ff";
+
+      ctx.save();
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 4]);
+      ctx.beginPath();
+      pathPreview.forEach((step, idx) => {
+        const pPos = cellToPlane(step.q, step.r, map);
+        const wPos = planeToWorld(pPos.x, pPos.y, map);
+        if (idx === 0) ctx.moveTo(wPos.x, wPos.y);
+        else ctx.lineTo(wPos.x, wPos.y);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (const wp of pathWaypoints) {
+        const wpP = cellToPlane(wp.q, wp.r, map);
+        const wpW = planeToWorld(wpP.x, wpP.y, map);
+        ctx.fillStyle = "#f0be96";
+        ctx.beginPath();
+        ctx.arc(wpW.x, wpW.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const end = pathPreview[pathPreview.length - 1];
+      const ePlane = cellToPlane(end.q, end.r, map);
+      const ePos = planeToWorld(ePlane.x, ePlane.y, map);
+      ctx.fillStyle = lineColor;
+      ctx.beginPath();
+      ctx.arc(ePos.x, ePos.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      const distLabel = `${steps} · ${formatDistance(steps, map)} · ${paCost} PA`;
+      ctx.font = "800 11px ui-monospace, monospace";
+      const tw = ctx.measureText(distLabel).width + 12;
+      const ly = ePos.y - (isIso ? 28 : 24);
+      ctx.fillStyle = "rgba(18, 15, 13, 0.96)";
+      ctx.fillRect(ePos.x - tw / 2, ly, tw, 19);
+      ctx.fillStyle = lineColor;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(distLabel, ePos.x, ly + 9.5);
+      ctx.restore();
+    }
+
+    if (tokenWalkAnims.size > 0) {
+      scheduleRender();
     }
 
     // Desenhar linhas de parede de LoS (visíveis para o GM)
@@ -2545,7 +2786,58 @@ export function createBoardController(getContext) {
   function clearPlayerMoveMode() {
     playerMoveTokenId = null;
     playerMoveReachable = new Set();
+    pathModeTokenId = null;
+    pathWaypoints = [];
+    pathPreview = [];
+    pathHoverCell = null;
     scheduleRender();
+  }
+
+  function startTokenWalk(tokenId, path) {
+    if (!tokenId || !Array.isArray(path) || path.length < 2) return;
+    tokenWalkAnims.set(tokenId, {
+      path: path.map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0 })),
+      startedAt: performance.now(),
+      stepMs: 110
+    });
+    scheduleRender();
+  }
+
+  function computePaForPath(steps, map) {
+    if (steps <= 0) return 0;
+    const { getMyMov } = getContext();
+    const baseMov = typeof getMyMov === "function" ? Math.max(0.5, Number(getMyMov()) || 4) : 4;
+    const distPer = Math.max(0.01, Number(map?.distPerHex) || 1);
+    let rem = steps;
+    let usedPa = 0;
+    let combo = playerMoveCombo;
+    while (rem > 0 && usedPa < 12) {
+      const cap = Math.max(1, Math.floor((combo ? baseMov * 1.5 : baseMov) / distPer));
+      rem -= cap;
+      usedPa += 1;
+      combo = true;
+    }
+    return usedPa;
+  }
+
+  function rebuildPathPreview(hoverCell, map) {
+    pathPreview = [];
+    if (!pathModeTokenId || !tokens[pathModeTokenId] || !map || !hoverCell) return;
+    const tok = tokens[pathModeTokenId];
+    const { cellSet } = getMapCells(map);
+    const points = [
+      { q: Number(tok.q) || 0, r: Number(tok.r) || 0 },
+      ...pathWaypoints,
+      hoverCell
+    ];
+    const full = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const seg = findCellPath(points[i], points[i + 1], cellSet, map);
+      if (!seg || seg.length === 0) break;
+      if (i === 0) full.push(...seg);
+      else full.push(...seg.slice(1));
+    }
+    pathPreview = full;
   }
 
   function getMyTurnPa(combat) {
@@ -2579,11 +2871,13 @@ export function createBoardController(getContext) {
     return out;
   }
 
-  function spendPlayerActionPoint(map) {
+  function spendPlayerActionPoint(map, amount = 1) {
     const combat = getActiveCombat(map);
     if (!combat) return;
-    const nextPa = Math.max(0, getMyTurnPa(combat) - 1);
+    const cost = Math.max(1, Math.round(Number(amount) || 1));
+    const nextPa = Math.max(0, getMyTurnPa(combat) - cost);
     playerPaRemaining = nextPa;
+    if (maps[map.id]?.combat) maps[map.id].combat.pa = nextPa;
     saveCombatState(map.id, {
       active: true,
       round: combat.round,
@@ -2644,6 +2938,10 @@ export function createBoardController(getContext) {
         return;
       }
       playerMoveTokenId = token.id;
+      pathModeTokenId = token.id;
+      pathWaypoints = [];
+      pathPreview = [];
+      pathHoverCell = null;
       playerMoveReachable = computeReachableCells(token, map, maxSteps);
       clearRangePreview();
       scheduleRender();
@@ -3032,30 +3330,43 @@ export function createBoardController(getContext) {
       ctxMenu.appendChild(visRow);
     }
 
+    if (isGm && token.kind === "npc") {
+      const barsBtn = document.createElement("button");
+      barsBtn.type = "button";
+      barsBtn.className = "ctx-item";
+      barsBtn.textContent = "Barras (PV/PM/PE)";
+      barsBtn.addEventListener("click", () => {
+        closeContextMenu();
+        openTokenBarsModal(token);
+      });
+      ctxMenu.appendChild(barsBtn);
+    }
+
     const sizeLabel = document.createElement("div");
     sizeLabel.className = "ctx-subtitle";
-    sizeLabel.textContent = "Tamanho";
+    sizeLabel.textContent = "Tamanho (tiles)";
     ctxMenu.appendChild(sizeLabel);
 
     const sizeRow = document.createElement("div");
     sizeRow.className = "ctx-size-row";
-    const curScale = getTokenScale(token);
+    const curSize = getTokenSizeTiles(token);
     for (const [val, label] of [
-      [0.5, "-50%"],
-      [1, "Normal"],
-      [1.5, "+50%"]
+      [1, "1×1"],
+      [2, "2×2"],
+      [3, "3×3"],
+      [4, "4×4"]
     ]) {
       const szBtn = document.createElement("button");
       szBtn.type = "button";
-      szBtn.className = curScale === val ? "ctx-size-btn is-active" : "ctx-size-btn";
+      szBtn.className = curSize === val ? "ctx-size-btn is-active" : "ctx-size-btn";
       szBtn.textContent = label;
       szBtn.addEventListener("click", () => {
-        token.scale = val;
-        if (tokens[token.id]) tokens[token.id].scale = val;
+        token.sizeTiles = val;
+        if (tokens[token.id]) tokens[token.id].sizeTiles = val;
         for (const el of sizeRow.querySelectorAll(".ctx-size-btn")) el.classList.remove("is-active");
         szBtn.classList.add("is-active");
         render();
-        saveTokenPatch(token.id, { scale: val });
+        saveTokenPatch(token.id, { sizeTiles: val });
       });
       sizeRow.appendChild(szBtn);
     }
@@ -4211,6 +4522,61 @@ export function createBoardController(getContext) {
       const { isGm } = getContext();
       const combat = getActiveCombat(map);
 
+      if (event.button === 0 && isGm && npcBarHitboxes.length > 0) {
+        for (let i = npcBarHitboxes.length - 1; i >= 0; i--) {
+          const hb = npcBarHitboxes[i];
+          if (world.x >= hb.x1 && world.x <= hb.x2 && world.y >= hb.y1 && world.y <= hb.y2) {
+            const t = tokens[hb.tokenId];
+            if (t) {
+              openTokenBarsModal({ id: hb.tokenId, ...t });
+              return;
+            }
+          }
+        }
+      }
+
+      if (event.button === 0 && pathModeTokenId && tokens[pathModeTokenId] && !isEditingTiles && !isRulerMode && !isAoeMode && !isFogPaintMode && !isLosWallMode && !isCameraMode) {
+        const plane = worldToPlane(world.x, world.y, map);
+        const cell = planeToCell(plane.x, plane.y, map);
+        const key = `${cell.q},${cell.r}`;
+        const { cellSet } = getMapCells(map);
+
+        if ((event.shiftKey || event.ctrlKey) && cellSet.has(key) && !isCellBlocked(map, cell.q, cell.r)) {
+          pathWaypoints.push({ q: cell.q, r: cell.r });
+          rebuildPathPreview(cell, map);
+          scheduleRender();
+          return;
+        }
+
+        const movingId = pathModeTokenId;
+        const movingTok = tokens[movingId];
+        if (cellSet.has(key) && !isCellBlocked(map, cell.q, cell.r) && !isHexOccupied(map.id, cell.q, cell.r, movingId)) {
+          rebuildPathPreview(cell, map);
+          if (pathPreview.length > 1) {
+            const steps = pathPreview.length - 1;
+            const paCost = computePaForPath(steps, map);
+            const enforcePa = !isGm && Boolean(combat);
+            const availPa = combat ? getMyTurnPa(combat) : 3;
+            if (!enforcePa || paCost <= availPa) {
+              const walkPath = [...pathPreview];
+              startTokenWalk(movingId, walkPath);
+              movingTok.q = cell.q;
+              movingTok.r = cell.r;
+              saveTokenPatch(movingId, { q: cell.q, r: cell.r });
+              clearPlayerMoveMode();
+              if (enforcePa) {
+                playerMoveCombo = true;
+                spendPlayerActionPoint(map, paCost);
+              }
+              render();
+              return;
+            }
+          }
+        }
+        clearPlayerMoveMode();
+        if (!isGm && combat) return;
+      }
+
       // Se jogador estiver no modo Move (tiles azuis), clicar em um tile azul move o token e gasta 1 PA
       if (event.button === 0 && !isGm && playerMoveTokenId && combat) {
         const plane = worldToPlane(world.x, world.y, map);
@@ -4296,6 +4662,16 @@ export function createBoardController(getContext) {
       syncModeBanner();
       scheduleRender();
       return;
+    }
+
+    if (pathModeTokenId && tokens[pathModeTokenId] && !isPanning && !draggingToken && !isCameraMode) {
+      const plane = worldToPlane(world.x, world.y, map);
+      const cell = planeToCell(plane.x, plane.y, map);
+      if (!pathHoverCell || pathHoverCell.q !== cell.q || pathHoverCell.r !== cell.r) {
+        pathHoverCell = cell;
+        rebuildPathPreview(cell, map);
+        scheduleRender();
+      }
     }
 
     if (isPaintingFog && draftFogTiles) {
@@ -4504,9 +4880,20 @@ export function createBoardController(getContext) {
         !isCellBlocked(map, dragTargetHex.q, dragTargetHex.r) &&
         !isHexOccupied(map.id, dragTargetHex.q, dragTargetHex.r, draggingToken.id)
       ) {
+        if (dragTrail.length > 1) startTokenWalk(draggingToken.id, dragTrail);
         saveTokenPatch(draggingToken.id, { q: dragTargetHex.q, r: dragTargetHex.r });
       } else if (!dragMoved && draggingToken.kind === "info") {
         openInfoNoteModal(draggingToken);
+      } else if (!dragMoved && canMoveToken(draggingToken)) {
+        if (pathModeTokenId === draggingToken.id) {
+          clearPlayerMoveMode();
+        } else {
+          pathModeTokenId = draggingToken.id;
+          pathWaypoints = [];
+          pathPreview = [];
+          pathHoverCell = null;
+          scheduleRender();
+        }
       }
     }
     draggingToken = null;
@@ -4561,6 +4948,10 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("contextmenu", (event) => {
     event.preventDefault();
+    if (pathModeTokenId) {
+      clearPlayerMoveMode();
+      return;
+    }
     if (isCameraMode || (isAoeMode && isAoePinMode) || isFogPaintMode || isLosWallMode) return;
     const map = getActiveMap();
     if (!map) return;
@@ -4704,6 +5095,46 @@ export function createBoardController(getContext) {
       });
     }
     return list.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  }
+
+  if (tokenBarsCloseBtn) {
+    tokenBarsCloseBtn.addEventListener("click", () => {
+      tokenBarsModal.hidden = true;
+    });
+  }
+  if (tokenBarsModal) {
+    tokenBarsModal.addEventListener("click", (event) => {
+      if (event.target === tokenBarsModal) tokenBarsModal.hidden = true;
+    });
+  }
+  if (tokenBarsForm) {
+    tokenBarsForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!editingBarsTokenId || !tokens[editingBarsTokenId]) {
+        tokenBarsModal.hidden = true;
+        return;
+      }
+      const clampCur = (cur, max) => {
+        const c = Math.round(Number(cur) || 0);
+        const m = Math.max(0, Math.round(Number(max) || 0));
+        return m > 0 ? Math.min(c, m) : c;
+      };
+      const pvMax = Math.max(0, Math.round(Number(npcPvMaxInput.value) || 0));
+      const pmMax = Math.max(0, Math.round(Number(npcPmMaxInput.value) || 0));
+      const peMax = Math.max(0, Math.round(Number(npcPeMaxInput.value) || 0));
+      const bars = {
+        pvCur: clampCur(npcPvCurInput.value, pvMax),
+        pvMax,
+        pmCur: clampCur(npcPmCurInput.value, pmMax),
+        pmMax,
+        peCur: clampCur(npcPeCurInput.value, peMax),
+        peMax
+      };
+      tokens[editingBarsTokenId].bars = bars;
+      saveTokenPatch(editingBarsTokenId, { bars });
+      tokenBarsModal.hidden = true;
+      render();
+    });
   }
 
   return {
