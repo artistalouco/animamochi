@@ -17,11 +17,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261227w";
-import { createWhispersController } from "./whispers.js?v=20261227w";
-import { createLogsController } from "./logs.js?v=20261227w";
-import { createSfx } from "./sfx.js?v=20261227w";
-import { createSheetsController } from "./sheets.js?v=20261227w";
+import { createBoardController } from "./board.js?v=20261227x";
+import { createWhispersController } from "./whispers.js?v=20261227x";
+import { createLogsController } from "./logs.js?v=20261227x";
+import { createSfx } from "./sfx.js?v=20261227x";
+import { createSheetsController } from "./sheets.js?v=20261227x";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -305,6 +305,7 @@ const sheetsController = createSheetsController(() => ({
   isGm: Boolean(currentSession?.isGm),
   authorId: currentSession?.authorId || "",
   authorName: currentSession?.name || "Jogador",
+  users: roomUsersList,
   onSheetSync: (sheetId, sheetData, stats, isInitialLoad) => {
     if (boardController && typeof boardController.syncTokenFromSheet === "function") {
       boardController.syncTokenFromSheet(sheetId, sheetData, stats, isInitialLoad);
@@ -313,6 +314,7 @@ const sheetsController = createSheetsController(() => ({
       currentSession &&
       sheetData &&
       sheetData.type === "player" &&
+      sheetData.isMain === true &&
       sheetData.ownerId === currentSession.authorId &&
       stats
     ) {
@@ -2546,17 +2548,28 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
     } catch {}
   }
 
-  if (database && isGm) {
+  if (database) {
     try {
       const snapshot = await get(ref(database, `rooms/${roomKey}/users`));
       const existing = snapshot.val() || {};
-      const otherGm = Object.entries(existing).find(
-        ([id, user]) => id !== authorId && user && user.isGm === true
+      const normName = name.trim().toLowerCase();
+      const dupName = Object.entries(existing).find(
+        ([id, user]) => id !== authorId && user && String(user.name || "").trim().toLowerCase() === normName
       );
-      if (otherGm) {
-        setupError.textContent = `Já existe um Mestre (GM) nesta sala (${otherGm[1].name || "outro jogador"}).`;
+      if (dupName) {
+        setupError.textContent = `Já existe alguém nesta sala com o nome "${dupName[1].name || name}". Escolha outro nome.`;
         setupError.hidden = false;
         return;
+      }
+      if (isGm) {
+        const otherGm = Object.entries(existing).find(
+          ([id, user]) => id !== authorId && user && user.isGm === true
+        );
+        if (otherGm) {
+          setupError.textContent = `Já existe um Mestre (GM) nesta sala (${otherGm[1].name || "outro jogador"}).`;
+          setupError.hidden = false;
+          return;
+        }
       }
     } catch {}
   }
@@ -2648,6 +2661,7 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
     roomUsersList = list;
     renderUsers(list);
     boardController.refreshUsers();
+    sheetsController.refresh();
   });
 
   boardController.connect();

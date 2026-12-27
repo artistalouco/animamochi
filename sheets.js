@@ -460,6 +460,8 @@ export function createSheetsController(getContext) {
   const nameInputEl = document.getElementById("sheet-name-input");
   const typeSelectEl = document.getElementById("sheet-type-select");
   const folderSelectEl = document.getElementById("sheet-folder-select");
+  const ownerSelectEl = document.getElementById("sheet-owner-select");
+  const mainBtnEl = document.getElementById("sheet-main-btn");
   const visBtnEl = document.getElementById("sheet-vis-btn");
   const deleteBtnEl = document.getElementById("sheet-delete-btn");
   const statusEl = document.getElementById("sheet-save-status");
@@ -574,9 +576,12 @@ export function createSheetsController(getContext) {
     if (!item) return false;
     const { isGm, authorId } = getContext();
     if (isGm) return true;
+    const isOwner = Boolean(item.ownerId && item.ownerId === authorId);
+    // O dono sempre vê a própria ficha de jogador (mesmo se ele a ocultou de outros jogadores)
+    if (isOwner && item.type === "player") return true;
     if (item.hidden) return false;
     if (isFolderHiddenById(item.folderId)) return false;
-    if (item.ownerId && item.ownerId === authorId) return true;
+    if (isOwner) return true;
     return true;
   }
 
@@ -629,9 +634,53 @@ export function createSheetsController(getContext) {
     if (folderSelectEl) folderSelectEl.disabled = !editable;
 
     if (visBtnEl) {
-      visBtnEl.hidden = !isGm;
+      visBtnEl.hidden = !editable;
       visBtnEl.textContent = item.hidden ? "🙈 Oculta" : "👁 Visível";
       visBtnEl.classList.toggle("is-active", Boolean(item.hidden));
+      visBtnEl.title = item.hidden
+        ? "Ficha oculta para outros jogadores — clique para tornar visível"
+        : "Ficha visível para outros jogadores — clique para ocultar";
+    }
+
+    if (mainBtnEl) {
+      const canToggleMain = editable && item.type === "player" && Boolean(item.ownerId);
+      mainBtnEl.hidden = !canToggleMain;
+      const isMain = item.isMain === true;
+      mainBtnEl.textContent = isMain ? "★ Main" : "☆ Sub";
+      mainBtnEl.classList.toggle("is-active", isMain);
+      mainBtnEl.title = isMain
+        ? "Ficha principal: espelha PV/PM/PE/DC no perfil e gera token Player"
+        : "Ficha secundária (ex.: pet/companheiro): não altera o perfil e gera token estilo NPC";
+    }
+
+    if (ownerSelectEl) {
+      ownerSelectEl.hidden = !isGm;
+      if (isGm) {
+        const { users = [] } = getContext();
+        ownerSelectEl.innerHTML = "";
+        const noneOpt = document.createElement("option");
+        noneOpt.value = "";
+        noneOpt.textContent = "Sem dono";
+        ownerSelectEl.appendChild(noneOpt);
+        let foundCur = !item.ownerId;
+        for (const u of users) {
+          if (!u || !u.id) continue;
+          const opt = document.createElement("option");
+          opt.value = u.id;
+          opt.textContent = u.isGm ? `${u.name || "GM"} (GM)` : (u.name || "Jogador");
+          opt.dataset.name = u.name || "Jogador";
+          ownerSelectEl.appendChild(opt);
+          if (u.id === item.ownerId) foundCur = true;
+        }
+        if (item.ownerId && !foundCur) {
+          const oldOpt = document.createElement("option");
+          oldOpt.value = item.ownerId;
+          oldOpt.textContent = item.ownerName || "Jogador (offline)";
+          oldOpt.dataset.name = item.ownerName || "Jogador";
+          ownerSelectEl.appendChild(oldOpt);
+        }
+        ownerSelectEl.value = item.ownerId || "";
+      }
     }
 
     if (deleteBtnEl) {
@@ -640,6 +689,7 @@ export function createSheetsController(getContext) {
 
     if (metaEl) {
       const tInfo = SHEET_TYPES[item.type] || SHEET_TYPES.player;
+      metaEl.hidden = isGm;
       metaEl.textContent = `${tInfo.name} · Dono: ${item.ownerName || "—"}`;
     }
 
@@ -1612,18 +1662,26 @@ export function createSheetsController(getContext) {
           badge.textContent = tInfo.label;
           row.appendChild(badge);
 
+          if (item.type === "player" && item.isMain) {
+            const star = document.createElement("span");
+            star.className = "sheets-main-star";
+            star.textContent = "★";
+            star.title = "Ficha Principal (Main)";
+            row.appendChild(star);
+          }
+
           const nm = document.createElement("span");
           nm.className = "sheets-item-name";
           nm.textContent = item.name || "Nova Ficha";
           row.appendChild(nm);
 
-          if (isGm) {
+          if (canEditSheet(item)) {
             const acts = document.createElement("span");
             acts.className = "sheets-row-actions";
             acts.appendChild(
               makeIconBtn(
                 item.hidden ? "🙈" : "👁",
-                item.hidden ? "Mostrar ficha aos jogadores" : "Ocultar ficha dos jogadores",
+                item.hidden ? "Mostrar ficha aos outros jogadores" : "Ocultar ficha dos outros jogadores",
                 () => toggleSheetHidden(item.id)
               )
             );
@@ -1719,12 +1777,16 @@ export function createSheetsController(getContext) {
     const id = uid("sh");
     const defaultType = isGm ? "npc" : "player";
     const defaultFolder = isGm ? "npcs" : "players";
+    const hasMainAlready = !isGm && Object.values(items).some(
+      (s) => s && s.type === "player" && s.ownerId === authorId && s.isMain === true
+    );
     const entry = {
       name: "Nova Ficha",
       type: defaultType,
       folderId: defaultFolder,
       ownerId: authorId || "",
       ownerName: authorName || "Jogador",
+      isMain: !isGm && !hasMainAlready,
       hidden: false,
       level: 1,
       xp: 0,
@@ -1761,12 +1823,31 @@ export function createSheetsController(getContext) {
   }
 
   function toggleSheetHidden(id) {
-    const { isGm, db } = getContext();
-    if (!isGm || !items[id]) return;
-    const nextHidden = !items[id].hidden;
-    items[id].hidden = nextHidden;
+    const item = items[id];
+    if (!item || !canEditSheet(item)) return;
+    const { db } = getContext();
+    const nextHidden = !item.hidden;
+    item.hidden = nextHidden;
     if (db) update(ref(db, getRoomPath(`items/${id}`)), { hidden: nextHidden, updatedAt: Date.now() }).catch(() => {});
-    emitSheetSync(id, items[id]);
+    emitSheetSync(id, item);
+    renderTree();
+    renderEditor();
+  }
+
+  function setSheetAsMain(id) {
+    const item = items[id];
+    if (!item || !canEditSheet(item) || !item.ownerId || item.type !== "player") return;
+    const { db } = getContext();
+    const ownerId = item.ownerId;
+    for (const [sid, s] of Object.entries(items)) {
+      if (!s || s.ownerId !== ownerId || s.type !== "player") continue;
+      const shouldBeMain = sid === id;
+      if (Boolean(s.isMain) !== shouldBeMain) {
+        s.isMain = shouldBeMain;
+        if (db) update(ref(db, getRoomPath(`items/${sid}`)), { isMain: shouldBeMain, updatedAt: Date.now() }).catch(() => {});
+        emitSheetSync(sid, s);
+      }
+    }
     renderTree();
     renderEditor();
   }
@@ -1833,6 +1914,41 @@ export function createSheetsController(getContext) {
   if (visBtnEl) {
     visBtnEl.addEventListener("click", () => {
       if (selectedId) toggleSheetHidden(selectedId);
+    });
+  }
+  if (mainBtnEl) {
+    mainBtnEl.addEventListener("click", () => {
+      if (selectedId) setSheetAsMain(selectedId);
+    });
+  }
+  if (ownerSelectEl) {
+    ownerSelectEl.addEventListener("change", () => {
+      const { isGm, db } = getContext();
+      const item = selectedId ? items[selectedId] : null;
+      if (!isGm || !item) return;
+      const opt = ownerSelectEl.selectedOptions[0];
+      const nextOwnerId = ownerSelectEl.value || "";
+      const nextOwnerName = nextOwnerId ? (opt?.dataset?.name || opt?.textContent || "Jogador") : "";
+      item.ownerId = nextOwnerId;
+      item.ownerName = nextOwnerName;
+      // Se o novo dono ainda não tiver nenhuma ficha Main e esta for de jogador, já marca como Main
+      if (nextOwnerId && item.type === "player") {
+        const hasOtherMain = Object.entries(items).some(
+          ([sid, s]) => sid !== selectedId && s && s.ownerId === nextOwnerId && s.type === "player" && s.isMain === true
+        );
+        if (!hasOtherMain) item.isMain = true;
+      }
+      if (db) {
+        update(ref(db, getRoomPath(`items/${selectedId}`)), {
+          ownerId: nextOwnerId,
+          ownerName: nextOwnerName,
+          isMain: Boolean(item.isMain),
+          updatedAt: Date.now()
+        }).catch(() => {});
+      }
+      emitSheetSync(selectedId, item);
+      renderTree();
+      renderEditor();
     });
   }
   if (deleteBtnEl) {

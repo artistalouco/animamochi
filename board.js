@@ -6829,9 +6829,9 @@ export function createBoardController(getContext) {
     const { db } = getContext();
     if (isInitialLoad && db && Object.keys(tokens).length === 0) return;
     const tokenId = `sh_${sheetId}`;
-    const isPlayer = sheetData.type === "player";
-    const kind = isPlayer ? "player" : "npc";
-    const defaultColor = isPlayer ? "#5cb874" : sheetData.type === "enemy" ? "#c95a5a" : "#c99a5a";
+    const isPlayerMain = sheetData.type === "player" && sheetData.isMain === true;
+    const kind = isPlayerMain ? "player" : "npc";
+    const defaultColor = isPlayerMain ? "#5cb874" : sheetData.type === "enemy" ? "#c95a5a" : "#c99a5a";
     const name = String(sheetData.name || "Nova Ficha").trim().slice(0, 32) || "Nova Ficha";
     const visible = !sheetData.hidden;
     const pvMax = Math.max(0, Math.round(Number(stats?.pvMax) || 0));
@@ -6846,8 +6846,8 @@ export function createBoardController(getContext) {
         name,
         kind,
         color: defaultColor,
-        folderId: isPlayer ? "players" : "npcs",
-        ownerId: isPlayer ? String(sheetData.ownerId || "") : "",
+        folderId: sheetData.type === "player" ? "players" : "npcs",
+        ownerId: sheetData.type === "player" ? String(sheetData.ownerId || "") : "",
         visible,
         onMap: false,
         mapId: "",
@@ -6862,7 +6862,13 @@ export function createBoardController(getContext) {
         set(ref(db, getBoardPath(`tokens/${tokenId}`)), next).catch(() => {});
       }
     } else {
-      const patch = { name, kind, visible, sheetId };
+      const patch = {
+        name,
+        kind,
+        visible,
+        sheetId,
+        ownerId: sheetData.type === "player" ? String(sheetData.ownerId || "") : (existing.ownerId || "")
+      };
       if (kind === "npc") {
         const curB = getNpcBars(existing);
         const nextBars = {

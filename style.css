@@ -1111,6 +1111,19 @@ code {
   color: #fae1df;
 }
 
+.sheets-main-star {
+  color: #f6cfa8;
+  font-size: 11px;
+  font-weight: 900;
+  flex: 0 0 auto;
+}
+
+#sheet-main-btn.is-active {
+  background: rgba(184, 122, 78, 0.28) !important;
+  border: 1px solid rgba(240, 190, 150, 0.65) !important;
+  color: #ffdcb8 !important;
+}
+
 .sheets-row-actions {
   display: inline-flex;
   align-items: center;

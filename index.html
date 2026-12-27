@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227w">
-  <link rel="stylesheet" href="style.css?v=20261227w">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227x">
+  <link rel="stylesheet" href="style.css?v=20261227x">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -484,8 +484,10 @@
                 <option value="enemy">Inimigo</option>
               </select>
               <select id="sheet-folder-select" aria-label="Pasta da ficha"></select>
+              <select id="sheet-owner-select" aria-label="Dono da ficha" title="Atribuir jogador dono da ficha" hidden></select>
               <span id="sheet-owner-meta" class="sheet-owner-meta"></span>
               <span id="sheet-save-status" class="sheet-save-status">Salvo</span>
+              <button id="sheet-main-btn" type="button" class="btn btn-ghost sheets-mini-btn" title="Definir como ficha principal (espelha no perfil e vira token Player)" hidden>☆ Sub</button>
               <button id="sheet-vis-btn" type="button" class="btn btn-ghost sheets-mini-btn" hidden>👁 Visível</button>
               <button id="sheet-delete-btn" type="button" class="btn btn-ghost sheets-mini-btn sheet-del-btn">Excluir</button>
             </div>
@@ -1186,6 +1188,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261227w"></script>
+  <script type="module" src="app.js?v=20261227x"></script>
 </body>
 </html>
