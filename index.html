@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227al">
-  <link rel="stylesheet" href="style.css?v=20261227al">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227aw">
+  <link rel="stylesheet" href="style.css?v=20261227aw">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -687,11 +687,80 @@
                 </section>
               </div>
             </div>
+
+            <!-- NOVA DIV HORIZONTAL: ROLLS / ATAQUES & HABILIDADES -->
+            <section id="sheet-rolls-section" class="sheet-ctrl-card sheet-rolls-section" aria-label="Rolls, Ataques e Habilidades">
+              <div class="sheet-base-title sheet-base-title-flex">
+                <span>ROLLS / ATAQUES &amp; HABILIDADES</span>
+                <button id="sheet-roll-add-btn" type="button" class="btn btn-ghost sheets-mini-btn sheet-roll-add-btn">+ Novo Roll</button>
+              </div>
+              <form id="sheet-roll-form" class="sheet-rolls-form" autocomplete="off" hidden>
+                <input id="sr-title" type="text" maxlength="32" placeholder="Título (ex.: Espada)" required>
+                <input id="sr-formula" type="text" maxlength="60" placeholder="Fórmula (ex.: 2d10+3)" required>
+                <label class="sr-lbl">Alc.<input id="sr-range" type="number" min="0" max="40" value="1"></label>
+                <select id="sr-range-type" aria-label="Tipo de alcance">
+                  <option value="circle">Circular</option>
+                  <option value="line">Linha</option>
+                  <option value="cone">Cone</option>
+                  <option value="self">Self</option>
+                  <option value="wall">Wall Line</option>
+                </select>
+                <select id="sr-vfx" aria-label="Efeito visual">
+                  <option value="">VFX: Nenhum</option>
+                  <option value="heal">Heal</option>
+                  <option value="bomb">Bomb</option>
+                  <option value="shot">Shot</option>
+                  <option value="fire">Fire</option>
+                  <option value="water">Water</option>
+                  <option value="wind">Wind</option>
+                  <option value="earth">Earth</option>
+                  <option value="holy">Holy</option>
+                  <option value="darkness">Darkness</option>
+                  <option value="electric">Eletric</option>
+                  <option value="ice">Ice</option>
+                  <option value="invoc">Invoc</option>
+                  <option value="slash">Slash</option>
+                  <option value="slam">Slam ground</option>
+                  <option value="perf">Perf</option>
+                </select>
+                <label class="sr-lbl" title="AoE em rodadas (0 = instantâneo)">AoE<input id="sr-vfx-dur" type="number" min="0" max="20" value="0"></label>
+                <label class="sr-lbl">PM<input id="sr-pm" type="number" min="0" max="999" value="0"></label>
+                <label class="sr-lbl">PE<input id="sr-pe" type="number" min="0" max="999" value="0"></label>
+                <label class="sr-lbl">DC<input id="sr-dc" type="number" min="0" max="999" value="1"></label>
+                <label class="sr-lbl">PA<input id="sr-pa" type="number" min="0" max="10" value="1"></label>
+                <button type="submit" class="btn btn-primary sheets-mini-btn">Salvar</button>
+                <button id="sr-cancel-btn" type="button" class="btn btn-ghost sheets-mini-btn">Cancelar</button>
+              </form>
+              <div id="sheet-rolls-list" class="sheet-rolls-list"></div>
+            </section>
           </div>
         </div>
       </main>
     </section>
   </section>
+
+  <!-- Modal centralizado de confirmação de Roll / Alvos / +1 DC -->
+  <div id="roll-confirm-modal" class="modal-backdrop" hidden>
+    <div class="modal-card roll-confirm-card" role="dialog" aria-modal="true" aria-labelledby="roll-confirm-title">
+      <div class="modal-header">
+        <h3 id="roll-confirm-title">Confirmar ataque</h3>
+        <button id="roll-confirm-cancel-x" type="button" class="btn btn-ghost">×</button>
+      </div>
+      <div class="roll-confirm-body">
+        <div id="roll-confirm-summary" class="roll-confirm-summary"></div>
+        <div id="roll-confirm-targets" class="roll-confirm-targets"></div>
+        <div id="roll-confirm-costs" class="roll-confirm-costs"></div>
+        <label id="roll-confirm-boost-wrap" class="roll-confirm-boost" hidden>
+          <input id="roll-confirm-boost-check" type="checkbox">
+          <span id="roll-confirm-boost-text">Gastar +1 DC para rolar +1d10 no Teste</span>
+        </label>
+      </div>
+      <div class="modal-actions roll-confirm-actions">
+        <button id="roll-confirm-cancel-btn" type="button" class="btn btn-ghost">Cancelar</button>
+        <button id="roll-confirm-ok-btn" type="button" class="btn btn-primary">Confirmar e Rolar</button>
+      </div>
+    </div>
+  </div>
 
   <div id="avatar-modal" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="avatar-modal-title">
@@ -1038,6 +1107,33 @@
             <input id="board-roll-pa" type="number" min="0" max="10" value="1">
           </label>
         </div>
+        <div class="board-form-row">
+          <label class="field">
+            <span>Efeito visual (VFX)</span>
+            <select id="board-roll-vfx" class="notes-select">
+              <option value="">Nenhum</option>
+              <option value="heal">Heal (Cura)</option>
+              <option value="bomb">Bomb (Explosão)</option>
+              <option value="shot">Shot (Tiro / Flecha)</option>
+              <option value="fire">Fire (Fogo)</option>
+              <option value="water">Water (Água)</option>
+              <option value="wind">Wind (Vento)</option>
+              <option value="earth">Earth (Terra)</option>
+              <option value="holy">Holy (Sagrado)</option>
+              <option value="darkness">Darkness (Trevas)</option>
+              <option value="electric">Eletric (Elétrico)</option>
+              <option value="ice">Ice (Gelo)</option>
+              <option value="invoc">Invoc (Invocação)</option>
+              <option value="slash">Slash (Corte)</option>
+              <option value="slam">Slam ground (Impacto)</option>
+              <option value="perf">Perf (Perfuração)</option>
+            </select>
+          </label>
+          <label class="field" title="Deixa uma área visual (AoE) no mapa por N rodadas após lançar (0 = apenas efeito instantâneo)">
+            <span>AoE (rodadas)</span>
+            <input id="board-roll-vfx-dur" type="number" min="0" max="20" value="0">
+          </label>
+        </div>
         <div id="board-roll-error" class="alert alert-error" hidden></div>
         <div class="modal-actions">
           <button type="submit" class="btn btn-primary">Salvar rolagem</button>
@@ -1201,6 +1297,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261227al"></script>
+  <script type="module" src="app.js?v=20261227aw"></script>
 </body>
 </html>

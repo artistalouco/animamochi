@@ -7,6 +7,7 @@ import {
   onValue,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+import { createVfxController } from "./vfx.js?v=20261227aw";
 
 const SQRT3 = Math.sqrt(3);
 const COS45 = Math.SQRT1_2;
@@ -287,6 +288,89 @@ export function createBoardController(getContext) {
   const rollPeInput = document.getElementById("board-roll-pe");
   const rollDcInput = document.getElementById("board-roll-dc");
   const rollPaInput = document.getElementById("board-roll-pa");
+  const rollVfxInput = document.getElementById("board-roll-vfx");
+  const rollVfxDurInput = document.getElementById("board-roll-vfx-dur");
+
+  const rollConfirmModal = document.getElementById("roll-confirm-modal");
+  const rollConfirmTitleEl = document.getElementById("roll-confirm-title");
+  const rollConfirmSummaryEl = document.getElementById("roll-confirm-summary");
+  const rollConfirmTargetsEl = document.getElementById("roll-confirm-targets");
+  const rollConfirmCostsEl = document.getElementById("roll-confirm-costs");
+  const rollConfirmBoostWrap = document.getElementById("roll-confirm-boost-wrap");
+  const rollConfirmBoostCheck = document.getElementById("roll-confirm-boost-check");
+  const rollConfirmBoostText = document.getElementById("roll-confirm-boost-text");
+  const rollConfirmOkBtn = document.getElementById("roll-confirm-ok-btn");
+  const rollConfirmCancelBtn = document.getElementById("roll-confirm-cancel-btn");
+  const rollConfirmCancelX = document.getElementById("roll-confirm-cancel-x");
+  let activeRollConfirmHandler = null;
+
+  const vfx = createVfxController();
+  const tokenShakes = new Map();
+  let lastSeenVfxId = "";
+
+  function triggerTokenShake(ids, dur = 460) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    const now = performance.now();
+    for (const id of ids) {
+      if (!id) continue;
+      tokenShakes.set(id, { start: now, dur });
+    }
+    scheduleRender();
+  }
+
+  function getTokenShakeOffset(tokenId) {
+    if (!tokenId || !tokenShakes.has(tokenId)) return { dx: 0, dy: 0 };
+    const st = tokenShakes.get(tokenId);
+    const p = (performance.now() - st.start) / st.dur;
+    if (p >= 1) {
+      tokenShakes.delete(tokenId);
+      return { dx: 0, dy: 0 };
+    }
+    const amp = 6.5 * (1 - p);
+    return {
+      dx: Math.sin(p * Math.PI * 10) * amp,
+      dy: Math.cos(p * Math.PI * 14) * amp * 0.35
+    };
+  }
+
+  const VFX_AOE_COLORS = {
+    heal:     { fill: "rgba(95, 225, 145, 0.24)", stroke: "rgba(130, 250, 175, 0.80)" },
+    bomb:     { fill: "rgba(255, 125, 45, 0.28)", stroke: "rgba(255, 190, 95, 0.85)" },
+    shot:     { fill: "rgba(245, 215, 120, 0.22)", stroke: "rgba(255, 235, 160, 0.78)" },
+    fire:     { fill: "rgba(255, 95, 30, 0.30)", stroke: "rgba(255, 170, 75, 0.88)" },
+    water:    { fill: "rgba(70, 185, 245, 0.26)", stroke: "rgba(130, 220, 255, 0.85)" },
+    wind:     { fill: "rgba(180, 240, 230, 0.22)", stroke: "rgba(210, 250, 242, 0.78)" },
+    earth:    { fill: "rgba(145, 105, 65, 0.30)", stroke: "rgba(195, 155, 105, 0.82)" },
+    holy:     { fill: "rgba(255, 235, 145, 0.26)", stroke: "rgba(255, 248, 200, 0.88)" },
+    darkness: { fill: "rgba(105, 40, 165, 0.32)", stroke: "rgba(185, 115, 250, 0.85)" },
+    electric: { fill: "rgba(120, 220, 255, 0.26)", stroke: "rgba(215, 245, 255, 0.90)" },
+    ice:      { fill: "rgba(155, 225, 255, 0.28)", stroke: "rgba(215, 248, 255, 0.90)" },
+    invoc:    { fill: "rgba(185, 115, 245, 0.26)", stroke: "rgba(240, 205, 140, 0.85)" },
+    slash:    { fill: "rgba(235, 75, 70, 0.24)", stroke: "rgba(255, 175, 165, 0.82)" },
+    slam:     { fill: "rgba(210, 165, 105, 0.28)", stroke: "rgba(245, 210, 155, 0.85)" },
+    perf:     { fill: "rgba(245, 130, 90, 0.24)", stroke: "rgba(255, 200, 165, 0.82)" }
+  };
+
+  function decrementMapRollAoes(map) {
+    if (!map || !map.activeRollAoes || typeof map.activeRollAoes !== "object") return;
+    const next = {};
+    let changed = false;
+    for (const [id, entry] of Object.entries(map.activeRollAoes)) {
+      if (!entry || !Array.isArray(entry.cells)) continue;
+      const r = Math.round(Number(entry.rounds) || 0) - 1;
+      changed = true;
+      if (r > 0) {
+        next[id] = { ...entry, rounds: r };
+      }
+    }
+    if (!changed) return;
+    map.activeRollAoes = Object.keys(next).length ? next : null;
+    if (maps[map.id]) maps[map.id].activeRollAoes = map.activeRollAoes;
+    const { db } = getContext();
+    if (db) {
+      set(ref(db, getBoardPath(`maps/${map.id}/activeRollAoes`)), map.activeRollAoes).catch(() => {});
+    }
+  }
   const rollErrorEl = document.getElementById("board-roll-error");
 
   const ctxMenu = document.getElementById("board-context-menu");
@@ -2363,19 +2447,61 @@ export function createBoardController(getContext) {
     return parts.join(", ");
   }
 
+  function isSheetLinkedToken(token) {
+    if (!token) return false;
+    return Boolean(
+      token.sheetId ||
+      (token.templateId && String(token.templateId).startsWith("sh_")) ||
+      (token.id && String(token.id).startsWith("sh_"))
+    );
+  }
+
+  function closeRollConfirmModal() {
+    if (rollConfirmModal) rollConfirmModal.hidden = true;
+    activeRollConfirmHandler = null;
+  }
+
+  function openRollConfirmModal({ title, summary, targetsText, costsText, canBoost, dcCur, dcMax, onConfirm }) {
+    if (!rollConfirmModal) {
+      if (typeof onConfirm === "function") onConfirm(false);
+      return;
+    }
+    if (rollConfirmTitleEl) rollConfirmTitleEl.textContent = title || "Confirmar ataque";
+    if (rollConfirmSummaryEl) rollConfirmSummaryEl.textContent = summary || "";
+    if (rollConfirmTargetsEl) rollConfirmTargetsEl.textContent = targetsText || "";
+    if (rollConfirmCostsEl) {
+      rollConfirmCostsEl.textContent = costsText || "";
+      rollConfirmCostsEl.hidden = !costsText;
+    }
+    if (rollConfirmBoostWrap) {
+      rollConfirmBoostWrap.hidden = !canBoost;
+      if (rollConfirmBoostCheck) rollConfirmBoostCheck.checked = false;
+      if (rollConfirmBoostText && canBoost) {
+        rollConfirmBoostText.textContent = `Gastar +1 DC para rolar +1d10 no Teste (DC atual: ${dcCur}/${dcMax})`;
+      }
+    }
+    activeRollConfirmHandler = onConfirm;
+    rollConfirmModal.hidden = false;
+    if (rollConfirmOkBtn) rollConfirmOkBtn.focus();
+  }
+
   function renderRollsList() {
     const token = activeRollsTokenId && tokens[activeRollsTokenId]
       ? { id: activeRollsTokenId, ...tokens[activeRollsTokenId] }
       : null;
     rollsListEl.textContent = "";
     if (!token) return;
-    rollsTitleEl.textContent = `Rolagens · ${token.name}`;
+    const fromSheet = isSheetLinkedToken(token);
+    rollsTitleEl.textContent = fromSheet ? `Rolagens · ${token.name} (Ficha)` : `Rolagens · ${token.name}`;
+    if (rollNewBtn) rollNewBtn.hidden = fromSheet;
 
     const list = getRollsArray(token);
     if (list.length === 0) {
       const empty = document.createElement("div");
       empty.className = "handouts-empty";
-      empty.textContent = "Nenhuma rolagem salva neste token.";
+      empty.textContent = fromSheet
+        ? "Nenhum roll cadastrado na ficha. Crie e edite rolls na aba Ficha."
+        : "Nenhuma rolagem salva neste token.";
       rollsListEl.appendChild(empty);
       return;
     }
@@ -2390,8 +2516,10 @@ export function createBoardController(getContext) {
       const title = document.createElement("span");
       title.className = "board-roll-title";
       title.textContent = r.title;
-      title.title = "Clique para editar";
-      title.addEventListener("click", () => openRollEditModal(r));
+      if (!fromSheet) {
+        title.title = "Clique para editar";
+        title.addEventListener("click", () => openRollEditModal(r));
+      }
 
       const details = [r.formula];
       const rType = ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle";
@@ -2406,70 +2534,39 @@ export function createBoardController(getContext) {
       sub.textContent = details.join(" · ");
       meta.append(title, sub);
 
-      const actions = document.createElement("div");
-      actions.className = "board-roll-actions";
+      row.appendChild(meta);
+      if (!fromSheet) {
+        const actions = document.createElement("div");
+        actions.className = "board-roll-actions";
 
-      if (Number(r.range) > 0) {
-        const previewBtn = document.createElement("button");
-        previewBtn.type = "button";
-        previewBtn.className = "btn btn-ghost";
-        previewBtn.textContent = "Prever";
-        previewBtn.addEventListener("click", () => {
-          setRangePreview(token, r.range, r.rangeType || "circle");
-          rollsModal.hidden = true;
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-ghost";
+        editBtn.textContent = "✎";
+        editBtn.title = "Editar rolagem";
+        editBtn.addEventListener("click", () => openRollEditModal(r));
+        actions.appendChild(editBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-ghost ctx-danger";
+        delBtn.textContent = "×";
+        delBtn.title = "Remover rolagem";
+        delBtn.addEventListener("click", () => {
+          const { db } = getContext();
+          if (db) {
+            remove(ref(db, getBoardPath(`tokens/${token.id}/rolls/${r.id}`))).catch(() => {});
+          } else if (localState.tokens[token.id]?.rolls) {
+            delete localState.tokens[token.id].rolls[r.id];
+            tokens = localState.tokens;
+            renderRollsList();
+          }
         });
-        actions.appendChild(previewBtn);
+        actions.appendChild(delBtn);
+
+        row.appendChild(actions);
       }
 
-      const rollBtn = document.createElement("button");
-      rollBtn.type = "button";
-      rollBtn.className = "btn btn-primary";
-      rollBtn.textContent = "Rolar";
-      rollBtn.addEventListener("click", () => {
-        clearRangePreview();
-        rollsModal.hidden = true;
-        const { onExecuteTokenRoll } = getContext();
-        if (typeof onExecuteTokenRoll === "function") {
-          onExecuteTokenRoll({
-            tokenName: token.name,
-            title: r.title,
-            formula: r.formula,
-            costPm: Math.max(0, Number(r.costPm) || 0),
-            costPe: Math.max(0, Number(r.costPe) || 0),
-            costDc: Math.max(0, Number(r.costDc) || 0),
-            costPa: r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1,
-            rangeType: ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle"
-          });
-        }
-      });
-      actions.appendChild(rollBtn);
-
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "btn btn-ghost";
-      editBtn.textContent = "✎";
-      editBtn.title = "Editar rolagem";
-      editBtn.addEventListener("click", () => openRollEditModal(r));
-      actions.appendChild(editBtn);
-
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn btn-ghost ctx-danger";
-      delBtn.textContent = "×";
-      delBtn.title = "Remover rolagem";
-      delBtn.addEventListener("click", () => {
-        const { db } = getContext();
-        if (db) {
-          remove(ref(db, getBoardPath(`tokens/${token.id}/rolls/${r.id}`))).catch(() => {});
-        } else if (localState.tokens[token.id]?.rolls) {
-          delete localState.tokens[token.id].rolls[r.id];
-          tokens = localState.tokens;
-          renderRollsList();
-        }
-      });
-      actions.appendChild(delBtn);
-
-      row.append(meta, actions);
       rollsListEl.appendChild(row);
     }
   }
@@ -2492,6 +2589,12 @@ export function createBoardController(getContext) {
       rollRangeTypeInput.value = ["line", "cone", "self", "wall"].includes(existingRoll?.rangeType)
         ? existingRoll.rangeType
         : "circle";
+    }
+    if (rollVfxInput) {
+      rollVfxInput.value = String(existingRoll?.vfx || "");
+    }
+    if (rollVfxDurInput) {
+      rollVfxDurInput.value = String(Math.max(0, Math.round(Number(existingRoll?.vfxDur) || 0)));
     }
     rollPmInput.value = String(existingRoll?.costPm ?? 0);
     rollPeInput.value = String(existingRoll?.costPe ?? 0);
@@ -2551,6 +2654,33 @@ export function createBoardController(getContext) {
     } else if (localState.maps[mapId]) {
       localState.maps[mapId].combat = combatObj;
       renderCombatPanel(true);
+    const curMapVfx = getActiveMap();
+    const evVfx = curMapVfx?.lastVfx;
+    if (evVfx && evVfx.id && evVfx.id !== lastSeenVfxId) {
+      const wasEmpty = !lastSeenVfxId;
+      lastSeenVfxId = evVfx.id;
+      if (!wasEmpty) {
+        if (evVfx.type && Array.isArray(evVfx.targets)) {
+          const effTiltV = isIsoMode(curMapVfx) ? getEffectiveCamAngles(curMapVfx).tilt : 1;
+          const elevProjV = isIsoMode(curMapVfx) ? Math.sqrt(Math.max(0, 1 - effTiltV * effTiltV)) / Math.sqrt(0.75) : 0;
+          const coordWorld = (q, r, e) => {
+            const p = cellToPlane(Number(q) || 0, Number(r) || 0, curMapVfx);
+            const w = planeToWorld(p.x, p.y, curMapVfx);
+            const th = getCellTerrainHeight(curMapVfx, Number(q) || 0, Number(r) || 0);
+            const el = isIsoMode(curMapVfx) ? clampElevation(e) + th : 0;
+            return { x: w.x, y: w.y - el * ELEV_STEP_PX * elevProjV - (isIsoMode(curMapVfx) ? 14 : 0) };
+          };
+          const fW = coordWorld(evVfx.fromQ, evVfx.fromR, evVfx.fromE);
+          for (const t of evVfx.targets) {
+            vfx.spawn(evVfx.type, fW, coordWorld(t.q, t.r, t.e));
+          }
+        }
+        if (Array.isArray(evVfx.shakeIds) && evVfx.shakeIds.length > 0) {
+          triggerTokenShake(evVfx.shakeIds);
+        }
+        scheduleRender();
+      }
+    }
       render();
     }
   }
@@ -2581,7 +2711,10 @@ export function createBoardController(getContext) {
       round = nextRound;
       const candidateId = combat.order[idx];
       if (!isTokenUnavailableInCombat(candidateId, combat, map)) {
-        if (direction > 0) decrementTokenStatusDurations(candidateId);
+        if (direction > 0) {
+          decrementTokenStatusDurations(candidateId);
+          if (round > combat.round) decrementMapRollAoes(map);
+        }
         saveCombatState(map.id, {
           active: true,
           round,
@@ -2798,6 +2931,10 @@ export function createBoardController(getContext) {
 
     ctx.save();
     ctx.globalAlpha = alpha;
+    const shake = token.id ? getTokenShakeOffset(token.id) : { dx: 0, dy: 0 };
+    if (shake.dx !== 0 || shake.dy !== 0) {
+      ctx.translate(shake.dx, shake.dy);
+    }
 
     if (isIso && token.kind !== "info" && tokenElev > 0) {
       const heightRatio = Math.max(0, Math.min(1, tokenElev / ELEV_MAX));
@@ -3295,6 +3432,37 @@ export function createBoardController(getContext) {
       }
     }
 
+    // Áreas temporárias criadas por rolls com VFX + Duração (decrementam por rodada)
+    const rollAoesObj = map.activeRollAoes && typeof map.activeRollAoes === "object" ? map.activeRollAoes : {};
+    for (const entry of Object.values(rollAoesObj)) {
+      if (!entry || !Array.isArray(entry.cells) || entry.cells.length === 0) continue;
+      const sty = VFX_AOE_COLORS[entry.vfx] || VFX_AOE_COLORS.fire;
+      for (const c of entry.cells) {
+        const key = `${Number(c.q) || 0},${Number(c.r) || 0}`;
+        if (!cellSet.has(key)) continue;
+        drawElevatedTilePoly(Number(c.q) || 0, Number(c.r) || 0, sty.fill, sty.stroke, 1.35);
+      }
+      const center = entry.cells[0];
+      if (center) {
+        const cq = Number(center.q) || 0;
+        const cr = Number(center.r) || 0;
+        const cp = cellToPlane(cq, cr, map);
+        const cw = planeToWorld(cp.x, cp.y, map);
+        const cYOff = isIso ? -getCellTerrainHeight(map, cq, cr) * ELEV_STEP_PX * elevProjAoe : 0;
+        const lbl = `${Math.max(1, Math.round(Number(entry.rounds) || 1))}r`;
+        ctx.save();
+        ctx.font = "800 10px ui-monospace, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(0,0,0,0.9)";
+        ctx.strokeText(lbl, cw.x, cw.y + cYOff);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(lbl, cw.x, cw.y + cYOff);
+        ctx.restore();
+      }
+    }
+
     // Zonas legadas origem/alvo respeitando altura do terreno
     const zonesObj = map.zones && typeof map.zones === "object" ? map.zones : {};
     for (const z of Object.values(zonesObj)) {
@@ -3620,7 +3788,11 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
-    if (tokenWalkAnims.size > 0) {
+    if (tokenWalkAnims.size > 0 || tokenShakes.size > 0) {
+      scheduleRender();
+    }
+
+    if (vfx.drawAll(ctx)) {
       scheduleRender();
     }
 
@@ -4270,11 +4442,16 @@ export function createBoardController(getContext) {
       scheduleRender();
     });
 
+    const { isGm, getMyDc } = getContext();
+    const myDc = typeof getMyDc === "function" ? getMyDc() : { cur: 1, max: 0 };
+    const noDc = !isGm && myDc.max > 0 && myDc.cur <= 0;
+
     const rollBtn = document.createElement("button");
     rollBtn.type = "button";
     rollBtn.className = "action-menu-btn";
-    rollBtn.textContent = "Roll";
-    rollBtn.disabled = locked;
+    rollBtn.textContent = noDc ? "Roll (0 DC)" : "Roll";
+    rollBtn.disabled = locked || noDc;
+    if (noDc) rollBtn.title = "Sem Dados de Combate (DC: 0) — mova o token para recuperar metade dos DCs.";
     rollBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       clearPlayerMoveMode();
@@ -5119,6 +5296,33 @@ export function createBoardController(getContext) {
     renderMapsList();
     renderTokensList();
     renderCombatPanel(true);
+    const curMapVfx = getActiveMap();
+    const evVfx = curMapVfx?.lastVfx;
+    if (evVfx && evVfx.id && evVfx.id !== lastSeenVfxId) {
+      const wasEmpty = !lastSeenVfxId;
+      lastSeenVfxId = evVfx.id;
+      if (!wasEmpty) {
+        if (evVfx.type && Array.isArray(evVfx.targets)) {
+          const effTiltV = isIsoMode(curMapVfx) ? getEffectiveCamAngles(curMapVfx).tilt : 1;
+          const elevProjV = isIsoMode(curMapVfx) ? Math.sqrt(Math.max(0, 1 - effTiltV * effTiltV)) / Math.sqrt(0.75) : 0;
+          const coordWorld = (q, r, e) => {
+            const p = cellToPlane(Number(q) || 0, Number(r) || 0, curMapVfx);
+            const w = planeToWorld(p.x, p.y, curMapVfx);
+            const th = getCellTerrainHeight(curMapVfx, Number(q) || 0, Number(r) || 0);
+            const el = isIsoMode(curMapVfx) ? clampElevation(e) + th : 0;
+            return { x: w.x, y: w.y - el * ELEV_STEP_PX * elevProjV - (isIsoMode(curMapVfx) ? 14 : 0) };
+          };
+          const fW = coordWorld(evVfx.fromQ, evVfx.fromR, evVfx.fromE);
+          for (const t of evVfx.targets) {
+            vfx.spawn(evVfx.type, fW, coordWorld(t.q, t.r, t.e));
+          }
+        }
+        if (Array.isArray(evVfx.shakeIds) && evVfx.shakeIds.length > 0) {
+          triggerTokenShake(evVfx.shakeIds);
+        }
+        scheduleRender();
+      }
+    }
     syncAoeControls();
     syncFogControls();
 
@@ -5845,6 +6049,13 @@ export function createBoardController(getContext) {
     if (!map) return;
     lastTurnSignature = "";
     saveCombatState(map.id, null);
+    if (map.activeRollAoes) {
+      map.activeRollAoes = null;
+      if (maps[map.id]) maps[map.id].activeRollAoes = null;
+      const { db } = getContext();
+      if (db) remove(ref(db, getBoardPath(`maps/${map.id}/activeRollAoes`))).catch(() => {});
+      scheduleRender();
+    }
   });
   mapCloseBtn.addEventListener("click", () => {
     mapModal.hidden = true;
@@ -6352,25 +6563,141 @@ export function createBoardController(getContext) {
 
           if (hitTargets.length > 0) {
             const r = pendingTargetRoll.roll;
-            const names = hitTargets.map((t) => t.name || "token").join(", ");
-            const ok = window.confirm(`Rolar "${r.title}" atingindo: ${names}?`);
-            if (ok) {
+            const frozenHitTargets = hitTargets.slice();
+            const frozenValidCells = validCells.slice();
+            const frozenCasterTok = { ...casterTok };
+            const frozenMap = map;
+            const names = frozenHitTargets.map((t) => t.name || "token").join(", ");
+            const { isGm: gmNow, getMyDc, onExecuteTokenRoll } = getContext();
+            const myDc = typeof getMyDc === "function" ? getMyDc() : { cur: 0, max: 0 };
+
+            if (!gmNow && myDc.max > 0 && myDc.cur <= 0) {
+              openRollConfirmModal({
+                title: "Sem Dados de Combate",
+                summary: `DC atual: 0/${myDc.max}`,
+                targetsText: "Mova o token para recuperar metade dos DCs.",
+                costsText: "",
+                canBoost: false,
+                dcCur: 0,
+                dcMax: myDc.max,
+                onConfirm: () => {}
+              });
               pendingTargetRoll = null;
               clearRangePreview();
-              activeRollsTokenId = casterId;
-              const { onExecuteTokenRoll } = getContext();
-              if (typeof onExecuteTokenRoll === "function") {
-                onExecuteTokenRoll({
-                  tokenName: casterTok.name,
-                  title: `${r.title} → ${names}`,
-                  formula: r.formula,
-                  costPm: Math.max(0, Number(r.costPm) || 0),
-                  costPe: Math.max(0, Number(r.costPe) || 0),
-                  costDc: Math.max(0, Number(r.costDc) || 0),
-                  costPa: r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1
-                });
-              }
+              return;
             }
+
+            const costParts = formatRollCostsSummary(r);
+            const canBoost = !gmNow && myDc.cur >= 2;
+            openRollConfirmModal({
+              title: r.title || "Confirmar ataque",
+              summary: `Fórmula: ${r.formula}`,
+              targetsText: `Alvo(s): ${names}`,
+              costsText: costParts ? `Custos: ${costParts}` : "",
+              canBoost,
+              dcCur: myDc.cur,
+              dcMax: myDc.max,
+              onConfirm: (wantBoost) => {
+                let formulaFinal = String(r.formula || "");
+                let dcCost = Math.max(0, Number(r.costDc) || 0);
+                let boostedLabel = "";
+
+                if (canBoost && wantBoost) {
+                  if (/(\d+)d10/i.test(formulaFinal)) {
+                    formulaFinal = formulaFinal.replace(/(\d+)d10/i, (_m, n) => `${Number(n) + 1}d10`);
+                  } else {
+                    formulaFinal = `${formulaFinal}+1d10`;
+                  }
+                  dcCost = Math.max(1, dcCost) + 1;
+                  boostedLabel = " [+1d10]";
+                } else if (!gmNow && myDc.max > 0) {
+                  dcCost = Math.max(1, dcCost);
+                }
+
+                // Fecha alcance imediatamente e aguarda 0.5s antes do efeito, tremor e roll no chat
+                pendingTargetRoll = null;
+                clearRangePreview();
+                activeRollsTokenId = casterId;
+                const shakeIds = frozenHitTargets.map((t) => t.id).filter(Boolean);
+
+                window.setTimeout(() => {
+                  const { db } = getContext();
+                  const mapPatch = {};
+                  let vfxTargets = [];
+
+                  if (r.vfx) {
+                    const effTiltV = isIsoMode(frozenMap) ? getEffectiveCamAngles(frozenMap).tilt : 1;
+                    const elevProjV = isIsoMode(frozenMap) ? Math.sqrt(Math.max(0, 1 - effTiltV * effTiltV)) / Math.sqrt(0.75) : 0;
+                    const ptWorld = (q, rr, elev = 0) => {
+                      const p = cellToPlane(Number(q) || 0, Number(rr) || 0, frozenMap);
+                      const w = planeToWorld(p.x, p.y, frozenMap);
+                      const th = getCellTerrainHeight(frozenMap, Number(q) || 0, Number(rr) || 0);
+                      const el = isIsoMode(frozenMap) ? clampElevation(elev) + th : 0;
+                      return { x: w.x, y: w.y - el * ELEV_STEP_PX * elevProjV - (isIsoMode(frozenMap) ? 14 : 0) };
+                    };
+                    const fromW = ptWorld(frozenCasterTok.q, frozenCasterTok.r, frozenCasterTok.elevation);
+                    vfxTargets = r.vfx === "shot"
+                      ? frozenHitTargets.map((ht) => ({ q: Number(ht.q) || 0, r: Number(ht.r) || 0, e: clampElevation(ht.elevation) }))
+                      : frozenValidCells.slice(0, 28).map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0, e: 0 }));
+
+                    for (const vt of vfxTargets) {
+                      vfx.spawn(r.vfx, fromW, ptWorld(vt.q, vt.r, vt.e));
+                    }
+
+                    const vfxDur = Math.max(0, Math.min(20, Math.round(Number(r.vfxDur) || 0)));
+                    if (vfxDur > 0 && frozenValidCells.length > 0) {
+                      const aoeId = `aoe_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+                      const aoeEntry = {
+                        id: aoeId,
+                        vfx: r.vfx,
+                        title: String(r.title || "AoE").slice(0, 32),
+                        rounds: vfxDur,
+                        cells: frozenValidCells.slice(0, 60).map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0 }))
+                      };
+                      const nextAoes = { ...(frozenMap.activeRollAoes || {}), [aoeId]: aoeEntry };
+                      frozenMap.activeRollAoes = nextAoes;
+                      if (maps[frozenMap.id]) maps[frozenMap.id].activeRollAoes = nextAoes;
+                      mapPatch.activeRollAoes = nextAoes;
+                    }
+                  }
+
+                  if (shakeIds.length > 0) {
+                    triggerTokenShake(shakeIds);
+                  }
+                  scheduleRender();
+
+                  if (db && (r.vfx || shakeIds.length > 0)) {
+                    const vfxEvent = {
+                      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                      type: r.vfx || "",
+                      fromQ: Number(frozenCasterTok.q) || 0,
+                      fromR: Number(frozenCasterTok.r) || 0,
+                      fromE: clampElevation(frozenCasterTok.elevation),
+                      targets: vfxTargets,
+                      shakeIds
+                    };
+                    lastSeenVfxId = vfxEvent.id;
+                    mapPatch.lastVfx = vfxEvent;
+                  }
+
+                  if (db && Object.keys(mapPatch).length > 0) {
+                    update(ref(db, getBoardPath(`maps/${frozenMap.id}`)), mapPatch).catch(() => {});
+                  }
+
+                  if (typeof onExecuteTokenRoll === "function") {
+                    onExecuteTokenRoll({
+                      tokenName: frozenCasterTok.name,
+                      title: `${r.title}${boostedLabel} → ${names}`,
+                      formula: formulaFinal,
+                      costPm: Math.max(0, Number(r.costPm) || 0),
+                      costPe: Math.max(0, Number(r.costPe) || 0),
+                      costDc: dcCost,
+                      costPa: r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1
+                    });
+                  }
+                }, 500);
+              }
+            });
             return;
           }
         }
@@ -6420,6 +6747,8 @@ export function createBoardController(getContext) {
               if (enforcePa) {
                 playerMoveCombo = true;
                 spendPlayerActionPoint(map, paCost);
+                const { recoverMyDcOnMove } = getContext();
+                if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
               }
               render();
               return;
@@ -6443,6 +6772,8 @@ export function createBoardController(getContext) {
           clearPlayerMoveMode();
           playerMoveCombo = true;
           spendPlayerActionPoint(map);
+          const { recoverMyDcOnMove } = getContext();
+          if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
           render();
           return;
         }
@@ -6957,6 +7288,8 @@ export function createBoardController(getContext) {
     const rangeType = rollRangeTypeInput && ["line", "cone", "self", "wall"].includes(rollRangeTypeInput.value)
       ? rollRangeTypeInput.value
       : "circle";
+    const vfxType = rollVfxInput ? String(rollVfxInput.value || "") : "";
+    const vfxDur = rollVfxDurInput ? Math.max(0, Math.min(20, Math.round(Number(rollVfxDurInput.value) || 0))) : 0;
 
     if (!title || !formula) {
       rollErrorEl.textContent = "Informe título e fórmula de dados.";
@@ -6964,7 +7297,7 @@ export function createBoardController(getContext) {
       return;
     }
 
-    const payload = { title, formula, range, rangeType, costPm, costPe, costDc, costPa };
+    const payload = { title, formula, range, rangeType, vfx: vfxType, vfxDur, costPm, costPe, costDc, costPa };
     const { db } = getContext();
     if (db) {
       try {
@@ -7006,6 +7339,7 @@ export function createBoardController(getContext) {
     if (event.key === "Escape") {
       closeContextMenu();
       clearRangePreview();
+      closeRollConfirmModal();
       mapModal.hidden = true;
       tokenModal.hidden = true;
       infoModal.hidden = true;
@@ -7078,10 +7412,37 @@ export function createBoardController(getContext) {
         peCur: clampCur(npcPeCurInput.value, peMax),
         peMax
       };
-      tokens[editingBarsTokenId].bars = bars;
+      const tokRef = tokens[editingBarsTokenId];
+      tokRef.bars = bars;
       saveTokenPatch(editingBarsTokenId, { bars });
+      const rawTplId = tokRef.templateId || "";
+      const linkedSheetId =
+        tokRef.sheetId ||
+        (rawTplId ? tokens[rawTplId]?.sheetId : "") ||
+        (rawTplId.startsWith("sh_") ? rawTplId.slice(3) : "") ||
+        (editingBarsTokenId.startsWith("sh_") ? editingBarsTokenId.slice(3) : "");
+      const { onSyncTokenBarsToSheet } = getContext();
+      if (linkedSheetId && typeof onSyncTokenBarsToSheet === "function") {
+        onSyncTokenBarsToSheet(linkedSheetId, bars);
+      }
       tokenBarsModal.hidden = true;
       render();
+    });
+  }
+
+  if (rollConfirmOkBtn) {
+    rollConfirmOkBtn.addEventListener("click", () => {
+      const fn = activeRollConfirmHandler;
+      const wantBoost = Boolean(rollConfirmBoostCheck && rollConfirmBoostCheck.checked);
+      closeRollConfirmModal();
+      if (typeof fn === "function") fn(wantBoost);
+    });
+  }
+  if (rollConfirmCancelBtn) rollConfirmCancelBtn.addEventListener("click", closeRollConfirmModal);
+  if (rollConfirmCancelX) rollConfirmCancelX.addEventListener("click", closeRollConfirmModal);
+  if (rollConfirmModal) {
+    rollConfirmModal.addEventListener("click", (event) => {
+      if (event.target === rollConfirmModal) closeRollConfirmModal();
     });
   }
 
@@ -7097,6 +7458,9 @@ export function createBoardController(getContext) {
     const pvMax = Math.max(0, Math.round(Number(stats?.pvMax) || 0));
     const pmMax = Math.max(0, Math.round(Number(stats?.pmMax) || 0));
     const peMax = Math.max(0, Math.round(Number(stats?.peMax) || 0));
+    const sheetRolls = sheetData.rolls && typeof sheetData.rolls === "object"
+      ? JSON.parse(JSON.stringify(sheetData.rolls))
+      : null;
     const existing = tokens[tokenId];
 
     if (!existing) {
@@ -7112,7 +7476,8 @@ export function createBoardController(getContext) {
         onMap: false,
         mapId: "",
         q: 0,
-        r: 0
+        r: 0,
+        rolls: sheetRolls
       };
       if (kind === "npc") {
         next.bars = { pvCur: pvMax, pvMax, pmCur: pmMax, pmMax, peCur: peMax, peMax };
@@ -7126,7 +7491,8 @@ export function createBoardController(getContext) {
         name,
         kind,
         sheetId,
-        ownerId: sheetData.type === "player" ? String(sheetData.ownerId || "") : (existing.ownerId || "")
+        ownerId: sheetData.type === "player" ? String(sheetData.ownerId || "") : (existing.ownerId || ""),
+        rolls: sheetRolls
       };
       if (kind === "npc") {
         const curB = getNpcBars(existing);
@@ -7144,10 +7510,10 @@ export function createBoardController(getContext) {
       if (db) {
         update(ref(db, getBoardPath(`tokens/${tokenId}`)), patch).catch(() => {});
       }
-      // Propaga barras máximas e nome para clones já no mapa
+      // Propaga barras máximas, nome e rolls para clones já no mapa
       for (const [cid, ct] of Object.entries(tokens)) {
         if (!ct || ct.isClone !== true || ct.templateId !== tokenId) continue;
-        const cPatch = { name, kind };
+        const cPatch = { name, kind, sheetId, rolls: sheetRolls };
         if (kind === "npc") {
           const cb = getNpcBars(ct);
           cPatch.bars = {

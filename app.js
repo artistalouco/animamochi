@@ -17,11 +17,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261227al";
-import { createWhispersController } from "./whispers.js?v=20261227al";
-import { createLogsController } from "./logs.js?v=20261227al";
-import { createSfx } from "./sfx.js?v=20261227al";
-import { createSheetsController } from "./sheets.js?v=20261227al";
+import { createBoardController } from "./board.js?v=20261227aw";
+import { createWhispersController } from "./whispers.js?v=20261227aw";
+import { createLogsController } from "./logs.js?v=20261227aw";
+import { createSfx } from "./sfx.js?v=20261227aw";
+import { createSheetsController } from "./sheets.js?v=20261227aw";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -166,6 +166,7 @@ const toastEl = document.getElementById("toast");
 let db = null;
 let unsubscribeMessages = null;
 let unsubscribeMessagesChanged = null;
+let unsubscribeMessagesCleared = null;
 let unsubscribeUsers = null;
 let unsubscribeTyping = null;
 let unsubscribeHandouts = null;
@@ -299,8 +300,34 @@ const boardController = createBoardController(() => ({
   users: roomUsersList,
   sfx,
   getMyMov: () => Number(currentSession?.sheet?.mov) || 0,
+  getMyDc: () => ({
+    cur: Math.max(0, Number(currentSession?.sheet?.c1Cur) || 0),
+    max: Math.max(0, Number(currentSession?.sheet?.c1Max) || 0)
+  }),
+  recoverMyDcOnMove: () => {
+    if (!currentSession || currentSession.isGm) return;
+    const max = Math.max(0, Number(currentSession.sheet?.c1Max) || 0);
+    if (max <= 0) return;
+    const cur = Math.max(0, Number(currentSession.sheet?.c1Cur) || 0);
+    if (cur >= max) return;
+    const gain = Math.ceil(max / 2);
+    const next = Math.min(max, cur + gain);
+    currentSession.sheet.c1Cur = String(next);
+    scheduleSheetSave();
+    renderUsers(
+      roomUsersList.map((u) =>
+        u.id === currentSession.authorId ? { ...u, sheet: currentSession.sheet } : u
+      )
+    );
+    showToast(`Move: +${next - cur} DC (${next}/${max})`);
+  },
   onTurnChange: (name) => appendNotice(`Turno de ${name}`),
-  onExecuteTokenRoll: executeTokenRoll
+  onExecuteTokenRoll: executeTokenRoll,
+  onSyncTokenBarsToSheet: (sheetId, bars) => {
+    if (sheetsController && typeof sheetsController.syncVitalsToSheet === "function") {
+      sheetsController.syncVitalsToSheet(sheetId, bars);
+    }
+  }
 }));
 
 const sheetsController = createSheetsController(() => ({
@@ -1116,6 +1143,22 @@ function scheduleSheetSave() {
   if (!currentSession) return;
   const saved = loadProfile() || {};
   saveProfile({ ...saved, sheet: currentSession.sheet });
+  if (sheetsController && typeof sheetsController.syncVitalsForOwner === "function") {
+    const sh = currentSession.sheet || {};
+    const head = sh.parts?.head;
+    const headMax = Number(head?.max) || 0;
+    const headCur = Number(head?.cur) || 0;
+    const pvMax = headMax > 0 ? headMax : (Number(sh.pvMax) || 0);
+    const pvCur = headMax > 0 ? headCur : (Number(sh.pvCur) || 0);
+    sheetsController.syncVitalsForOwner(currentSession.authorId, {
+      pvCur,
+      pvMax,
+      pmCur: Number(sh.pmCur) || 0,
+      pmMax: Number(sh.pmMax) || 0,
+      peCur: Number(sh.peCur) || 0,
+      peMax: Number(sh.peMax) || 0
+    });
+  }
 
   if (!currentUserRef) return;
   clearTimeout(sheetSaveTimer);
@@ -2217,6 +2260,10 @@ function disconnectRoom() {
     unsubscribeMessagesChanged();
     unsubscribeMessagesChanged = null;
   }
+  if (typeof unsubscribeMessagesCleared === "function") {
+    unsubscribeMessagesCleared();
+    unsubscribeMessagesCleared = null;
+  }
   if (typeof unsubscribeUsers === "function") {
     unsubscribeUsers();
     unsubscribeUsers = null;
@@ -2758,6 +2805,19 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
     }
   });
 
+  unsubscribeMessagesCleared = onValue(recentQuery, (snapshot) => {
+    if (!snapshot.exists() && messageElements.size > 0) {
+      localMessages = [];
+      messageElements.clear();
+      messagesEl.textContent = "";
+      lastGroup = null;
+      lastOwnMessage = null;
+      gameTabUnreadCount = 0;
+      updateGameUnreadBadge();
+      appendNotice("Chat limpo pelo Mestre.");
+    }
+  });
+
   messageInput.focus();
 }
 
@@ -2878,6 +2938,7 @@ async function handleCommandOrMessage(rawText) {
       }
     }
     localMessages = [];
+    messageElements.clear();
     messagesEl.textContent = "";
     lastGroup = null;
     lastOwnMessage = null;

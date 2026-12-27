@@ -374,6 +374,18 @@ function defaultConditions() {
   return { pv: 4, pm: 4, pe: 4 };
 }
 
+function calcConditionStage(cur, max) {
+  const m = Number(max) || 0;
+  if (m <= 0) return 4;
+  const c = Math.max(0, Number(cur) || 0);
+  if (c <= 0) return 0;
+  const pct = c / m;
+  if (pct > 0.75) return 4;
+  if (pct > 0.5) return 3;
+  if (pct > 0.25) return 2;
+  return 1;
+}
+
 function getAttrRow(item, key) {
   const raw = item?.attrs?.[key];
   return {
@@ -510,6 +522,21 @@ export function createSheetsController(getContext) {
   const cargoCapEl = document.getElementById("sheet-cargo-cap");
   const cargoStatusEl = document.getElementById("sheet-cargo-status");
   const cargoTiersEl = document.getElementById("sheet-cargo-tiers");
+  const rollAddBtnEl = document.getElementById("sheet-roll-add-btn");
+  const rollFormEl = document.getElementById("sheet-roll-form");
+  const rollsListEl = document.getElementById("sheet-rolls-list");
+  const srTitleEl = document.getElementById("sr-title");
+  const srFormulaEl = document.getElementById("sr-formula");
+  const srRangeEl = document.getElementById("sr-range");
+  const srRangeTypeEl = document.getElementById("sr-range-type");
+  const srVfxEl = document.getElementById("sr-vfx");
+  const srVfxDurEl = document.getElementById("sr-vfx-dur");
+  const srPmEl = document.getElementById("sr-pm");
+  const srPeEl = document.getElementById("sr-pe");
+  const srDcEl = document.getElementById("sr-dc");
+  const srPaEl = document.getElementById("sr-pa");
+  const srCancelBtnEl = document.getElementById("sr-cancel-btn");
+  let editingSheetRollId = null;
 
   const baseRefs = new Map();
   const derivedRefs = new Map();
@@ -1559,6 +1586,108 @@ export function createSheetsController(getContext) {
       queueSave({ levelRolls: item.levelRolls });
     }
     recalcAllDisplayedTotals(item);
+    renderSheetRolls(item, editable);
+  }
+
+  function formatSheetRollMeta(r) {
+    const parts = [r.formula || "—"];
+    const rType = ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle";
+    const typeNames = { circle: "Circ.", line: "Linha", cone: "Cone", self: "Self", wall: "Wall" };
+    if (rType === "self") parts.push("Self");
+    else if (Number(r.range) > 0) parts.push(`${r.range}t ${typeNames[rType]}`);
+    if (r.vfx) parts.push(r.vfxDur > 0 ? `VFX:${r.vfx}(${r.vfxDur}r)` : `VFX:${r.vfx}`);
+    if (Number(r.costPm) > 0) parts.push(`PM-${r.costPm}`);
+    if (Number(r.costPe) > 0) parts.push(`PE-${r.costPe}`);
+    if (Number(r.costDc) > 0) parts.push(`DC-${r.costDc}`);
+    const pa = r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1;
+    if (pa > 0) parts.push(`PA-${pa}`);
+    return parts.join(" · ");
+  }
+
+  function openSheetRollForm(existingId = null, existingRoll = null) {
+    if (!rollFormEl) return;
+    editingSheetRollId = existingId;
+    if (srTitleEl) srTitleEl.value = existingRoll?.title || "";
+    if (srFormulaEl) srFormulaEl.value = existingRoll?.formula || "2d10";
+    if (srRangeEl) srRangeEl.value = String(existingRoll?.range ?? 1);
+    if (srRangeTypeEl) srRangeTypeEl.value = ["line", "cone", "self", "wall"].includes(existingRoll?.rangeType) ? existingRoll.rangeType : "circle";
+    if (srVfxEl) srVfxEl.value = String(existingRoll?.vfx || "");
+    if (srVfxDurEl) srVfxDurEl.value = String(existingRoll?.vfxDur ?? 0);
+    if (srPmEl) srPmEl.value = String(existingRoll?.costPm ?? 0);
+    if (srPeEl) srPeEl.value = String(existingRoll?.costPe ?? 0);
+    if (srDcEl) srDcEl.value = String(existingRoll?.costDc ?? 1);
+    if (srPaEl) srPaEl.value = String(existingRoll?.costPa ?? 1);
+    rollFormEl.hidden = false;
+    if (srTitleEl) srTitleEl.focus();
+  }
+
+  function renderSheetRolls(item, editable) {
+    if (rollAddBtnEl) rollAddBtnEl.hidden = !editable;
+    if (!editable && rollFormEl) {
+      rollFormEl.hidden = true;
+      editingSheetRollId = null;
+    }
+    if (!rollsListEl) return;
+    rollsListEl.textContent = "";
+    const rollsObj = item && item.rolls && typeof item.rolls === "object" ? item.rolls : {};
+    const list = Object.entries(rollsObj)
+      .filter(([, r]) => r && r.title && r.formula)
+      .map(([id, r]) => ({ id, ...r }))
+      .sort((a, b) => String(a.title).localeCompare(String(b.title), "pt-BR"));
+    if (list.length === 0) {
+      const empty = document.createElement("span");
+      empty.className = "sheet-rolls-empty";
+      empty.textContent = editable
+        ? "Nenhum roll criado ainda. Clique em + Novo Roll para adicionar (será listado no token do tabuleiro)."
+        : "Nenhum roll cadastrado nesta ficha.";
+      rollsListEl.appendChild(empty);
+      return;
+    }
+    for (const r of list) {
+      const chip = document.createElement("div");
+      chip.className = "sheet-roll-chip";
+      const main = document.createElement("div");
+      main.className = "sheet-roll-chip-main";
+      const title = document.createElement("span");
+      title.className = "sheet-roll-chip-title";
+      title.textContent = r.title;
+      const meta = document.createElement("span");
+      meta.className = "sheet-roll-chip-meta";
+      meta.textContent = formatSheetRollMeta(r);
+      main.append(title, meta);
+      chip.appendChild(main);
+      if (editable) {
+        const acts = document.createElement("div");
+        acts.className = "sheet-roll-chip-acts";
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-ghost sheets-mini-btn";
+        editBtn.textContent = "✎";
+        editBtn.title = "Editar roll";
+        editBtn.addEventListener("click", () => openSheetRollForm(r.id, r));
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-ghost sheets-mini-btn ctx-danger";
+        delBtn.textContent = "×";
+        delBtn.title = "Excluir roll";
+        delBtn.addEventListener("click", () => {
+          const cur = selectedId ? items[selectedId] : null;
+          if (!cur || !canEditSheet(cur)) return;
+          const nextRolls = { ...(cur.rolls || {}) };
+          delete nextRolls[r.id];
+          cur.rolls = nextRolls;
+          const { db } = getContext();
+          if (db) {
+            remove(ref(db, getRoomPath(`items/${selectedId}/rolls/${r.id}`))).catch(() => {});
+          }
+          emitSheetSync(selectedId, cur);
+          renderSheetRolls(cur, canEditSheet(cur));
+        });
+        acts.append(editBtn, delBtn);
+        chip.appendChild(acts);
+      }
+      rollsListEl.appendChild(chip);
+    }
   }
 
   function makeIconBtn(label, title, onClick, extraClass = "") {
@@ -2049,6 +2178,91 @@ export function createSheetsController(getContext) {
   }
   if (ppImunEl) ppImunEl.addEventListener("change", onControlChange);
 
+  if (rollAddBtnEl) {
+    rollAddBtnEl.addEventListener("click", () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item || !canEditSheet(item)) return;
+      openSheetRollForm(null, null);
+    });
+  }
+  if (srCancelBtnEl) {
+    srCancelBtnEl.addEventListener("click", () => {
+      if (rollFormEl) rollFormEl.hidden = true;
+      editingSheetRollId = null;
+    });
+  }
+  if (rollFormEl) {
+    rollFormEl.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const item = selectedId ? items[selectedId] : null;
+      if (!item || !canEditSheet(item)) return;
+      const title = String(srTitleEl?.value || "").trim().slice(0, 32);
+      const formula = String(srFormulaEl?.value || "").trim().slice(0, 60);
+      if (!title || !formula) return;
+      const range = Math.max(0, Math.min(40, Math.round(Number(srRangeEl?.value) || 0)));
+      const rangeType = srRangeTypeEl && ["line", "cone", "self", "wall"].includes(srRangeTypeEl.value)
+        ? srRangeTypeEl.value
+        : "circle";
+      const vfx = String(srVfxEl?.value || "");
+      const vfxDur = Math.max(0, Math.min(20, Math.round(Number(srVfxDurEl?.value) || 0)));
+      const costPm = Math.max(0, Math.min(999, Math.round(Number(srPmEl?.value) || 0)));
+      const costPe = Math.max(0, Math.min(999, Math.round(Number(srPeEl?.value) || 0)));
+      const costDc = Math.max(0, Math.min(999, Math.round(Number(srDcEl?.value) || 0)));
+      const costPa = Math.max(0, Math.min(10, Math.round(Number(srPaEl?.value) || 0)));
+      const payload = { title, formula, range, rangeType, vfx, vfxDur, costPm, costPe, costDc, costPa };
+      const rid = editingSheetRollId || uid("rol");
+      const nextRolls = { ...(item.rolls || {}), [rid]: payload };
+      item.rolls = nextRolls;
+      const { db } = getContext();
+      if (db) {
+        set(ref(db, getRoomPath(`items/${selectedId}/rolls/${rid}`)), payload).catch(() => {});
+      }
+      emitSheetSync(selectedId, item);
+      rollFormEl.hidden = true;
+      editingSheetRollId = null;
+      renderSheetRolls(item, canEditSheet(item));
+    });
+  }
+
+  function applyBarsToSheetConditions(id, bars) {
+    const item = id ? items[id] : null;
+    if (!item || !bars) return;
+    const prev = { ...defaultConditions(), ...(item.conditions || {}) };
+    const next = {
+      pv: Number(bars.pvMax) > 0 ? calcConditionStage(bars.pvCur, bars.pvMax) : prev.pv,
+      pm: Number(bars.pmMax) > 0 ? calcConditionStage(bars.pmCur, bars.pmMax) : prev.pm,
+      pe: Number(bars.peMax) > 0 ? calcConditionStage(bars.peCur, bars.peMax) : prev.pe
+    };
+    const changed = prev.pv !== next.pv || prev.pm !== next.pm || prev.pe !== next.pe;
+    if (changed) {
+      item.conditions = next;
+      const { db } = getContext();
+      if (db) {
+        update(ref(db, getRoomPath(`items/${id}`)), { conditions: next, updatedAt: Date.now() }).catch(() => {});
+      }
+    }
+    if (selectedId === id) {
+      recalcAllDisplayedTotals(item);
+    }
+  }
+
+  function syncVitalsToSheet(sheetId, bars) {
+    if (!sheetId || !bars) return;
+    applyBarsToSheetConditions(sheetId, bars);
+  }
+
+  function syncVitalsForOwner(ownerId, bars) {
+    if (!ownerId || !bars) return;
+    const ownedPlayerSheets = Object.entries(items).filter(
+      ([, s]) => s && s.type === "player" && s.ownerId === ownerId
+    );
+    const mainSheets = ownedPlayerSheets.filter(([, s]) => s.isMain === true);
+    const targets = mainSheets.length > 0 ? mainSheets : (ownedPlayerSheets.length === 1 ? ownedPlayerSheets : []);
+    for (const [sid] of targets) {
+      applyBarsToSheetConditions(sid, bars);
+    }
+  }
+
   return {
     connect() {
       if (unsubFolders) { unsubFolders(); unsubFolders = null; }
@@ -2095,6 +2309,8 @@ export function createSheetsController(getContext) {
       if (addFolderBtn) addFolderBtn.hidden = !isGm;
       renderTree();
       renderEditor();
-    }
+    },
+    syncVitalsToSheet,
+    syncVitalsForOwner
   };
 }
