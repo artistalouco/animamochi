@@ -95,6 +95,10 @@
           ".write": true,
           ".validate": "!newData.exists() || newData.isBoolean()"
         },
+        "sheets": {
+          ".read": true,
+          ".write": true
+        },
         "board": {
           ".read": true,
           "activeMapId": {

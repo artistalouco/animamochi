@@ -1,0 +1,1984 @@
+// sheets.js — Banco de dados de Fichas (Jogadores, NPCs e Inimigos) com pastas e controle de visibilidade.
+
+import {
+  ref,
+  onValue,
+  set,
+  update,
+  remove
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+const DEFAULT_FOLDERS = [
+  { id: "players", name: "Jogadores", parentId: "", order: 0 },
+  { id: "npcs", name: "NPCs", parentId: "", order: 1 },
+  { id: "enemies", name: "Inimigos", parentId: "", order: 2 }
+];
+const DEFAULT_FOLDER_IDS = new Set(DEFAULT_FOLDERS.map((f) => f.id));
+
+const SHEET_TYPES = {
+  player: { label: "PJ", name: "Jogador" },
+  npc: { label: "NPC", name: "NPC" },
+  enemy: { label: "INI", name: "Inimigo" }
+};
+
+const BASE_ATTR_DEFS = [
+  {
+    key: "for",
+    abbr: "FOR",
+    name: "Força",
+    desc: "Capacidade de gerar energia através dos músculos. Define quanto dano ataques corpo-a-corpo causam e auxilia tarefas físicas. Força 0 impede qualquer ação física."
+  },
+  {
+    key: "agi",
+    abbr: "AGI",
+    name: "Agilidade",
+    desc: "Controle sobre o próprio corpo, coordenação motora, destreza e velocidade de resposta. Usada em ataques para medir acerto e tarefas de precisão. Agilidade 0 impede ações que exijam controle muscular."
+  },
+  {
+    key: "res",
+    abbr: "RES",
+    name: "Resistência",
+    desc: "Resistência estrutural do corpo e capacidade de manter o organismo funcionando. Define PV e resistência a venenos/doenças. Resistência 0 significa morte."
+  },
+  {
+    key: "int",
+    abbr: "INT",
+    name: "Inteligência",
+    desc: "Faculdades cognitivas e lógicas, memória e velocidade de raciocínio. Int 0 não é sentiente; Int 1 ou menos não é sapiente."
+  },
+  {
+    key: "car",
+    abbr: "CAR",
+    name: "Carisma",
+    desc: "Estabilidade emocional, empatia e compreensão de sentimentos. Essencial em interações sociais/políticas. Carisma 0 impede compreender ou exibir emoções reais."
+  },
+  {
+    key: "ess",
+    abbr: "ESS",
+    name: "Essência",
+    desc: "Potencial mágico geral (espírito, alma ou poder místico inato). Essência 0 não é considerada uma entidade viva (é um objeto)."
+  },
+  {
+    key: "sin",
+    abbr: "SIN",
+    name: "Sintonia",
+    desc: "Ligação entre corpo, mente e Essência para manipular efeitos anômalos e magias. Sintonia 0 impede consumir PM e manifestar fenômenos anômalos."
+  }
+];
+
+const VITAL_ATTR_DEFS = [
+  {
+    key: "pv",
+    abbr: "PV",
+    name: "Pontos de Vida",
+    formulaLabel: "10+Res×3",
+    desc: "Integridade física e capacidade de permanecer ativo apesar de ferimentos. Nível 1: 10 + (Resistência × 3).",
+    calc: (t) => 10 + t.res * 3,
+    stages: {
+      4: { name: "Saudável", pen: 0 },
+      3: { name: "Ferido", pen: -1 },
+      2: { name: "Grave", pen: -2 },
+      1: { name: "Crítico", pen: -4 },
+      0: { name: "Inconsciente", pen: -4 }
+    }
+  },
+  {
+    key: "pm",
+    abbr: "PM",
+    name: "Pontos de Magia",
+    formulaLabel: "10+Ess×3",
+    desc: "Energia mística (qi, aura, mana) para gerar fenômenos sobrenaturais. Nível 1: 10 + (Essência × 3).",
+    calc: (t) => 10 + t.ess * 3,
+    stages: {
+      4: { name: "Pleno", pen: 0 },
+      3: { name: "Cansado", pen: -1 },
+      2: { name: "Exausto", pen: -2 },
+      1: { name: "Drenado", pen: -4 },
+      0: { name: "Esgotado", pen: -4 }
+    }
+  },
+  {
+    key: "pe",
+    abbr: "PE",
+    name: "Pontos de Estabilidade",
+    formulaLabel: "10+Car×3",
+    desc: "Consistência mental e força de vontade. Nível 1: 10 + (Carisma × 3).",
+    calc: (t) => 10 + t.car * 3,
+    stages: {
+      4: { name: "Estável", pen: 0 },
+      3: { name: "Abalado", pen: -1 },
+      2: { name: "Instável", pen: -2 },
+      1: { name: "Perturbado", pen: -4 },
+      0: { name: "Quebrado", pen: -4 }
+    }
+  }
+];
+
+const DC_ATTR_DEF = {
+  key: "dc",
+  abbr: "DC",
+  name: "Dados de Combate",
+  formulaLabel: "Per+Nv",
+  desc: "Total da perícia de combate marcada (tique em Combate) + Nível do personagem.",
+  calc: (_t, lvl) => lvl
+};
+
+const DERIVED_ATTR_DEFS = [
+  {
+    key: "rm",
+    abbr: "RM",
+    name: "Resistência Mental",
+    formulaLabel: "(Int+Car)/2",
+    desc: "Capacidade de ignorar ameaças à estabilidade mental e emocional. Fórmula: (Inteligência + Carisma) / 2.",
+    calc: (t) => Math.floor((t.int + t.car) / 2)
+  },
+  {
+    key: "gm",
+    abbr: "GM",
+    name: "Guarda Mágica",
+    formulaLabel: "10+Nv+Ess",
+    desc: "Resistência inata a efeitos sobrenaturais. Fórmula: 10 + Nível + Essência (objetos sem Essência: 10 + Nível).",
+    calc: (t, lvl) => 10 + lvl + Math.max(0, t.ess)
+  },
+  {
+    key: "re",
+    abbr: "RE",
+    name: "Reação",
+    formulaLabel: "(Int+Agi)/2",
+    desc: "Velocidade de reação física e cognitiva. Fórmula: (Inteligência + Agilidade) / 2.",
+    calc: (t) => Math.floor((t.int + t.agi) / 2)
+  },
+  {
+    key: "pr",
+    abbr: "PR",
+    name: "Presença",
+    formulaLabel: "(Car+Sin)/2",
+    desc: "Capacidade passiva de causar impressão e se fazer notar. Fórmula: (Carisma + Sintonia) / 2.",
+    calc: (t) => Math.floor((t.car + t.sin) / 2)
+  },
+  {
+    key: "mo",
+    abbr: "MO",
+    name: "Movimento",
+    formulaLabel: "(For+Agi)/2",
+    desc: "Distância de deslocamento em uma única ação. Fórmula: (Força + Agilidade) / 2.",
+    calc: (t) => Math.floor((t.for + t.agi) / 2)
+  },
+  {
+    key: "dn",
+    abbr: "DN",
+    name: "Dano Natural",
+    formulaLabel: "For",
+    desc: "Dano básico causado em ataques armados ou desarmados. Igual ao bônus de Força.",
+    calc: (t) => t.for
+  },
+  {
+    key: "rd",
+    abbr: "RD",
+    name: "Redução de Dano",
+    formulaLabel: "Res",
+    desc: "Resistência natural do corpo a trauma físico. Igual ao bônus de Resistência.",
+    calc: (t) => t.res
+  }
+];
+
+const ALL_DERIVED_KEYS = [
+  ...VITAL_ATTR_DEFS.map((d) => d.key),
+  ...DERIVED_ATTR_DEFS.map((d) => d.key),
+  DC_ATTR_DEF.key
+];
+
+function toInt(val, fallback = 0) {
+  const n = Math.trunc(Number(val));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function xpForNextLevel(level) {
+  const n = Math.max(1, toInt(level, 1));
+  return 10 + (n - 1) * (n - 1) * 10;
+}
+
+function levelBonusLabel(level) {
+  const n = Math.max(1, toInt(level, 1));
+  if (n <= 1) return "—";
+  return n % 2 === 0 ? "+1 Atributo" : "+6 PP";
+}
+
+function defaultAttrs() {
+  const out = {};
+  for (const def of BASE_ATTR_DEFS) {
+    out[def.key] = { base: 3, mod1: 0, mod2: 0 };
+  }
+  return out;
+}
+
+function defaultDerivedMods() {
+  const out = {};
+  for (const key of ALL_DERIVED_KEYS) {
+    out[key] = 0;
+  }
+  return out;
+}
+
+const PSYCH_GROUPS = [
+  {
+    title: "Ativos",
+    items: [
+      { key: "imp", abbr: "IMP", name: "Imponência", desc: "Capacidade geral de se demonstrar poderoso e assustador." },
+      { key: "sag", abbr: "SAG", name: "Sagacidade", desc: "Quão hábil o personagem é em perceber a personalidade e características de outras pessoas." },
+      { key: "cha", abbr: "CHA", name: "Charme", desc: "Habilidade de atrair e seduzir outras pessoas." }
+    ]
+  },
+  {
+    title: "Passivos",
+    items: [
+      { key: "cor", abbr: "COR", name: "Coragem", desc: "Estabilidade diante de ameaças e agressões; resistência a medo e coerção." },
+      { key: "cal", abbr: "CAL", name: "Calma", desc: "Controle diante de provocações e ofensas." },
+      { key: "est", abbr: "EST", name: "Estima", desc: "Autoimagem e resistência a investidas românticas, sedução e manipulação." }
+    ]
+  }
+];
+
+const ALL_PSYCH_KEYS = PSYCH_GROUPS.flatMap((g) => g.items.map((i) => i.key));
+
+const SKILL_GROUPS = [
+  {
+    cat: "Combate",
+    isCombat: true,
+    items: [
+      { key: "armas_fogo", name: "Armas de Fogo" },
+      { key: "arquearia", name: "Arquearia" },
+      { key: "desarmado", name: "Desarmado" },
+      { key: "armas_brancas", name: "Armas Brancas" }
+    ]
+  },
+  {
+    cat: "Físico & Ação",
+    items: [
+      { key: "atletismo", name: "Atletismo" },
+      { key: "infiltracao", name: "Infiltração" },
+      { key: "veiculos", name: "Veículos" }
+    ]
+  },
+  {
+    cat: "Conhecimento",
+    items: [
+      { key: "biologicas", name: "Biológicas" },
+      { key: "exatas", name: "Exatas" },
+      { key: "humanas", name: "Humanas" },
+      { key: "engenharia", name: "Engenharia" },
+      { key: "informatica", name: "Informática" },
+      { key: "investigacao", name: "Investigação" },
+      { key: "medicina", name: "Medicina" }
+    ]
+  },
+  {
+    cat: "Místico",
+    items: [
+      { key: "ocultismo", name: "Ocultismo" },
+      { key: "magia", name: "Magia" }
+    ]
+  },
+  {
+    cat: "Social & Profissão",
+    items: [
+      { key: "artes_perf", name: "Artes Performáticas" },
+      { key: "politica", name: "Política" },
+      { key: "subterfugio", name: "Subterfúgio" },
+      { key: "profissao", name: "Profissão", hasSub: true }
+    ]
+  }
+];
+
+const ALL_SKILL_KEYS = SKILL_GROUPS.flatMap((g) => g.items.map((i) => i.key));
+
+function defaultPsychAttrs() {
+  const out = {};
+  for (const k of ALL_PSYCH_KEYS) out[k] = 0;
+  return out;
+}
+
+function defaultSkills() {
+  const out = {};
+  for (const k of ALL_SKILL_KEYS) out[k] = { base: 0, mod: 0 };
+  return out;
+}
+
+function defaultCustomSkills() {
+  return [
+    { name: "", base: 0, mod: 0 },
+    { name: "", base: 0, mod: 0 }
+  ];
+}
+
+const STATUS_COND_DEFS = [
+  { key: "atordoamento", name: "Atordoamento" },
+  { key: "cegueira", name: "Cegueira" },
+  { key: "dispersao", name: "Dispersão" },
+  { key: "distorcao", name: "Distorção" },
+  { key: "enjoo", name: "Enjôo" },
+  { key: "exaustao", name: "Exaustão" },
+  { key: "furia", name: "Fúria" },
+  { key: "invisibilidade", name: "Invisibilidade" },
+  { key: "lentidao", name: "Lentidão" },
+  { key: "medo", name: "Medo" },
+  { key: "mudez", name: "Mudez" },
+  { key: "nervosismo", name: "Nervosismo" },
+  { key: "paralisia", name: "Paralisia" },
+  { key: "queda", name: "Queda" },
+  { key: "sangramento", name: "Sangramento" },
+  { key: "sonolencia", name: "Sonolência" },
+  { key: "sufocamento", name: "Sufocamento" },
+  { key: "surdez", name: "Surdez" }
+];
+
+function defaultStatusConditions() {
+  const out = {};
+  for (const c of STATUS_COND_DEFS) out[c.key] = 0;
+  return out;
+}
+
+function defaultControl() {
+  return {
+    pcBase: 10,
+    pcSize: 0,
+    pcTalNat: 0,
+    pcTalSob: 0,
+    pcFalhas: 0,
+    ppExtra: 0,
+    ppHab: 0,
+    ppHabSob: 0,
+    ppTec: 0,
+    limFalha: 0,
+    imunPvBaixo: false
+  };
+}
+
+function defaultLevelRolls() {
+  const out = {};
+  for (let lv = 2; lv <= 12; lv++) {
+    out[lv] = { pv: 0, pm: 0, pe: 0 };
+  }
+  return out;
+}
+
+function getLevelRollSum(item, key, lvl) {
+  let sum = 0;
+  for (let lv = 2; lv <= lvl; lv++) {
+    sum += Math.max(0, toInt(item?.levelRolls?.[lv]?.[key], 0));
+  }
+  return sum;
+}
+
+function defaultConditions() {
+  return { pv: 4, pm: 4, pe: 4 };
+}
+
+function getAttrRow(item, key) {
+  const raw = item?.attrs?.[key];
+  return {
+    base: raw && raw.base !== undefined ? toInt(raw.base, 3) : 3,
+    mod1: raw && raw.mod1 !== undefined ? toInt(raw.mod1, 0) : 0,
+    mod2: raw && raw.mod2 !== undefined ? toInt(raw.mod2, 0) : 0
+  };
+}
+
+function getSizeMods(sizeRaw) {
+  const sz = toInt(sizeRaw, 0);
+  const defesa = sz <= 0 ? 10 + Math.abs(sz) * 5 : 10 - sz;
+  let rangeLabel = "1,4–2m";
+  if (sz > 0) {
+    rangeLabel = `${sz + 1}–${sz + 2}m`;
+  } else if (sz < 0) {
+    const hi = 1.4 / Math.pow(2, Math.abs(sz) - 1);
+    const lo = hi / 2;
+    const fmt = (n) => (n >= 0.1 ? n.toFixed(2).replace(/\.?0+$/, "").replace(".", ",") : n.toFixed(3).replace(".", ","));
+    rangeLabel = `${fmt(lo)}–${fmt(hi)}m`;
+  }
+  return {
+    sz,
+    for: sz * 2,
+    agi: -sz,
+    res: sz,
+    defesa,
+    pcCost: sz * 6,
+    rangeLabel
+  };
+}
+
+function getBaseTotals(item) {
+  const sm = getSizeMods(item?.size);
+  const totals = {};
+  for (const def of BASE_ATTR_DEFS) {
+    const r = getAttrRow(item, def.key);
+    const szMod = def.key === "for" ? sm.for : def.key === "agi" ? sm.agi : def.key === "res" ? sm.res : 0;
+    totals[def.key] = r.base + r.mod1 + r.mod2 + szMod;
+  }
+  return totals;
+}
+
+function getClampedTotalsForDerived(rawTotals) {
+  return {
+    ...rawTotals,
+    for: Math.max(0, rawTotals.for),
+    agi: Math.max(0, rawTotals.agi),
+    res: Math.max(0, rawTotals.res)
+  };
+}
+
+function computeSheetStats(item) {
+  const lvl = Math.max(1, toInt(item?.level, 1));
+  const rawTotals = getBaseTotals(item);
+  const effTotals = getClampedTotalsForDerived(rawTotals);
+  const pvMax = 10 + effTotals.res * 3 + (lvl > 1 ? (lvl - 1) * effTotals.res + getLevelRollSum(item, "pv", lvl) : 0) + toInt(item?.derivedMods?.pv, 0);
+  const pmMax = 10 + effTotals.ess * 3 + (lvl > 1 ? (lvl - 1) * effTotals.ess + getLevelRollSum(item, "pm", lvl) : 0) + toInt(item?.derivedMods?.pm, 0);
+  const peMax = 10 + effTotals.car * 3 + (lvl > 1 ? (lvl - 1) * effTotals.car + getLevelRollSum(item, "pe", lvl) : 0) + toInt(item?.derivedMods?.pe, 0);
+  const dcKey = item?.dcSkillKey || "";
+  const combatSk = dcKey && item?.skills?.[dcKey] ? toInt(item.skills[dcKey].base, 0) + toInt(item.skills[dcKey].mod, 0) : 0;
+  const dcMax = lvl + combatSk;
+  const mo = Math.floor((effTotals.for + effTotals.agi) / 2) + toInt(item?.derivedMods?.mo, 0);
+  return {
+    pvMax: Math.max(0, pvMax),
+    pmMax: Math.max(0, pmMax),
+    peMax: Math.max(0, peMax),
+    dcMax: Math.max(0, dcMax),
+    mo: Math.max(0, mo)
+  };
+}
+
+function uid(prefix = "sh") {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function createSheetsController(getContext) {
+  const sidebarListEl = document.getElementById("sheets-tree-list");
+  const searchInputEl = document.getElementById("sheets-search-input");
+  const addFolderBtn = document.getElementById("sheets-add-folder-btn");
+  const addSheetBtn = document.getElementById("sheets-add-sheet-btn");
+  const emptyEl = document.getElementById("sheet-editor-empty");
+  const editorEl = document.getElementById("sheet-editor-panel");
+  const nameInputEl = document.getElementById("sheet-name-input");
+  const typeSelectEl = document.getElementById("sheet-type-select");
+  const folderSelectEl = document.getElementById("sheet-folder-select");
+  const visBtnEl = document.getElementById("sheet-vis-btn");
+  const deleteBtnEl = document.getElementById("sheet-delete-btn");
+  const statusEl = document.getElementById("sheet-save-status");
+  const metaEl = document.getElementById("sheet-owner-meta");
+  const notesInputEl = document.getElementById("sheet-notes-input");
+  const levelInputEl = document.getElementById("sheet-level-input");
+  const xpInputEl = document.getElementById("sheet-xp-input");
+  const nvUpInputEl = document.getElementById("sheet-nvup-input");
+  const sizeInputEl = document.getElementById("sheet-size-input");
+  const genderInputEl = document.getElementById("sheet-gender-input");
+  const ageInputEl = document.getElementById("sheet-age-input");
+  const descInputEl = document.getElementById("sheet-desc-input");
+  const baseAttrsEl = document.getElementById("sheet-base-attrs");
+  const derivedAttrsEl = document.getElementById("sheet-derived-attrs");
+  const vitalsListEl = document.getElementById("sheet-vitals-list");
+  const dcHighlightEl = document.getElementById("sheet-dc-highlight");
+  const psychAttrsEl = document.getElementById("sheet-psych-attrs");
+  const psychMetaEl = document.getElementById("sheet-psych-meta");
+  const skillsListEl = document.getElementById("sheet-skills-list");
+  const statusCondsListEl = document.getElementById("sheet-status-conds-list");
+  const ctrlLvlEl = document.getElementById("sheet-ctrl-lvl");
+  const lvlCtrlTableEl = document.getElementById("sheet-lvl-ctrl-table");
+  const pcBaseEl = document.getElementById("sheet-pc-base");
+  const pcTotalEl = document.getElementById("sheet-pc-total");
+  const pcAttrsEl = document.getElementById("sheet-pc-attrs");
+  const pcSizeEl = document.getElementById("sheet-pc-size");
+  const pcTalNatEl = document.getElementById("sheet-pc-talnat");
+  const pcTalSobEl = document.getElementById("sheet-pc-talsob");
+  const pcFalhasEl = document.getElementById("sheet-pc-falhas");
+  const pcRestEl = document.getElementById("sheet-pc-rest");
+  const ppTotalEl = document.getElementById("sheet-pp-total");
+  const ppExtraEl = document.getElementById("sheet-pp-extra");
+  const ppSkillsEl = document.getElementById("sheet-pp-skills");
+  const ppHabEl = document.getElementById("sheet-pp-hab");
+  const ppHabSobEl = document.getElementById("sheet-pp-habsob");
+  const ppTecEl = document.getElementById("sheet-pp-tec");
+  const ppRestEl = document.getElementById("sheet-pp-rest");
+  const ppLimFalhaEl = document.getElementById("sheet-pp-limfalha");
+  const ppImunEl = document.getElementById("sheet-pp-imun");
+  const levelRollRefs = new Map();
+  const cargoAtualEl = document.getElementById("sheet-cargo-atual");
+  const cargoModInputEl = document.getElementById("sheet-cargo-mod");
+  const cargoArmasEl = document.getElementById("sheet-cargo-armas");
+  const cargoDefesasEl = document.getElementById("sheet-cargo-defesas");
+  const cargoOutrosInputEl = document.getElementById("sheet-cargo-outros");
+  const cargoCapEl = document.getElementById("sheet-cargo-cap");
+  const cargoStatusEl = document.getElementById("sheet-cargo-status");
+  const cargoTiersEl = document.getElementById("sheet-cargo-tiers");
+
+  const baseRefs = new Map();
+  const derivedRefs = new Map();
+  const vitalRefs = new Map();
+  const psychRefs = new Map();
+  const skillRefs = new Map();
+  const statusCondRefs = new Map();
+  const customSkillRefs = [];
+  let professionSubInput = null;
+  let dcRef = null;
+
+  let folders = {};
+  let items = {};
+  let selectedId = "";
+  let collapsedFolders = new Set();
+  let searchQuery = "";
+  let unsubFolders = null;
+  let unsubItems = null;
+  let saveTimer = null;
+
+  function getRoomPath(sub = "") {
+    const { roomId } = getContext();
+    return sub ? `rooms/${roomId}/sheets/${sub}` : `rooms/${roomId}/sheets`;
+  }
+
+  function getAllFolders() {
+    const map = new Map();
+    for (const df of DEFAULT_FOLDERS) {
+      const override = folders[df.id];
+      map.set(df.id, {
+        ...df,
+        name: override?.name || df.name,
+        parentId: "",
+        hidden: Boolean(override?.hidden)
+      });
+    }
+    for (const [id, f] of Object.entries(folders)) {
+      if (!f || DEFAULT_FOLDER_IDS.has(id)) continue;
+      map.set(id, {
+        id,
+        name: String(f.name || "Pasta"),
+        parentId: String(f.parentId || ""),
+        order: Number(f.order) || 10,
+        hidden: Boolean(f.hidden)
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name));
+  }
+
+  function getFolderById(id) {
+    if (!id) return null;
+    return getAllFolders().find((f) => f.id === id) || null;
+  }
+
+  function isFolderHiddenById(folderId, depth = 0) {
+    if (!folderId || depth > 8) return false;
+    const f = getFolderById(folderId);
+    if (!f) return false;
+    if (f.hidden) return true;
+    return f.parentId ? isFolderHiddenById(f.parentId, depth + 1) : false;
+  }
+
+  function canSeeSheet(item) {
+    if (!item) return false;
+    const { isGm, authorId } = getContext();
+    if (isGm) return true;
+    if (item.hidden) return false;
+    if (isFolderHiddenById(item.folderId)) return false;
+    if (item.ownerId && item.ownerId === authorId) return true;
+    return true;
+  }
+
+  function canEditSheet(item) {
+    if (!item) return false;
+    const { isGm, authorId } = getContext();
+    if (isGm) return true;
+    return Boolean(item.ownerId && item.ownerId === authorId);
+  }
+
+  function populateFolderSelect(selectedFolderId) {
+    if (!folderSelectEl) return;
+    const all = getAllFolders();
+    folderSelectEl.innerHTML = "";
+    for (const f of all) {
+      const opt = document.createElement("option");
+      opt.value = f.id;
+      opt.textContent = f.parentId ? `↳ ${f.name}` : f.name;
+      folderSelectEl.appendChild(opt);
+    }
+    folderSelectEl.value = selectedFolderId && getFolderById(selectedFolderId) ? selectedFolderId : "players";
+  }
+
+  function renderEditor() {
+    if (!emptyEl || !editorEl) return;
+    const item = selectedId ? items[selectedId] : null;
+    if (!item || !canSeeSheet(item)) {
+      emptyEl.hidden = false;
+      editorEl.hidden = true;
+      return;
+    }
+
+    const editable = canEditSheet(item);
+    const { isGm } = getContext();
+
+    emptyEl.hidden = true;
+    editorEl.hidden = false;
+
+    if (nameInputEl && document.activeElement !== nameInputEl) {
+      nameInputEl.value = item.name || "Nova Ficha";
+    }
+    if (nameInputEl) nameInputEl.disabled = !editable;
+
+    if (typeSelectEl) {
+      typeSelectEl.value = SHEET_TYPES[item.type] ? item.type : "player";
+      typeSelectEl.disabled = !editable;
+    }
+
+    populateFolderSelect(item.folderId || "players");
+    if (folderSelectEl) folderSelectEl.disabled = !editable;
+
+    if (visBtnEl) {
+      visBtnEl.hidden = !isGm;
+      visBtnEl.textContent = item.hidden ? "🙈 Oculta" : "👁 Visível";
+      visBtnEl.classList.toggle("is-active", Boolean(item.hidden));
+    }
+
+    if (deleteBtnEl) {
+      deleteBtnEl.hidden = !editable;
+    }
+
+    if (metaEl) {
+      const tInfo = SHEET_TYPES[item.type] || SHEET_TYPES.player;
+      metaEl.textContent = `${tInfo.name} · Dono: ${item.ownerName || "—"}`;
+    }
+
+    if (notesInputEl && document.activeElement !== notesInputEl) {
+      notesInputEl.value = item.notes || "";
+    }
+    if (notesInputEl) notesInputEl.disabled = !editable;
+
+    if (levelInputEl && document.activeElement !== levelInputEl) {
+      levelInputEl.value = String(Math.max(1, toInt(item.level, 1)));
+    }
+    if (levelInputEl) levelInputEl.disabled = !editable;
+
+    if (xpInputEl && document.activeElement !== xpInputEl) {
+      xpInputEl.value = String(Math.max(0, toInt(item.xp, 0)));
+    }
+    if (xpInputEl) xpInputEl.disabled = !editable;
+
+    if (sizeInputEl && document.activeElement !== sizeInputEl) {
+      sizeInputEl.value = String(toInt(item.size, 0));
+    }
+    if (sizeInputEl) sizeInputEl.disabled = !editable;
+
+    if (genderInputEl && document.activeElement !== genderInputEl) {
+      genderInputEl.value = item.gender || "";
+    }
+    if (genderInputEl) genderInputEl.disabled = !editable;
+
+    if (ageInputEl && document.activeElement !== ageInputEl) {
+      ageInputEl.value = item.age || "";
+    }
+    if (ageInputEl) ageInputEl.disabled = !editable;
+
+    if (descInputEl && document.activeElement !== descInputEl) {
+      descInputEl.value = item.description || "";
+    }
+    if (descInputEl) descInputEl.disabled = !editable;
+
+    syncXpDisplay(item);
+    ensureAttrRowsBuilt();
+    syncAttrValues(item, editable);
+  }
+
+  function syncXpDisplay(item) {
+    if (!nvUpInputEl) return;
+    const lvl = Math.max(1, toInt(item?.level, 1));
+    const xp = Math.max(0, toInt(item?.xp, 0));
+    const need = xpForNextLevel(lvl);
+    const minForCurrent = lvl >= 2 ? xpForNextLevel(lvl - 1) : 0;
+    const canUp = xp >= need;
+    const isNeg = lvl >= 2 && xp < minForCurrent;
+    nvUpInputEl.value = String(need);
+    nvUpInputEl.classList.toggle("is-levelup", canUp);
+    nvUpInputEl.classList.toggle("is-negative", isNeg);
+    const nextBonus = levelBonusLabel(lvl + 1);
+    const status = canUp
+      ? `PRONTO PARA SUBIR para Nível ${lvl + 1} (${nextBonus})`
+      : isNeg
+        ? `Abaixo da XP do Nível ${lvl} (mín. ${minForCurrent}) — Nível negativo`
+        : `Faltam ${need - xp} XP para Nível ${lvl + 1} (${nextBonus})`;
+    nvUpInputEl.title = `${status}\nAo subir: +1d6+RES PV, +1d6+ESS PM, +1d6+CAR PE, +3 Criação, +6+INT PP. (+1 PP a cada 10 XP acumulados)`;
+  }
+
+  function makeNumInput(ariaLabel) {
+    const inp = document.createElement("input");
+    inp.type = "number";
+    inp.step = "1";
+    inp.inputMode = "numeric";
+    inp.className = "sheet-num-input";
+    inp.setAttribute("aria-label", ariaLabel);
+    return inp;
+  }
+
+  function ensureAttrRowsBuilt() {
+    if (baseAttrsEl && baseRefs.size === 0) {
+      baseAttrsEl.innerHTML = "";
+      for (const def of BASE_ATTR_DEFS) {
+        const row = document.createElement("div");
+        row.className = "sheet-attr-row";
+        row.title = def.desc;
+
+        const info = document.createElement("div");
+        info.className = "sheet-attr-info";
+        const abbr = document.createElement("span");
+        abbr.className = "sheet-attr-abbr";
+        abbr.textContent = def.abbr;
+        const name = document.createElement("span");
+        name.className = "sheet-attr-name";
+        name.textContent = def.name;
+        const sizeTag = document.createElement("span");
+        sizeTag.className = "sheet-size-mod-tag";
+        sizeTag.hidden = true;
+        const help = document.createElement("span");
+        help.className = "sheet-attr-help";
+        help.textContent = "?";
+        help.title = def.desc;
+        info.append(abbr, name, sizeTag, help);
+
+        const ctrls = document.createElement("div");
+        ctrls.className = "sheet-attr-controls";
+        const baseInp = makeNumInput(`${def.name} Base`);
+        const mod1Inp = makeNumInput(`${def.name} Mod 1`);
+        const mod2Inp = makeNumInput(`${def.name} Mod 2`);
+        const op1 = document.createElement("span"); op1.className = "sheet-attr-op"; op1.textContent = "+";
+        const op2 = document.createElement("span"); op2.className = "sheet-attr-op"; op2.textContent = "+";
+        const eq = document.createElement("span"); eq.className = "sheet-attr-op"; eq.textContent = "=";
+        const totalEl = document.createElement("span");
+        totalEl.className = "sheet-attr-total";
+        totalEl.textContent = "3";
+
+        const onBaseChange = () => {
+          const item = selectedId ? items[selectedId] : null;
+          if (!item || !canEditSheet(item)) return;
+          const nextAttrs = { ...(item.attrs || defaultAttrs()) };
+          nextAttrs[def.key] = {
+            base: toInt(baseInp.value, 0),
+            mod1: toInt(mod1Inp.value, 0),
+            mod2: toInt(mod2Inp.value, 0)
+          };
+          item.attrs = nextAttrs;
+          recalcAllDisplayedTotals(item);
+          queueSave({ attrs: nextAttrs });
+        };
+        baseInp.addEventListener("input", onBaseChange);
+        mod1Inp.addEventListener("input", onBaseChange);
+        mod2Inp.addEventListener("input", onBaseChange);
+
+        ctrls.append(baseInp, op1, mod1Inp, op2, mod2Inp, eq, totalEl);
+        row.append(info, ctrls);
+        baseAttrsEl.appendChild(row);
+        baseRefs.set(def.key, { baseInp, mod1Inp, mod2Inp, totalEl, sizeTag });
+      }
+    }
+
+    if (derivedAttrsEl && derivedRefs.size === 0) {
+      derivedAttrsEl.innerHTML = "";
+      for (const def of DERIVED_ATTR_DEFS) {
+        const row = document.createElement("div");
+        row.className = "sheet-attr-row";
+        row.title = def.desc;
+
+        const info = document.createElement("div");
+        info.className = "sheet-attr-info";
+        const abbr = document.createElement("span");
+        abbr.className = "sheet-attr-abbr";
+        abbr.textContent = def.abbr;
+        const name = document.createElement("span");
+        name.className = "sheet-attr-name";
+        name.textContent = def.name;
+        const formula = document.createElement("span");
+        formula.className = "sheet-derived-formula";
+        formula.textContent = def.formulaLabel;
+        const help = document.createElement("span");
+        help.className = "sheet-attr-help";
+        help.textContent = "?";
+        help.title = def.desc;
+        info.append(abbr, name, formula, help);
+
+        const ctrls = document.createElement("div");
+        ctrls.className = "sheet-attr-controls";
+        const baseRo = makeNumInput(`${def.name} Base`);
+        baseRo.readOnly = true;
+        baseRo.classList.add("sheet-num-base-ro");
+        const modInp = makeNumInput(`${def.name} Mod`);
+        const op = document.createElement("span"); op.className = "sheet-attr-op"; op.textContent = "+";
+        const eq = document.createElement("span"); eq.className = "sheet-attr-op"; eq.textContent = "=";
+        const totalEl = document.createElement("span");
+        totalEl.className = "sheet-attr-total";
+        totalEl.textContent = "0";
+
+        modInp.addEventListener("input", () => {
+          const item = selectedId ? items[selectedId] : null;
+          if (!item || !canEditSheet(item)) return;
+          const nextMods = { ...(item.derivedMods || defaultDerivedMods()) };
+          nextMods[def.key] = toInt(modInp.value, 0);
+          item.derivedMods = nextMods;
+          recalcAllDisplayedTotals(item);
+          queueSave({ derivedMods: nextMods });
+        });
+
+        ctrls.append(baseRo, op, modInp, eq, totalEl);
+        row.append(info, ctrls);
+        derivedAttrsEl.appendChild(row);
+        derivedRefs.set(def.key, { baseRo, modInp, totalEl });
+      }
+    }
+
+    if (vitalsListEl && vitalRefs.size === 0) {
+      vitalsListEl.innerHTML = "";
+      for (const def of VITAL_ATTR_DEFS) {
+        const row = document.createElement("div");
+        row.className = "sheet-vital-row";
+        row.title = def.desc;
+
+        const info = document.createElement("div");
+        info.className = "sheet-attr-info";
+        const abbr = document.createElement("span");
+        abbr.className = "sheet-attr-abbr";
+        abbr.textContent = def.abbr;
+        const name = document.createElement("span");
+        name.className = "sheet-attr-name";
+        name.textContent = def.name;
+        const formula = document.createElement("span");
+        formula.className = "sheet-derived-formula";
+        formula.textContent = def.formulaLabel;
+        const help = document.createElement("span");
+        help.className = "sheet-attr-help";
+        help.textContent = "?";
+        help.title = def.desc;
+        info.append(abbr, name, formula, help);
+
+        const ctrls = document.createElement("div");
+        ctrls.className = "sheet-attr-controls";
+        const baseRo = makeNumInput(`${def.name} Base`);
+        baseRo.readOnly = true;
+        baseRo.classList.add("sheet-num-base-ro");
+        const modInp = makeNumInput(`${def.name} Mod`);
+        const op = document.createElement("span"); op.className = "sheet-attr-op"; op.textContent = "+";
+        const eq = document.createElement("span"); eq.className = "sheet-attr-op"; eq.textContent = "=";
+        const totalEl = document.createElement("span");
+        totalEl.className = "sheet-attr-total";
+        totalEl.textContent = "0";
+        ctrls.append(baseRo, op, modInp, eq, totalEl);
+
+        const condWrap = document.createElement("div");
+        condWrap.className = "sheet-vital-cond";
+        const condSel = document.createElement("select");
+        condSel.className = "sheet-cond-select stage-4";
+        condSel.setAttribute("aria-label", `Condição ${def.name}`);
+        for (const st of [4, 3, 2, 1, 0]) {
+          const opt = document.createElement("option");
+          opt.value = String(st);
+          const sInfo = def.stages[st];
+          opt.textContent = `${st} · ${sInfo.name}`;
+          condSel.appendChild(opt);
+        }
+        const penEl = document.createElement("span");
+        penEl.className = "sheet-cond-pen";
+        penEl.textContent = "Pen: 0";
+        condWrap.append(condSel, penEl);
+
+        modInp.addEventListener("input", () => {
+          const item = selectedId ? items[selectedId] : null;
+          if (!item || !canEditSheet(item)) return;
+          const nextMods = { ...(item.derivedMods || defaultDerivedMods()) };
+          nextMods[def.key] = toInt(modInp.value, 0);
+          item.derivedMods = nextMods;
+          recalcAllDisplayedTotals(item);
+          queueSave({ derivedMods: nextMods });
+        });
+
+        condSel.addEventListener("change", () => {
+          const item = selectedId ? items[selectedId] : null;
+          if (!item || !canEditSheet(item)) return;
+          const nextConds = { ...(item.conditions || defaultConditions()) };
+          nextConds[def.key] = Math.max(0, Math.min(4, toInt(condSel.value, 4)));
+          item.conditions = nextConds;
+          recalcAllDisplayedTotals(item);
+          queueSave({ conditions: nextConds });
+        });
+
+        row.append(info, ctrls, condWrap);
+        vitalsListEl.appendChild(row);
+        vitalRefs.set(def.key, { baseRo, modInp, totalEl, condSel, penEl, def });
+      }
+    }
+
+    if (dcHighlightEl && !dcRef) {
+      dcHighlightEl.innerHTML = "";
+      dcHighlightEl.title = DC_ATTR_DEF.desc;
+      const info = document.createElement("div");
+      info.className = "sheet-attr-info";
+      const abbr = document.createElement("span");
+      abbr.className = "sheet-attr-abbr";
+      abbr.textContent = DC_ATTR_DEF.abbr;
+      const name = document.createElement("span");
+      name.className = "sheet-attr-name";
+      name.textContent = DC_ATTR_DEF.name;
+      const skillTag = document.createElement("span");
+      skillTag.className = "sheet-dc-skill-tag";
+      skillTag.textContent = "Nv";
+      info.append(abbr, name, skillTag);
+
+      const totalEl = document.createElement("span");
+      totalEl.className = "sheet-attr-total";
+      totalEl.textContent = "1";
+
+      dcHighlightEl.append(info, totalEl);
+      dcRef = { totalEl, skillTag };
+    }
+
+    if (psychAttrsEl && psychRefs.size === 0) {
+      psychAttrsEl.innerHTML = "";
+      for (const grp of PSYCH_GROUPS) {
+        for (const p of grp.items) {
+          const box = document.createElement("div");
+          box.className = "sheet-psych-item";
+          box.title = p.desc;
+          const top = document.createElement("div");
+          top.className = "sheet-psych-top";
+          const abbr = document.createElement("span");
+          abbr.className = "sheet-attr-abbr";
+          abbr.textContent = p.abbr;
+          const nm = document.createElement("span");
+          nm.className = "sheet-psych-name";
+          nm.textContent = p.name;
+          const help = document.createElement("span");
+          help.className = "sheet-attr-help";
+          help.textContent = "?";
+          help.title = p.desc;
+          top.append(abbr, nm, help);
+          const inp = makeNumInput(p.name);
+          inp.addEventListener("input", () => {
+            const item = selectedId ? items[selectedId] : null;
+            if (!item || !canEditSheet(item)) return;
+            const nextPsych = { ...(item.psychAttrs || defaultPsychAttrs()) };
+            nextPsych[p.key] = toInt(inp.value, 0);
+            item.psychAttrs = nextPsych;
+            syncPsychMeta(item);
+            queueSave({ psychAttrs: nextPsych });
+          });
+          box.append(top, inp);
+          psychAttrsEl.appendChild(box);
+          psychRefs.set(p.key, inp);
+        }
+      }
+    }
+
+    if (skillsListEl && skillRefs.size === 0) {
+      skillsListEl.innerHTML = "";
+      for (const grp of SKILL_GROUPS) {
+        const catEl = document.createElement("div");
+        catEl.className = "sheet-skill-cat";
+        catEl.textContent = grp.cat;
+        skillsListEl.appendChild(catEl);
+        for (const sk of grp.items) {
+          const row = document.createElement("div");
+          row.className = "sheet-skill-row is-zero";
+          let tickInp = null;
+          if (grp.isCombat) {
+            tickInp = document.createElement("input");
+            tickInp.type = "radio";
+            tickInp.name = "sheet-dc-skill-radio";
+            tickInp.className = "sheet-dc-tick";
+            tickInp.title = "Usar esta perícia no cálculo de DC (+ Nível)";
+            tickInp.setAttribute("aria-label", `Usar ${sk.name} para DC`);
+            tickInp.addEventListener("change", () => {
+              const item = selectedId ? items[selectedId] : null;
+              if (!item || !canEditSheet(item) || !tickInp.checked) return;
+              item.dcSkillKey = sk.key;
+              recalcAllDisplayedTotals(item);
+              queueSave({ dcSkillKey: sk.key });
+            });
+            row.appendChild(tickInp);
+          }
+          const nm = document.createElement("span");
+          nm.className = "sheet-skill-name";
+          nm.textContent = sk.name;
+          const ctrls = document.createElement("div");
+          ctrls.className = "sheet-attr-controls";
+          const baseInp = makeNumInput(`${sk.name} Base`);
+          const op = document.createElement("span"); op.className = "sheet-attr-op"; op.textContent = "+";
+          const modInp = makeNumInput(`${sk.name} Mod`);
+          const eq = document.createElement("span"); eq.className = "sheet-attr-op"; eq.textContent = "=";
+          const totalEl = document.createElement("span");
+          totalEl.className = "sheet-attr-total";
+          totalEl.textContent = "0";
+          const onSkChange = () => {
+            const item = selectedId ? items[selectedId] : null;
+            if (!item || !canEditSheet(item)) return;
+            const nextSk = { ...(item.skills || defaultSkills()) };
+            nextSk[sk.key] = { base: toInt(baseInp.value, 0), mod: toInt(modInp.value, 0) };
+            item.skills = nextSk;
+            const tot = nextSk[sk.key].base + nextSk[sk.key].mod;
+            totalEl.textContent = String(tot);
+            row.classList.toggle("is-zero", tot === 0);
+            if (grp.isCombat) recalcAllDisplayedTotals(item);
+            queueSave({ skills: nextSk });
+          };
+          baseInp.addEventListener("input", onSkChange);
+          modInp.addEventListener("input", onSkChange);
+          ctrls.append(baseInp, op, modInp, eq, totalEl);
+          row.append(nm, ctrls);
+          skillsListEl.appendChild(row);
+          skillRefs.set(sk.key, { row, baseInp, modInp, totalEl, tickInp, name: sk.name, isCombat: Boolean(grp.isCombat) });
+
+          if (sk.hasSub) {
+            const sub = document.createElement("div");
+            sub.className = "sheet-skill-sub";
+            const subInp = document.createElement("input");
+            subInp.type = "text";
+            subInp.maxLength = 40;
+            subInp.placeholder = "Qual profissão?";
+            subInp.setAttribute("aria-label", "Qual profissão");
+            subInp.addEventListener("input", () => {
+              queueSave({ professionName: subInp.value.slice(0, 40) });
+            });
+            sub.appendChild(subInp);
+            skillsListEl.appendChild(sub);
+            professionSubInput = subInp;
+          }
+        }
+      }
+
+      const customCat = document.createElement("div");
+      customCat.className = "sheet-skill-cat";
+      customCat.textContent = "Outras (Livres)";
+      skillsListEl.appendChild(customCat);
+
+      for (let i = 0; i < 2; i++) {
+        const row = document.createElement("div");
+        row.className = "sheet-skill-row is-zero";
+        const nameInp = document.createElement("input");
+        nameInp.type = "text";
+        nameInp.maxLength = 32;
+        nameInp.className = "sheet-skill-name-inp";
+        nameInp.placeholder = `Nova perícia ${i + 1}`;
+        nameInp.setAttribute("aria-label", `Perícia personalizada ${i + 1}`);
+        const ctrls = document.createElement("div");
+        ctrls.className = "sheet-attr-controls";
+        const baseInp = makeNumInput(`Perícia livre ${i + 1} Base`);
+        const op = document.createElement("span"); op.className = "sheet-attr-op"; op.textContent = "+";
+        const modInp = makeNumInput(`Perícia livre ${i + 1} Mod`);
+        const eq = document.createElement("span"); eq.className = "sheet-attr-op"; eq.textContent = "=";
+        const totalEl = document.createElement("span");
+        totalEl.className = "sheet-attr-total";
+        totalEl.textContent = "0";
+        const onCustChange = () => {
+          const item = selectedId ? items[selectedId] : null;
+          if (!item || !canEditSheet(item)) return;
+          const next = Array.isArray(item.customSkills) && item.customSkills.length === 2
+            ? item.customSkills.map((x) => ({ ...x }))
+            : defaultCustomSkills();
+          next[i] = { name: nameInp.value.slice(0, 32), base: toInt(baseInp.value, 0), mod: toInt(modInp.value, 0) };
+          item.customSkills = next;
+          const tot = next[i].base + next[i].mod;
+          totalEl.textContent = String(tot);
+          row.classList.toggle("is-zero", tot === 0);
+          queueSave({ customSkills: next });
+        };
+        nameInp.addEventListener("input", onCustChange);
+        baseInp.addEventListener("input", onCustChange);
+        modInp.addEventListener("input", onCustChange);
+        ctrls.append(baseInp, op, modInp, eq, totalEl);
+        row.append(nameInp, ctrls);
+        skillsListEl.appendChild(row);
+        customSkillRefs.push({ row, nameInp, baseInp, modInp, totalEl });
+      }
+    }
+
+    if (statusCondsListEl && statusCondRefs.size === 0) {
+      statusCondsListEl.innerHTML = "";
+      for (const def of STATUS_COND_DEFS) {
+        const row = document.createElement("div");
+        row.className = "sheet-skill-row is-zero";
+        const nm = document.createElement("span");
+        nm.className = "sheet-skill-name";
+        nm.textContent = def.name;
+        const inp = makeNumInput(def.name);
+        inp.style.width = "30px";
+        inp.style.height = "19px";
+        inp.style.fontSize = "10px";
+        inp.addEventListener("input", () => {
+          const item = selectedId ? items[selectedId] : null;
+          if (!item || !canEditSheet(item)) return;
+          const next = { ...(item.statusConditions || defaultStatusConditions()) };
+          next[def.key] = toInt(inp.value, 0);
+          item.statusConditions = next;
+          row.classList.toggle("is-zero", next[def.key] === 0);
+          queueSave({ statusConditions: next });
+        });
+        row.append(nm, inp);
+        statusCondsListEl.appendChild(row);
+        statusCondRefs.set(def.key, { row, inp });
+      }
+    }
+
+    if (lvlCtrlTableEl && lvlCtrlTableEl.children.length === 0) {
+      const headers = ["Nv", "PV", "PM", "PE", "PC", "PP"];
+      for (const h of headers) {
+        const el = document.createElement("div");
+        el.className = "slct-h";
+        el.textContent = h;
+        lvlCtrlTableEl.appendChild(el);
+      }
+      for (let lv = 2; lv <= 12; lv++) {
+        const lvCell = document.createElement("div");
+        lvCell.className = "slct-c";
+        lvCell.textContent = String(lv);
+        lvlCtrlTableEl.appendChild(lvCell);
+
+        const mkRollCell = () => {
+          const el = document.createElement("div");
+          el.className = "slct-c slct-roll-val";
+          el.textContent = "—";
+          lvlCtrlTableEl.appendChild(el);
+          return el;
+        };
+
+        const pvCell = mkRollCell();
+        const pmCell = mkRollCell();
+        const peCell = mkRollCell();
+
+        const pcCell = document.createElement("div");
+        pcCell.className = "slct-c";
+        pcCell.textContent = "—";
+        lvlCtrlTableEl.appendChild(pcCell);
+
+        const ppCell = document.createElement("div");
+        ppCell.className = "slct-c";
+        ppCell.textContent = "—";
+        lvlCtrlTableEl.appendChild(ppCell);
+
+        levelRollRefs.set(lv, { lvCell, pvCell, pmCell, peCell, pcCell, ppCell });
+      }
+    }
+  }
+
+  function syncPsychMeta(item) {
+    if (!psychMetaEl) return;
+    const totals = getBaseTotals(item);
+    const car = Math.max(0, totals.car);
+    const pool = car * 2;
+    const maxEach = Math.ceil(car / 2);
+    let spent = 0;
+    let overEach = false;
+    for (const k of ALL_PSYCH_KEYS) {
+      const v = toInt(item?.psychAttrs?.[k], 0);
+      spent += v;
+      if (v > maxEach) overEach = true;
+    }
+    const overPool = spent > pool;
+    psychMetaEl.textContent = `Pts: ${spent} / ${pool} · Máx/atr: ${maxEach}`;
+    psychMetaEl.classList.toggle("is-ok", !overPool && !overEach && spent === pool && pool > 0);
+    psychMetaEl.classList.toggle("is-over", overPool || overEach);
+  }
+
+  function recalcAllDisplayedTotals(item) {
+    const lvl = Math.max(1, toInt(item?.level, 1));
+    const sm = getSizeMods(item?.size);
+    const rawTotals = getBaseTotals(item);
+    const effTotals = getClampedTotalsForDerived(rawTotals);
+    for (const def of BASE_ATTR_DEFS) {
+      const refs = baseRefs.get(def.key);
+      if (!refs) continue;
+      refs.totalEl.textContent = String(rawTotals[def.key]);
+      if (refs.sizeTag) {
+        const mod = def.key === "for" ? sm.for : def.key === "agi" ? sm.agi : def.key === "res" ? sm.res : 0;
+        if (mod !== 0) {
+          refs.sizeTag.hidden = false;
+          refs.sizeTag.textContent = `Tam ${mod > 0 ? `+${mod}` : mod}`;
+          refs.sizeTag.title = `Modificador de Tamanho (${sm.sz}): ${mod > 0 ? `+${mod}` : mod}`;
+          refs.sizeTag.classList.toggle("is-pos", mod > 0);
+          refs.sizeTag.classList.toggle("is-neg", mod < 0);
+        } else {
+          refs.sizeTag.hidden = true;
+        }
+      }
+    }
+    if (sizeInputEl) {
+      sizeInputEl.title = `Tamanho ${sm.sz} (${sm.rangeLabel}) · FOR ${sm.for >= 0 ? `+${sm.for}` : sm.for}, AGI ${sm.agi >= 0 ? `+${sm.agi}` : sm.agi}, RES ${sm.res >= 0 ? `+${sm.res}` : sm.res} · Defesa ${sm.defesa} · Custo PC: ${sm.pcCost >= 0 ? `+${sm.pcCost}` : sm.pcCost}`;
+    }
+    for (const def of DERIVED_ATTR_DEFS) {
+      const refs = derivedRefs.get(def.key);
+      if (!refs) continue;
+      // Regra: Reação usa o valor real (negativo se houver); demais Derivados tratam físicos <= 0 como 0
+      const srcTotals = def.key === "re" ? rawTotals : effTotals;
+      const baseVal = def.calc(srcTotals, lvl);
+      const modVal = toInt(item?.derivedMods?.[def.key], 0);
+      refs.baseRo.value = String(baseVal);
+      refs.totalEl.textContent = String(baseVal + modVal);
+    }
+    for (const [key, refs] of vitalRefs.entries()) {
+      const baseAttrVal = key === "pv" ? effTotals.res : key === "pm" ? effTotals.ess : effTotals.car;
+      const lvlBonus = lvl > 1 ? (lvl - 1) * baseAttrVal + getLevelRollSum(item, key, lvl) : 0;
+      const baseVal = refs.def.calc(effTotals, lvl) + lvlBonus;
+      const modVal = toInt(item?.derivedMods?.[key], 0);
+      refs.baseRo.value = String(baseVal);
+      refs.totalEl.textContent = String(baseVal + modVal);
+      const stRaw = item?.conditions?.[key];
+      const st = stRaw !== undefined ? Math.max(0, Math.min(4, toInt(stRaw, 4))) : 4;
+      const pen = refs.def.stages[st].pen;
+      refs.condSel.value = String(st);
+      refs.condSel.className = `sheet-cond-select stage-${st}`;
+      refs.penEl.textContent = pen === 0 ? "Pen: 0" : `Pen: ${pen}`;
+      refs.penEl.classList.toggle("is-pen", pen < 0);
+    }
+    if (dcRef) {
+      const dcKey = item?.dcSkillKey || "";
+      let combatBonus = 0;
+      let combatLabel = "Nv";
+      if (dcKey && skillRefs.has(dcKey)) {
+        const sk = item?.skills?.[dcKey] || { base: 0, mod: 0 };
+        combatBonus = toInt(sk.base, 0) + toInt(sk.mod, 0);
+        combatLabel = `${skillRefs.get(dcKey).name} + Nv`;
+      }
+      dcRef.totalEl.textContent = String(lvl + combatBonus);
+      dcRef.skillTag.textContent = combatLabel;
+      for (const [k, refs] of skillRefs.entries()) {
+        if (!refs.isCombat) continue;
+        const active = k === dcKey;
+        if (refs.tickInp) refs.tickInp.checked = active;
+        refs.row.classList.toggle("is-dc-active", active);
+      }
+    }
+    if (ctrlLvlEl) ctrlLvlEl.textContent = String(lvl);
+    syncPsychMeta(item);
+    syncCargoDisplay(item, effTotals);
+    syncControlDisplay(item, rawTotals, lvl);
+  }
+
+  function ensureAutoLevelRolls(item, lvl) {
+    if (!item || !canEditSheet(item)) return false;
+    const nextRolls = { ...(item.levelRolls || defaultLevelRolls()) };
+    let changed = false;
+    const maxLv = Math.min(12, Math.max(1, lvl));
+    // Limpa rolagens de níveis acima do nível atual (ex.: voltar de 2 para 1 reseta o 2)
+    for (let lv = maxLv + 1; lv <= 12; lv++) {
+      const cur = nextRolls[lv];
+      if (cur && (toInt(cur.pv, 0) > 0 || toInt(cur.pm, 0) > 0 || toInt(cur.pe, 0) > 0)) {
+        nextRolls[lv] = { pv: 0, pm: 0, pe: 0 };
+        changed = true;
+      }
+    }
+    // Sorteia automaticamente 1d6 para níveis ativos ainda sem rolagem
+    for (let lv = 2; lv <= maxLv; lv++) {
+      const cur = nextRolls[lv];
+      const hasRolled = cur && (toInt(cur.pv, 0) > 0 || toInt(cur.pm, 0) > 0 || toInt(cur.pe, 0) > 0);
+      if (!hasRolled) {
+        nextRolls[lv] = {
+          pv: Math.floor(Math.random() * 6) + 1,
+          pm: Math.floor(Math.random() * 6) + 1,
+          pe: Math.floor(Math.random() * 6) + 1
+        };
+        changed = true;
+      }
+    }
+    if (changed) {
+      item.levelRolls = nextRolls;
+    }
+    return changed;
+  }
+
+  function syncControlDisplay(item, totals, lvl) {
+    const ctrl = { ...defaultControl(), ...(item?.control || {}) };
+    const pcBase = Math.max(0, toInt(ctrl.pcBase, 10));
+    const pcFromLvl = Math.max(0, (lvl - 1) * 3);
+    const pcTotal = pcBase + pcFromLvl;
+    let pcAttrs = 0;
+    for (const def of BASE_ATTR_DEFS) {
+      pcAttrs += (getAttrRow(item, def.key).base - 3) * 3;
+    }
+    const pcSizeCost = getSizeMods(item?.size).pcCost;
+    const pcRest = pcTotal - pcAttrs - pcSizeCost - toInt(ctrl.pcTalNat, 0) - toInt(ctrl.pcTalSob, 0) + toInt(ctrl.pcFalhas, 0);
+
+    if (ctrlLvlEl) ctrlLvlEl.textContent = String(pcFromLvl);
+    if (pcTotalEl) pcTotalEl.textContent = String(pcTotal);
+    if (pcAttrsEl) pcAttrsEl.textContent = String(pcAttrs);
+    if (pcSizeEl) pcSizeEl.textContent = String(pcSizeCost);
+    if (pcRestEl) {
+      pcRestEl.textContent = String(pcRest);
+      pcRestEl.classList.toggle("is-ok", pcRest >= 0);
+      pcRestEl.classList.toggle("is-over", pcRest < 0);
+    }
+
+    const intVal = totals.int;
+    let ppFromLevels = 0;
+    for (let lv = 2; lv <= lvl; lv++) {
+      ppFromLevels += 6 + intVal + (lv % 2 === 1 ? 6 : 0);
+    }
+    const xp = Math.max(0, toInt(item?.xp, 0));
+    const ppFromXp = Math.floor(xp / 10);
+    const ppTotal = ppFromLevels + ppFromXp + toInt(ctrl.ppExtra, 0);
+
+    let ppSkills = 0;
+    for (const k of ALL_SKILL_KEYS) {
+      ppSkills += toInt(item?.skills?.[k]?.base, 0);
+    }
+    if (Array.isArray(item?.customSkills)) {
+      for (const cs of item.customSkills) {
+        ppSkills += toInt(cs?.base, 0);
+      }
+    }
+    const ppRest = ppTotal - ppSkills - toInt(ctrl.ppHab, 0) - toInt(ctrl.ppHabSob, 0) - toInt(ctrl.ppTec, 0);
+
+    if (ppTotalEl) ppTotalEl.textContent = String(ppTotal);
+    if (ppSkillsEl) ppSkillsEl.textContent = String(ppSkills);
+    if (ppRestEl) {
+      ppRestEl.textContent = String(ppRest);
+      ppRestEl.classList.toggle("is-ok", ppRest >= 0);
+      ppRestEl.classList.toggle("is-over", ppRest < 0);
+    }
+
+    for (const [lv, refs] of levelRollRefs.entries()) {
+      const active = lv <= lvl;
+      const r = item?.levelRolls?.[lv] || { pv: 0, pm: 0, pe: 0 };
+      refs.lvCell.classList.toggle("is-dim", !active);
+      refs.lvCell.classList.toggle("is-active", active);
+      refs.pvCell.classList.toggle("is-dim", !active);
+      refs.pmCell.classList.toggle("is-dim", !active);
+      refs.peCell.classList.toggle("is-dim", !active);
+      refs.pcCell.classList.toggle("is-dim", !active);
+      refs.ppCell.classList.toggle("is-dim", !active);
+      refs.pvCell.textContent = active && toInt(r.pv, 0) > 0 ? String(toInt(r.pv, 0)) : "—";
+      refs.pmCell.textContent = active && toInt(r.pm, 0) > 0 ? String(toInt(r.pm, 0)) : "—";
+      refs.peCell.textContent = active && toInt(r.pe, 0) > 0 ? String(toInt(r.pe, 0)) : "—";
+      refs.pcCell.textContent = active ? "+3" : "—";
+      const ppLv = 6 + intVal + (lv % 2 === 1 ? 6 : 0);
+      refs.ppCell.textContent = active ? `+${ppLv}` : "—";
+    }
+  }
+
+  function syncCargoDisplay(item, totals) {
+    if (!cargoCapEl) return;
+    const str = Math.max(0, totals.for);
+    const cap = str * 5;
+    const mod = Number(item?.cargo?.mod) || 0;
+    const armas = Number(item?.cargo?.armas) || 0;
+    const defesas = Number(item?.cargo?.defesas) || 0;
+    const outros = Number(item?.cargo?.outros) || 0;
+    const atual = Math.round((mod + armas + defesas + outros) * 100) / 100;
+
+    let pen = 0;
+    if (atual > cap) {
+      pen = str > 0 ? Math.floor((atual - cap - 1) / str) + 1 : 99;
+    }
+
+    if (cargoAtualEl) {
+      cargoAtualEl.textContent = String(atual);
+      cargoAtualEl.classList.toggle("is-over", pen > 0);
+    }
+    if (cargoArmasEl) cargoArmasEl.textContent = String(armas);
+    if (cargoDefesasEl) cargoDefesasEl.textContent = String(defesas);
+    cargoCapEl.textContent = `${cap} kg`;
+
+    if (cargoStatusEl) {
+      if (pen > 0) {
+        cargoStatusEl.textContent = str > 0 ? `Sobrecarga +${pen} · +1 Exaustão` : "Acima da capacidade";
+        cargoStatusEl.classList.remove("is-ok");
+        cargoStatusEl.classList.add("is-over");
+      } else {
+        cargoStatusEl.textContent = `Livre: ${Math.round((cap - atual) * 100) / 100} kg`;
+        cargoStatusEl.classList.add("is-ok");
+        cargoStatusEl.classList.remove("is-over");
+      }
+      cargoStatusEl.title = "Acima da Carga: Paralisia/Lentidão +1 (e +1 a cada múltiplo de FOR além da Carga) + 1 Exaustão adicional em ações longas.";
+    }
+
+    if (cargoTiersEl) {
+      cargoTiersEl.innerHTML = "";
+      if (str <= 0) {
+        const p = document.createElement("span");
+        p.className = `sct-pill${atual > 0 ? " is-active-over" : " is-active"}`;
+        p.textContent = "FOR 0: 0 kg";
+        cargoTiersEl.appendChild(p);
+        return;
+      }
+      const p0 = document.createElement("span");
+      p0.className = `sct-pill${pen === 0 ? " is-active" : ""}`;
+      p0.textContent = `≤${cap}kg OK`;
+      cargoTiersEl.appendChild(p0);
+      for (let t = 1; t <= 4; t++) {
+        const lo = cap + (t - 1) * str + 1;
+        const hi = cap + t * str;
+        const p = document.createElement("span");
+        const isAct = pen === t || (t === 4 && pen >= 4);
+        p.className = `sct-pill${isAct ? " is-active-over" : ""}`;
+        p.textContent = t === 4 ? `${lo}+ (+4)` : `${lo}–${hi} (+${t})`;
+        cargoTiersEl.appendChild(p);
+      }
+    }
+  }
+
+  function syncAttrValues(item, editable) {
+    for (const def of BASE_ATTR_DEFS) {
+      const refs = baseRefs.get(def.key);
+      if (!refs) continue;
+      const r = getAttrRow(item, def.key);
+      if (document.activeElement !== refs.baseInp) refs.baseInp.value = String(r.base);
+      if (document.activeElement !== refs.mod1Inp) refs.mod1Inp.value = String(r.mod1);
+      if (document.activeElement !== refs.mod2Inp) refs.mod2Inp.value = String(r.mod2);
+      refs.baseInp.disabled = !editable;
+      refs.mod1Inp.disabled = !editable;
+      refs.mod2Inp.disabled = !editable;
+    }
+    for (const def of DERIVED_ATTR_DEFS) {
+      const refs = derivedRefs.get(def.key);
+      if (!refs) continue;
+      const modVal = toInt(item?.derivedMods?.[def.key], 0);
+      if (document.activeElement !== refs.modInp) refs.modInp.value = String(modVal);
+      refs.modInp.disabled = !editable;
+    }
+    for (const [key, refs] of vitalRefs.entries()) {
+      const modVal = toInt(item?.derivedMods?.[key], 0);
+      if (document.activeElement !== refs.modInp) refs.modInp.value = String(modVal);
+      refs.modInp.disabled = !editable;
+      refs.condSel.disabled = !editable;
+    }
+    if (dcRef) {
+      for (const [, refs] of skillRefs.entries()) {
+        if (refs.tickInp) refs.tickInp.disabled = !editable;
+      }
+    }
+    for (const [k, inp] of psychRefs.entries()) {
+      const v = toInt(item?.psychAttrs?.[k], 0);
+      if (document.activeElement !== inp) inp.value = String(v);
+      inp.disabled = !editable;
+    }
+    for (const [k, refs] of skillRefs.entries()) {
+      const sk = item?.skills?.[k] || { base: 0, mod: 0 };
+      const b = toInt(sk.base, 0);
+      const m = toInt(sk.mod, 0);
+      const tot = b + m;
+      if (document.activeElement !== refs.baseInp) refs.baseInp.value = String(b);
+      if (document.activeElement !== refs.modInp) refs.modInp.value = String(m);
+      refs.baseInp.disabled = !editable;
+      refs.modInp.disabled = !editable;
+      refs.totalEl.textContent = String(tot);
+      refs.row.classList.toggle("is-zero", tot === 0);
+    }
+    if (professionSubInput) {
+      if (document.activeElement !== professionSubInput) professionSubInput.value = item?.professionName || "";
+      professionSubInput.disabled = !editable;
+    }
+    for (let i = 0; i < customSkillRefs.length; i++) {
+      const refs = customSkillRefs[i];
+      const cs = (Array.isArray(item?.customSkills) && item.customSkills[i]) || { name: "", base: 0, mod: 0 };
+      const b = toInt(cs.base, 0);
+      const m = toInt(cs.mod, 0);
+      const tot = b + m;
+      if (document.activeElement !== refs.nameInp) refs.nameInp.value = cs.name || "";
+      if (document.activeElement !== refs.baseInp) refs.baseInp.value = String(b);
+      if (document.activeElement !== refs.modInp) refs.modInp.value = String(m);
+      refs.nameInp.disabled = !editable;
+      refs.baseInp.disabled = !editable;
+      refs.modInp.disabled = !editable;
+      refs.totalEl.textContent = String(tot);
+      refs.row.classList.toggle("is-zero", tot === 0);
+    }
+    for (const [k, refs] of statusCondRefs.entries()) {
+      const v = toInt(item?.statusConditions?.[k], 0);
+      if (document.activeElement !== refs.inp) refs.inp.value = String(v);
+      refs.inp.disabled = !editable;
+      refs.row.classList.toggle("is-zero", v === 0);
+    }
+    if (cargoModInputEl) {
+      if (document.activeElement !== cargoModInputEl) cargoModInputEl.value = String(Number(item?.cargo?.mod) || 0);
+      cargoModInputEl.disabled = !editable;
+    }
+    if (cargoOutrosInputEl) {
+      if (document.activeElement !== cargoOutrosInputEl) cargoOutrosInputEl.value = String(Number(item?.cargo?.outros) || 0);
+      cargoOutrosInputEl.disabled = !editable;
+    }
+    const ctrl = { ...defaultControl(), ...(item?.control || {}) };
+    if (pcBaseEl) { pcBaseEl.value = String(toInt(ctrl.pcBase, 10)); pcBaseEl.disabled = !editable; }
+    if (pcTalNatEl) { if (document.activeElement !== pcTalNatEl) pcTalNatEl.value = String(toInt(ctrl.pcTalNat, 0)); pcTalNatEl.disabled = !editable; }
+    if (pcTalSobEl) { if (document.activeElement !== pcTalSobEl) pcTalSobEl.value = String(toInt(ctrl.pcTalSob, 0)); pcTalSobEl.disabled = !editable; }
+    if (pcFalhasEl) { if (document.activeElement !== pcFalhasEl) pcFalhasEl.value = String(toInt(ctrl.pcFalhas, 0)); pcFalhasEl.disabled = !editable; }
+    if (ppExtraEl) { if (document.activeElement !== ppExtraEl) ppExtraEl.value = String(toInt(ctrl.ppExtra, 0)); ppExtraEl.disabled = !editable; }
+    if (ppHabEl) { if (document.activeElement !== ppHabEl) ppHabEl.value = String(toInt(ctrl.ppHab, 0)); ppHabEl.disabled = !editable; }
+    if (ppHabSobEl) { if (document.activeElement !== ppHabSobEl) ppHabSobEl.value = String(toInt(ctrl.ppHabSob, 0)); ppHabSobEl.disabled = !editable; }
+    if (ppTecEl) { if (document.activeElement !== ppTecEl) ppTecEl.value = String(toInt(ctrl.ppTec, 0)); ppTecEl.disabled = !editable; }
+    if (ppLimFalhaEl) { if (document.activeElement !== ppLimFalhaEl) ppLimFalhaEl.value = String(toInt(ctrl.limFalha, 0)); ppLimFalhaEl.disabled = !editable; }
+    if (ppImunEl) { ppImunEl.checked = Boolean(ctrl.imunPvBaixo); ppImunEl.disabled = !editable; }
+    const curLvl = Math.max(1, toInt(item?.level, 1));
+    if (ensureAutoLevelRolls(item, curLvl)) {
+      queueSave({ levelRolls: item.levelRolls });
+    }
+    recalcAllDisplayedTotals(item);
+  }
+
+  function makeIconBtn(label, title, onClick, extraClass = "") {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `sheets-icon-btn ${extraClass}`.trim();
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      onClick();
+    });
+    return b;
+  }
+
+  function renderTree() {
+    if (!sidebarListEl) return;
+    const { isGm } = getContext();
+    const q = searchQuery.trim().toLowerCase();
+    const allFolders = getAllFolders();
+    const allItems = Object.entries(items)
+      .map(([id, val]) => ({ ...val, id }))
+      .filter((it) => canSeeSheet(it))
+      .filter((it) => !q || String(it.name || "").toLowerCase().includes(q))
+      .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+
+    sidebarListEl.innerHTML = "";
+
+    const renderFolderNode = (folder, depth = 0) => {
+      const isHiddenEff = isFolderHiddenById(folder.id);
+      if (!isGm && isHiddenEff) {
+        // Ainda permite mostrar se o jogador for dono de alguma ficha lá dentro
+        const hasOwned = allItems.some((it) => it.folderId === folder.id);
+        if (!hasOwned) return;
+      }
+
+      const childrenFolders = allFolders.filter((cf) => cf.parentId === folder.id);
+      const folderItems = allItems.filter((it) => (it.folderId || "players") === folder.id);
+      if (q && folderItems.length === 0 && childrenFolders.length === 0) return;
+
+      const wrap = document.createElement("div");
+      wrap.className = "sheets-folder-group";
+
+      const head = document.createElement("div");
+      head.className = `sheets-folder-row${isHiddenEff ? " is-hidden-item" : ""}`;
+      head.style.paddingLeft = `${6 + depth * 12}px`;
+
+      const collapsed = collapsedFolders.has(folder.id);
+      const caret = document.createElement("span");
+      caret.className = "sheets-caret";
+      caret.textContent = collapsed ? "▸" : "▾";
+      head.appendChild(caret);
+
+      const title = document.createElement("span");
+      title.className = "sheets-folder-name";
+      title.textContent = `${folder.name} (${folderItems.length})`;
+      head.appendChild(title);
+
+      if (isGm) {
+        const actions = document.createElement("span");
+        actions.className = "sheets-row-actions";
+        actions.appendChild(
+          makeIconBtn(
+            folder.hidden ? "🙈" : "👁",
+            folder.hidden ? "Mostrar pasta aos jogadores" : "Ocultar pasta dos jogadores",
+            () => toggleFolderHidden(folder.id)
+          )
+        );
+        if (!DEFAULT_FOLDER_IDS.has(folder.id)) {
+          actions.appendChild(
+            makeIconBtn("✎", "Renomear pasta", () => renameFolder(folder.id, folder.name))
+          );
+          actions.appendChild(
+            makeIconBtn("×", "Remover pasta", () => deleteFolder(folder.id))
+          );
+        }
+        head.appendChild(actions);
+      }
+
+      head.addEventListener("click", () => {
+        if (collapsedFolders.has(folder.id)) collapsedFolders.delete(folder.id);
+        else collapsedFolders.add(folder.id);
+        renderTree();
+      });
+
+      wrap.appendChild(head);
+
+      if (!collapsed) {
+        for (const cf of childrenFolders) {
+          renderFolderNode(cf, depth + 1);
+        }
+        for (const item of folderItems) {
+          const row = document.createElement("div");
+          const itemHidden = Boolean(item.hidden) || isHiddenEff;
+          row.className = `sheets-item-row${item.id === selectedId ? " is-selected" : ""}${itemHidden ? " is-hidden-item" : ""}`;
+          row.style.paddingLeft = `${18 + depth * 12}px`;
+
+          const badge = document.createElement("span");
+          const tInfo = SHEET_TYPES[item.type] || SHEET_TYPES.player;
+          badge.className = `sheets-type-badge is-${item.type || "player"}`;
+          badge.textContent = tInfo.label;
+          row.appendChild(badge);
+
+          const nm = document.createElement("span");
+          nm.className = "sheets-item-name";
+          nm.textContent = item.name || "Nova Ficha";
+          row.appendChild(nm);
+
+          if (isGm) {
+            const acts = document.createElement("span");
+            acts.className = "sheets-row-actions";
+            acts.appendChild(
+              makeIconBtn(
+                item.hidden ? "🙈" : "👁",
+                item.hidden ? "Mostrar ficha aos jogadores" : "Ocultar ficha dos jogadores",
+                () => toggleSheetHidden(item.id)
+              )
+            );
+            row.appendChild(acts);
+          }
+
+          row.addEventListener("click", () => {
+            selectedId = item.id;
+            renderTree();
+            renderEditor();
+          });
+
+          wrap.appendChild(row);
+        }
+      }
+
+      sidebarListEl.appendChild(wrap);
+    };
+
+    for (const rootFolder of allFolders.filter((f) => !f.parentId)) {
+      renderFolderNode(rootFolder, 0);
+    }
+  }
+
+  function createFolder() {
+    const { isGm, db } = getContext();
+    if (!isGm) return;
+    const raw = window.prompt("Nome da nova pasta de fichas:");
+    const name = String(raw || "").trim().slice(0, 32);
+    if (!name) return;
+    const id = uid("fld");
+    const entry = { name, parentId: "", order: 20, hidden: false };
+    folders[id] = entry;
+    if (db) set(ref(db, getRoomPath(`folders/${id}`)), entry).catch(() => {});
+    renderTree();
+    renderEditor();
+  }
+
+  function renameFolder(id, curName) {
+    const { isGm, db } = getContext();
+    if (!isGm || !folders[id]) return;
+    const raw = window.prompt("Novo nome da pasta:", curName);
+    const name = String(raw || "").trim().slice(0, 32);
+    if (!name) return;
+    folders[id] = { ...folders[id], name };
+    if (db) update(ref(db, getRoomPath(`folders/${id}`)), { name }).catch(() => {});
+    renderTree();
+    renderEditor();
+  }
+
+  function toggleFolderHidden(id) {
+    const { isGm, db } = getContext();
+    if (!isGm) return;
+    const f = getFolderById(id);
+    if (!f) return;
+    const nextHidden = !f.hidden;
+    folders[id] = {
+      name: f.name,
+      parentId: f.parentId || "",
+      order: Number(f.order) || 0,
+      hidden: nextHidden
+    };
+    if (db) set(ref(db, getRoomPath(`folders/${id}`)), folders[id]).catch(() => {});
+    renderTree();
+    renderEditor();
+  }
+
+  function deleteFolder(id) {
+    const { isGm, db } = getContext();
+    if (!isGm || DEFAULT_FOLDER_IDS.has(id)) return;
+    if (!window.confirm("Remover esta pasta? As fichas dentro dela irão para 'Jogadores'.")) return;
+    delete folders[id];
+    if (db) remove(ref(db, getRoomPath(`folders/${id}`))).catch(() => {});
+    for (const [sid, s] of Object.entries(items)) {
+      if (s && s.folderId === id) {
+        s.folderId = "players";
+        if (db) update(ref(db, getRoomPath(`items/${sid}`)), { folderId: "players" }).catch(() => {});
+      }
+    }
+    renderTree();
+    renderEditor();
+  }
+
+  function emitSheetSync(id, item, isInitialLoad = false) {
+    const { onSheetSync } = getContext();
+    if (typeof onSheetSync === "function" && id && item) {
+      onSheetSync(id, item, computeSheetStats(item), isInitialLoad);
+    }
+  }
+
+  function createSheet() {
+    const { db, isGm, authorId, authorName } = getContext();
+    const id = uid("sh");
+    const defaultType = isGm ? "npc" : "player";
+    const defaultFolder = isGm ? "npcs" : "players";
+    const entry = {
+      name: "Nova Ficha",
+      type: defaultType,
+      folderId: defaultFolder,
+      ownerId: authorId || "",
+      ownerName: authorName || "Jogador",
+      hidden: false,
+      level: 1,
+      xp: 0,
+      playerName: authorName || "Jogador",
+      size: 0,
+      gender: "",
+      age: "",
+      description: "",
+      attrs: defaultAttrs(),
+      derivedMods: defaultDerivedMods(),
+      conditions: defaultConditions(),
+      psychAttrs: defaultPsychAttrs(),
+      skills: defaultSkills(),
+      customSkills: defaultCustomSkills(),
+      statusConditions: defaultStatusConditions(),
+      cargo: { mod: 0, armas: 0, defesas: 0, outros: 0 },
+      control: defaultControl(),
+      levelRolls: defaultLevelRolls(),
+      dcSkillKey: "armas_brancas",
+      professionName: "",
+      notes: "",
+      updatedAt: Date.now()
+    };
+    items[id] = entry;
+    selectedId = id;
+    if (db) set(ref(db, getRoomPath(`items/${id}`)), entry).catch(() => {});
+    emitSheetSync(id, entry);
+    renderTree();
+    renderEditor();
+    if (nameInputEl) {
+      nameInputEl.focus();
+      nameInputEl.select();
+    }
+  }
+
+  function toggleSheetHidden(id) {
+    const { isGm, db } = getContext();
+    if (!isGm || !items[id]) return;
+    const nextHidden = !items[id].hidden;
+    items[id].hidden = nextHidden;
+    if (db) update(ref(db, getRoomPath(`items/${id}`)), { hidden: nextHidden, updatedAt: Date.now() }).catch(() => {});
+    emitSheetSync(id, items[id]);
+    renderTree();
+    renderEditor();
+  }
+
+  function deleteSheet(id) {
+    const item = items[id];
+    if (!item || !canEditSheet(item)) return;
+    if (!window.confirm(`Excluir a ficha "${item.name || "Nova Ficha"}"?`)) return;
+    const { db, onSheetDelete } = getContext();
+    delete items[id];
+    if (selectedId === id) selectedId = "";
+    if (db) remove(ref(db, getRoomPath(`items/${id}`))).catch(() => {});
+    if (typeof onSheetDelete === "function") onSheetDelete(id);
+    renderTree();
+    renderEditor();
+  }
+
+  function queueSave(patch) {
+    const item = selectedId ? items[selectedId] : null;
+    if (!item || !canEditSheet(item)) return;
+    const targetId = selectedId;
+    Object.assign(item, patch, { updatedAt: Date.now() });
+    if (statusEl) statusEl.textContent = "Salvando...";
+    renderTree();
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const { db } = getContext();
+      if (db && targetId && items[targetId]) {
+        update(ref(db, getRoomPath(`items/${targetId}`)), {
+          ...patch,
+          updatedAt: Date.now()
+        }).catch(() => {});
+      }
+      if (targetId && items[targetId]) emitSheetSync(targetId, items[targetId]);
+      if (statusEl) statusEl.textContent = "Salvo";
+    }, 280);
+  }
+
+  if (addFolderBtn) addFolderBtn.addEventListener("click", createFolder);
+  if (addSheetBtn) addSheetBtn.addEventListener("click", createSheet);
+  if (searchInputEl) {
+    searchInputEl.addEventListener("input", () => {
+      searchQuery = searchInputEl.value;
+      renderTree();
+    });
+  }
+  if (nameInputEl) {
+    nameInputEl.addEventListener("input", () => {
+      queueSave({ name: nameInputEl.value.trim().slice(0, 48) || "Sem nome" });
+    });
+  }
+  if (typeSelectEl) {
+    typeSelectEl.addEventListener("change", () => {
+      queueSave({ type: typeSelectEl.value });
+      renderEditor();
+    });
+  }
+  if (folderSelectEl) {
+    folderSelectEl.addEventListener("change", () => {
+      queueSave({ folderId: folderSelectEl.value });
+      renderEditor();
+    });
+  }
+  if (visBtnEl) {
+    visBtnEl.addEventListener("click", () => {
+      if (selectedId) toggleSheetHidden(selectedId);
+    });
+  }
+  if (deleteBtnEl) {
+    deleteBtnEl.addEventListener("click", () => {
+      if (selectedId) deleteSheet(selectedId);
+    });
+  }
+  if (notesInputEl) {
+    notesInputEl.addEventListener("input", () => {
+      queueSave({ notes: notesInputEl.value.slice(0, 4000) });
+    });
+  }
+  if (levelInputEl) {
+    levelInputEl.addEventListener("input", () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item || !canEditSheet(item)) return;
+      const lvl = Math.max(1, Math.min(99, toInt(levelInputEl.value, 1)));
+      item.level = lvl;
+      const rolled = ensureAutoLevelRolls(item, lvl);
+      syncXpDisplay(item);
+      recalcAllDisplayedTotals(item);
+      queueSave(rolled ? { level: lvl, levelRolls: item.levelRolls } : { level: lvl });
+    });
+  }
+  if (xpInputEl) {
+    xpInputEl.addEventListener("input", () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item || !canEditSheet(item)) return;
+      const xp = Math.max(0, toInt(xpInputEl.value, 0));
+      item.xp = xp;
+      syncXpDisplay(item);
+      queueSave({ xp });
+    });
+  }
+  if (sizeInputEl) {
+    sizeInputEl.addEventListener("change", () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item || !canEditSheet(item)) return;
+      const sz = Math.max(-3, Math.min(10, toInt(sizeInputEl.value, 0)));
+      item.size = sz;
+      recalcAllDisplayedTotals(item);
+      queueSave({ size: sz });
+    });
+  }
+  if (genderInputEl) {
+    genderInputEl.addEventListener("input", () => {
+      queueSave({ gender: genderInputEl.value.slice(0, 24) });
+    });
+  }
+  if (ageInputEl) {
+    ageInputEl.addEventListener("input", () => {
+      queueSave({ age: ageInputEl.value.slice(0, 16) });
+    });
+  }
+  if (descInputEl) {
+    descInputEl.addEventListener("input", () => {
+      queueSave({ description: descInputEl.value.slice(0, 600) });
+    });
+  }
+  const onCargoChange = () => {
+    const item = selectedId ? items[selectedId] : null;
+    if (!item || !canEditSheet(item)) return;
+    const nextCargo = {
+      mod: Number(cargoModInputEl?.value) || 0,
+      armas: Number(item?.cargo?.armas) || 0,
+      defesas: Number(item?.cargo?.defesas) || 0,
+      outros: Number(cargoOutrosInputEl?.value) || 0
+    };
+    item.cargo = nextCargo;
+    syncCargoDisplay(item, getBaseTotals(item));
+    queueSave({ cargo: nextCargo });
+  };
+  if (cargoModInputEl) cargoModInputEl.addEventListener("input", onCargoChange);
+  if (cargoOutrosInputEl) cargoOutrosInputEl.addEventListener("input", onCargoChange);
+
+  const onControlChange = () => {
+    const item = selectedId ? items[selectedId] : null;
+    if (!item || !canEditSheet(item)) return;
+    const nextCtrl = {
+      pcBase: Math.max(0, toInt(pcBaseEl?.value, 10)),
+      pcSize: toInt(pcSizeEl?.value, 0),
+      pcTalNat: toInt(pcTalNatEl?.value, 0),
+      pcTalSob: toInt(pcTalSobEl?.value, 0),
+      pcFalhas: toInt(pcFalhasEl?.value, 0),
+      ppExtra: toInt(ppExtraEl?.value, 0),
+      ppHab: toInt(ppHabEl?.value, 0),
+      ppHabSob: toInt(ppHabSobEl?.value, 0),
+      ppTec: toInt(ppTecEl?.value, 0),
+      limFalha: toInt(ppLimFalhaEl?.value, 0),
+      imunPvBaixo: Boolean(ppImunEl?.checked)
+    };
+    item.control = nextCtrl;
+    syncControlDisplay(item, getBaseTotals(item), Math.max(1, toInt(item.level, 1)));
+    queueSave({ control: nextCtrl });
+  };
+  for (const el of [pcBaseEl, pcTalNatEl, pcTalSobEl, pcFalhasEl, ppExtraEl, ppHabEl, ppHabSobEl, ppTecEl, ppLimFalhaEl]) {
+    if (el) el.addEventListener(el === pcBaseEl ? "change" : "input", onControlChange);
+  }
+  if (ppImunEl) ppImunEl.addEventListener("change", onControlChange);
+
+  return {
+    connect() {
+      if (unsubFolders) { unsubFolders(); unsubFolders = null; }
+      if (unsubItems) { unsubItems(); unsubItems = null; }
+      const { db, roomId, isGm } = getContext();
+      if (addFolderBtn) addFolderBtn.hidden = !isGm;
+      folders = {};
+      items = {};
+      selectedId = "";
+      if (db && roomId) {
+        unsubFolders = onValue(ref(db, getRoomPath("folders")), (snap) => {
+          folders = snap.val() || {};
+          renderTree();
+          renderEditor();
+        });
+        unsubItems = onValue(ref(db, getRoomPath("items")), (snap) => {
+          items = snap.val() || {};
+          if (selectedId && !items[selectedId]) selectedId = "";
+          const { isGm: gmNow, authorId: meId } = getContext();
+          for (const [sid, sVal] of Object.entries(items)) {
+            if (!sVal) continue;
+            if (gmNow || (sVal.ownerId && sVal.ownerId === meId)) {
+              emitSheetSync(sid, sVal, true);
+            }
+          }
+          renderTree();
+          renderEditor();
+        });
+      } else {
+        renderTree();
+        renderEditor();
+      }
+    },
+    disconnect() {
+      if (unsubFolders) { unsubFolders(); unsubFolders = null; }
+      if (unsubItems) { unsubItems(); unsubItems = null; }
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      folders = {};
+      items = {};
+      selectedId = "";
+    },
+    refresh() {
+      const { isGm } = getContext();
+      if (addFolderBtn) addFolderBtn.hidden = !isGm;
+      renderTree();
+      renderEditor();
+    }
+  };
+}

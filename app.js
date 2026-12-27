@@ -17,10 +17,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261226zy";
-import { createWhispersController } from "./whispers.js?v=20261226zy";
-import { createLogsController } from "./logs.js?v=20261226zy";
-import { createSfx } from "./sfx.js?v=20261226zy";
+import { createBoardController } from "./board.js?v=20261227w";
+import { createWhispersController } from "./whispers.js?v=20261227w";
+import { createLogsController } from "./logs.js?v=20261227w";
+import { createSfx } from "./sfx.js?v=20261227w";
+import { createSheetsController } from "./sheets.js?v=20261227w";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -297,6 +298,103 @@ const boardController = createBoardController(() => ({
   onTurnChange: (name) => appendNotice(`Turno de ${name}`),
   onExecuteTokenRoll: executeTokenRoll
 }));
+
+const sheetsController = createSheetsController(() => ({
+  db,
+  roomId: currentSession?.roomKey || "",
+  isGm: Boolean(currentSession?.isGm),
+  authorId: currentSession?.authorId || "",
+  authorName: currentSession?.name || "Jogador",
+  onSheetSync: (sheetId, sheetData, stats, isInitialLoad) => {
+    if (boardController && typeof boardController.syncTokenFromSheet === "function") {
+      boardController.syncTokenFromSheet(sheetId, sheetData, stats, isInitialLoad);
+    }
+    if (
+      currentSession &&
+      sheetData &&
+      sheetData.type === "player" &&
+      sheetData.ownerId === currentSession.authorId &&
+      stats
+    ) {
+      const sh = currentSession.sheet || {};
+      const nextPvMax = String(stats.pvMax);
+      const nextPmMax = String(stats.pmMax);
+      const nextPeMax = String(stats.peMax);
+      const nextDcMax = String(stats.dcMax);
+      const changed =
+        sh.pvMax !== nextPvMax ||
+        sh.pmMax !== nextPmMax ||
+        sh.peMax !== nextPeMax ||
+        sh.c1Max !== nextDcMax;
+      const parts = normalizeBodyParts(sh.parts);
+      const corePartIds = ["head", "body", "armL", "armR", "legL", "legR"];
+      let partsChanged = false;
+      for (const pid of corePartIds) {
+        if (!parts[pid]) continue;
+        const oldMax = Number(parts[pid].max) || 0;
+        const oldCur = Number(parts[pid].cur) || 0;
+        if (parts[pid].max !== nextPvMax) {
+          parts[pid].max = nextPvMax;
+          partsChanged = true;
+        }
+        if (oldMax === 0 || oldCur > stats.pvMax) {
+          parts[pid].cur = nextPvMax;
+          partsChanged = true;
+        }
+      }
+      if (changed || partsChanged) {
+        sh.pvMax = nextPvMax;
+        sh.pmMax = nextPmMax;
+        sh.peMax = nextPeMax;
+        sh.c1Max = nextDcMax;
+        sh.parts = parts;
+        if (!sh.pvCur || Number(sh.pvCur) > stats.pvMax) sh.pvCur = nextPvMax;
+        if (!sh.pmCur || Number(sh.pmCur) > stats.pmMax) sh.pmCur = nextPmMax;
+        if (!sh.peCur || Number(sh.peCur) > stats.peMax) sh.peCur = nextPeMax;
+        if (!sh.c1Cur || Number(sh.c1Cur) > stats.dcMax) sh.c1Cur = nextDcMax;
+        currentSession.sheet = sh;
+        scheduleSheetSave();
+        renderUsers(
+          roomUsersList.map((u) =>
+            u.id === currentSession.authorId ? { ...u, sheet: currentSession.sheet } : u
+          )
+        );
+      }
+    }
+  },
+  onSheetDelete: (sheetId) => {
+    if (boardController && typeof boardController.removeTokenForSheet === "function") {
+      boardController.removeTokenForSheet(sheetId);
+    }
+  }
+}));
+
+const appTabGameBtn = document.getElementById("app-tab-game");
+const appTabSheetBtn = document.getElementById("app-tab-sheet");
+const chatLayoutEl = document.querySelector("#chat-view > .chat-layout");
+const sheetViewEl = document.getElementById("sheet-view");
+
+function setAppViewTab(tab) {
+  const isSheet = tab === "sheet";
+  if (appTabGameBtn) {
+    appTabGameBtn.classList.toggle("is-active", !isSheet);
+    appTabGameBtn.setAttribute("aria-selected", String(!isSheet));
+  }
+  if (appTabSheetBtn) {
+    appTabSheetBtn.classList.toggle("is-active", isSheet);
+    appTabSheetBtn.setAttribute("aria-selected", String(isSheet));
+  }
+  if (chatLayoutEl) chatLayoutEl.hidden = isSheet;
+  if (sheetViewEl) sheetViewEl.hidden = !isSheet;
+  if (isSheet) {
+    sheetsController.refresh();
+  } else {
+    requestAnimationFrame(() => boardController.resize());
+  }
+}
+
+if (appTabGameBtn) appTabGameBtn.addEventListener("click", () => setAppViewTab("game"));
+if (appTabSheetBtn) appTabSheetBtn.addEventListener("click", () => setAppViewTab("sheet"));
 let currentUserRef = null;
 let currentTypingRef = null;
 let knownUsers = null;
@@ -2124,6 +2222,7 @@ function disconnectRoom() {
   gmSpeakerSelect.hidden = true;
   chatLockBtn.hidden = true;
   boardController.disconnect();
+  sheetsController.disconnect();
   if (currentTypingRef) {
     remove(currentTypingRef).catch(() => {});
     currentTypingRef = null;
@@ -2493,6 +2592,7 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
     renderHandouts(localHandouts);
     logsController.connect();
     boardController.connect();
+  sheetsController.connect();
     appendSystemMessage("Modo de demonstração local", [
       "Preencha o arquivo config.js com as credenciais do Firebase para sincronizar em tempo real.",
       "Você ainda pode testar /help, /r 2d10+3 e os botões rápidos abaixo."
@@ -2551,6 +2651,7 @@ async function enterRoom({ roomSlug, name, color, textColor, isGm, authorId, ava
   });
 
   boardController.connect();
+  sheetsController.connect();
 
   const pinRef = ref(database, `rooms/${roomKey}/pin`);
   unsubscribePin = onValue(pinRef, (snapshot) => {

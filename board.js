@@ -4431,7 +4431,9 @@ export function createBoardController(getContext) {
       visible: sourceToken.visible !== false,
       elevation: clampElevation(sourceToken.elevation),
       scale: getTokenScale(sourceToken),
-      statuses: Array.isArray(sourceToken.statuses) ? [...sourceToken.statuses] : []
+      statuses: Array.isArray(sourceToken.statuses) ? [...sourceToken.statuses] : [],
+      ...(sourceToken.bars ? { bars: JSON.parse(JSON.stringify(sourceToken.bars)) } : {}),
+      ...(sourceToken.sheetId ? { sheetId: sourceToken.sheetId } : {})
     };
     const { db } = getContext();
     if (db) {
@@ -4867,8 +4869,14 @@ export function createBoardController(getContext) {
     if (visField) visField.hidden = !isGm;
 
     tokenNameInput.value = existingToken?.name || "";
-    const kind = ["player", "prop", "info"].includes(existingToken?.kind) ? existingToken.kind : "npc";
+    const kind = ["player", "prop", "info"].includes(existingToken?.kind) ? existingToken.kind : (existingToken ? "npc" : "prop");
+    for (const opt of tokenKindInput.options) {
+      const restricted = !existingToken && (opt.value === "npc" || opt.value === "player");
+      opt.hidden = restricted;
+      opt.disabled = restricted;
+    }
     tokenKindInput.value = kind;
+    tokenModalTitle.textContent = existingToken ? "Editar token" : "Novo token (Prop / ! — NPC/PJ via Ficha)";
     tokenNoteInput.value = existingToken?.note || "";
     syncTokenFormFields(kind);
     populateFolderOptions(existingToken ? getTokenFolderId(existingToken) : defaultFolderForKind(kind));
@@ -6816,12 +6824,104 @@ export function createBoardController(getContext) {
     });
   }
 
+  function syncTokenFromSheet(sheetId, sheetData, stats, isInitialLoad = false) {
+    if (!sheetId || !sheetData) return;
+    const { db } = getContext();
+    if (isInitialLoad && db && Object.keys(tokens).length === 0) return;
+    const tokenId = `sh_${sheetId}`;
+    const isPlayer = sheetData.type === "player";
+    const kind = isPlayer ? "player" : "npc";
+    const defaultColor = isPlayer ? "#5cb874" : sheetData.type === "enemy" ? "#c95a5a" : "#c99a5a";
+    const name = String(sheetData.name || "Nova Ficha").trim().slice(0, 32) || "Nova Ficha";
+    const visible = !sheetData.hidden;
+    const pvMax = Math.max(0, Math.round(Number(stats?.pvMax) || 0));
+    const pmMax = Math.max(0, Math.round(Number(stats?.pmMax) || 0));
+    const peMax = Math.max(0, Math.round(Number(stats?.peMax) || 0));
+    const existing = tokens[tokenId];
+
+    if (!existing) {
+      const next = {
+        id: tokenId,
+        sheetId,
+        name,
+        kind,
+        color: defaultColor,
+        folderId: isPlayer ? "players" : "npcs",
+        ownerId: isPlayer ? String(sheetData.ownerId || "") : "",
+        visible,
+        onMap: false,
+        mapId: "",
+        q: 0,
+        r: 0
+      };
+      if (kind === "npc") {
+        next.bars = { pvCur: pvMax, pvMax, pmCur: pmMax, pmMax, peCur: peMax, peMax };
+      }
+      tokens[tokenId] = next;
+      if (db) {
+        set(ref(db, getBoardPath(`tokens/${tokenId}`)), next).catch(() => {});
+      }
+    } else {
+      const patch = { name, kind, visible, sheetId };
+      if (kind === "npc") {
+        const curB = getNpcBars(existing);
+        const nextBars = {
+          pvMax,
+          pmMax,
+          peMax,
+          pvCur: curB.pvMax <= 0 ? pvMax : Math.min(curB.pvCur, pvMax),
+          pmCur: curB.pmMax <= 0 ? pmMax : Math.min(curB.pmCur, pmMax),
+          peCur: curB.peMax <= 0 ? peMax : Math.min(curB.peCur, peMax)
+        };
+        patch.bars = nextBars;
+      }
+      Object.assign(existing, patch);
+      if (db) {
+        update(ref(db, getBoardPath(`tokens/${tokenId}`)), patch).catch(() => {});
+      }
+      // Propaga barras máximas e nome para clones já no mapa
+      for (const [cid, ct] of Object.entries(tokens)) {
+        if (!ct || ct.isClone !== true || ct.templateId !== tokenId) continue;
+        const cPatch = { name, kind, visible };
+        if (kind === "npc") {
+          const cb = getNpcBars(ct);
+          cPatch.bars = {
+            pvMax,
+            pmMax,
+            peMax,
+            pvCur: cb.pvMax <= 0 ? pvMax : Math.min(cb.pvCur, pvMax),
+            pmCur: cb.pmMax <= 0 ? pmMax : Math.min(cb.pmCur, pmMax),
+            peCur: cb.peMax <= 0 ? peMax : Math.min(cb.peCur, peMax)
+          };
+        }
+        Object.assign(ct, cPatch);
+        if (db) update(ref(db, getBoardPath(`tokens/${cid}`)), cPatch).catch(() => {});
+      }
+    }
+    renderTokensList();
+    scheduleRender();
+  }
+
+  function removeTokenForSheet(sheetId) {
+    if (!sheetId) return;
+    const { db } = getContext();
+    const tokenId = `sh_${sheetId}`;
+    if (tokens[tokenId]) {
+      delete tokens[tokenId];
+      if (db) remove(ref(db, getBoardPath(`tokens/${tokenId}`))).catch(() => {});
+      renderTokensList();
+      scheduleRender();
+    }
+  }
+
   return {
     connect,
     disconnect,
     resize: resizeCanvas,
     refreshUsers: renderMapsList,
     getNpcSpeakers,
-    onPlayerTokenRollSent
+    onPlayerTokenRollSent,
+    syncTokenFromSheet,
+    removeTokenForSheet
   };
 }
