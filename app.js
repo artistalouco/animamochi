@@ -17,11 +17,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261227x";
-import { createWhispersController } from "./whispers.js?v=20261227x";
-import { createLogsController } from "./logs.js?v=20261227x";
-import { createSfx } from "./sfx.js?v=20261227x";
-import { createSheetsController } from "./sheets.js?v=20261227x";
+import { createBoardController } from "./board.js?v=20261227al";
+import { createWhispersController } from "./whispers.js?v=20261227al";
+import { createLogsController } from "./logs.js?v=20261227al";
+import { createSfx } from "./sfx.js?v=20261227al";
+import { createSheetsController } from "./sheets.js?v=20261227al";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -227,7 +227,7 @@ const logsController = createLogsController(() => ({
   }
 }));
 
-async function executeTokenRoll({ tokenName, title, formula, costPm, costPe, costDc }) {
+async function executeTokenRoll({ tokenName, title, formula, costPm, costPe, costDc, costPa }) {
   if (!currentSession) return;
   if (isChatLocked && !currentSession.isGm) {
     showToast("Chat bloqueado pelo Mestre");
@@ -270,8 +270,12 @@ async function executeTokenRoll({ tokenName, title, formula, costPm, costPe, cos
       )
     );
   }
+  const paAmt = costPa !== undefined ? Math.max(0, Math.round(Number(costPa) || 0)) : 1;
+  if (paAmt > 0) {
+    costParts.push(`PA -${paAmt}`);
+  }
   if (boardController && typeof boardController.onPlayerTokenRollSent === "function") {
-    boardController.onPlayerTokenRollSent();
+    boardController.onPlayerTokenRollSent(paAmt);
   }
 
   const reasonBase = tokenName ? `${tokenName} — ${title}` : title;
@@ -373,8 +377,21 @@ const sheetsController = createSheetsController(() => ({
 
 const appTabGameBtn = document.getElementById("app-tab-game");
 const appTabSheetBtn = document.getElementById("app-tab-sheet");
+const gameUnreadBadgeEl = document.getElementById("game-unread-badge");
 const chatLayoutEl = document.querySelector("#chat-view > .chat-layout");
 const sheetViewEl = document.getElementById("sheet-view");
+let gameTabUnreadCount = 0;
+
+function updateGameUnreadBadge() {
+  if (!gameUnreadBadgeEl) return;
+  if (gameTabUnreadCount > 0) {
+    gameUnreadBadgeEl.textContent = gameTabUnreadCount > 99 ? "99+" : String(gameTabUnreadCount);
+    gameUnreadBadgeEl.hidden = false;
+  } else {
+    gameUnreadBadgeEl.textContent = "0";
+    gameUnreadBadgeEl.hidden = true;
+  }
+}
 
 function setAppViewTab(tab) {
   const isSheet = tab === "sheet";
@@ -391,6 +408,8 @@ function setAppViewTab(tab) {
   if (isSheet) {
     sheetsController.refresh();
   } else {
+    gameTabUnreadCount = 0;
+    updateGameUnreadBadge();
     requestAnimationFrame(() => boardController.resize());
   }
 }
@@ -1023,6 +1042,16 @@ function appendMessage(msg, msgId = null) {
     targetEl.classList.add("msg-unread");
     unreadCount += 1;
     updateTabTitle();
+  }
+
+  if (
+    sheetViewEl &&
+    !sheetViewEl.hidden &&
+    msg.authorId !== currentSession.authorId &&
+    (msg.timestamp || Date.now()) >= roomEnteredAt
+  ) {
+    gameTabUnreadCount += 1;
+    updateGameUnreadBadge();
   }
 
   if (shouldScroll) scrollToBottom(true);
@@ -2225,6 +2254,8 @@ function disconnectRoom() {
   chatLockBtn.hidden = true;
   boardController.disconnect();
   sheetsController.disconnect();
+  gameTabUnreadCount = 0;
+  updateGameUnreadBadge();
   if (currentTypingRef) {
     remove(currentTypingRef).catch(() => {});
     currentTypingRef = null;

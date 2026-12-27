@@ -282,9 +282,11 @@ export function createBoardController(getContext) {
   const rollNameInput = document.getElementById("board-roll-name");
   const rollFormulaInput = document.getElementById("board-roll-formula");
   const rollRangeInput = document.getElementById("board-roll-range");
+  const rollRangeTypeInput = document.getElementById("board-roll-range-type");
   const rollPmInput = document.getElementById("board-roll-pm");
   const rollPeInput = document.getElementById("board-roll-pe");
   const rollDcInput = document.getElementById("board-roll-dc");
+  const rollPaInput = document.getElementById("board-roll-pa");
   const rollErrorEl = document.getElementById("board-roll-error");
 
   const ctxMenu = document.getElementById("board-context-menu");
@@ -501,6 +503,8 @@ export function createBoardController(getContext) {
   let activeRollsTokenId = null;
   let editingRollId = null;
   let rangePreview = null;
+  let pendingTargetRoll = null;
+  let rangeHoverCell = null;
 
   let localState = {
     activeMapId: null,
@@ -2258,10 +2262,11 @@ export function createBoardController(getContext) {
     }
   }
 
-  function setRangePreview(token, rangeTiles) {
+  function setRangePreview(token, rangeTiles, rangeType = "circle") {
     const map = getActiveMap();
-    const r = Math.max(0, Math.round(Number(rangeTiles) || 0));
-    if (!token || !map || r <= 0) {
+    const safeType = ["line", "cone", "self", "wall"].includes(rangeType) ? rangeType : "circle";
+    const r = safeType === "self" ? 0 : Math.max(0, Math.round(Number(rangeTiles) || 0));
+    if (!token || !map || (safeType !== "self" && r <= 0)) {
       rangePreview = null;
       rangeClearBtn.hidden = true;
       render();
@@ -2270,18 +2275,74 @@ export function createBoardController(getContext) {
     rangePreview = {
       tokenId: token.id,
       mapId: map.id,
-      range: r
+      range: r,
+      rangeType: safeType
     };
-    rangeClearBtn.textContent = `Alcance: ${r} (${formatDistance(r, map)}) · ×`;
+    const typeNames = { circle: "Circular", line: "Linha", cone: "Cone", self: "Self", wall: "Wall Line" };
+    rangeClearBtn.textContent = safeType === "self"
+      ? `Alcance: Self · ×`
+      : `Alcance ${typeNames[safeType]}: ${r} (${formatDistance(r, map)}) · ×`;
     rangeClearBtn.hidden = false;
     render();
   }
 
   function clearRangePreview() {
+    pendingTargetRoll = null;
+    rangeHoverCell = null;
     if (!rangePreview) return;
     rangePreview = null;
     rangeClearBtn.hidden = true;
     render();
+  }
+
+  function getRangePreviewCells(origin, range, rangeType, hoverCell, cells, map) {
+    const safeType = ["line", "cone", "self", "wall"].includes(rangeType) ? rangeType : "circle";
+    if (safeType === "self") {
+      return cells.filter((c) => c.q === origin.q && c.r === origin.r);
+    }
+    if (safeType === "circle") {
+      return cells.filter((c) => !isCellBlocked(map, c.q, c.r) && cellDistance(origin, c, map) <= range);
+    }
+    const target = hoverCell || { q: origin.q + 1, r: origin.r };
+    const oP = cellToPlane(origin.q, origin.r, map);
+    const tP = cellToPlane(target.q, target.r, map);
+    let dx = tP.x - oP.x;
+    let dy = tP.y - oP.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) {
+      dx = 1;
+      dy = 0;
+    } else {
+      dx /= len;
+      dy /= len;
+    }
+    if (safeType === "wall") {
+      // Linha perpendicular centrada no tile apontado, com largura `range`
+      const halfSpan = Math.max(1, range) / 2;
+      const stepPx = map.gridType === "square" ? SQUARE_SIZE : HEX_SIZE * 1.65;
+      const px = -dy;
+      const py = dx;
+      return cells.filter((c) => {
+        if (isCellBlocked(map, c.q, c.r)) return false;
+        const cP = cellToPlane(c.q, c.r, map);
+        const rx = cP.x - tP.x;
+        const ry = cP.y - tP.y;
+        const alongWall = Math.abs(rx * px + ry * py);
+        const perpWall = Math.abs(rx * dx + ry * dy);
+        return alongWall <= halfSpan * stepPx + 2 && perpWall <= stepPx * 0.6;
+      });
+    }
+    // line ou cone usando getAoeCells existente limitado a `range`
+    const farTarget = {
+      q: origin.q + Math.round((dx * range * (map.gridType === "square" ? 1 : 1))),
+      r: origin.r + Math.round((dy * range * (map.gridType === "square" ? 1 : 1)))
+    };
+    const shapeCells = getAoeCells(origin, hoverCell || farTarget, safeType, cells, map);
+    const limited = shapeCells.filter((c) => !isCellBlocked(map, c.q, c.r) && cellDistance(origin, c, map) <= range);
+    if (!limited.some((c) => c.q === origin.q && c.r === origin.r)) {
+      limited.push({ q: origin.q, r: origin.r });
+    }
+    return limited;
   }
 
   function getRollsArray(token) {
@@ -2297,6 +2358,8 @@ export function createBoardController(getContext) {
     if (Number(roll.costPm) > 0) parts.push(`PM -${roll.costPm}`);
     if (Number(roll.costPe) > 0) parts.push(`PE -${roll.costPe}`);
     if (Number(roll.costDc) > 0) parts.push(`DC -${roll.costDc}`);
+    const paVal = roll.costPa !== undefined ? Math.max(0, Number(roll.costPa) || 0) : 1;
+    if (paVal > 0) parts.push(`PA -${paVal}`);
     return parts.join(", ");
   }
 
@@ -2331,7 +2394,10 @@ export function createBoardController(getContext) {
       title.addEventListener("click", () => openRollEditModal(r));
 
       const details = [r.formula];
-      if (Number(r.range) > 0) details.push(`${r.range}t`);
+      const rType = ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle";
+      const typeNames = { circle: "Circ.", line: "Linha", cone: "Cone", self: "Self", wall: "Wall" };
+      if (rType === "self") details.push("Self");
+      else if (Number(r.range) > 0) details.push(`${r.range}t ${typeNames[rType]}`);
       const costStr = formatRollCostsSummary(r);
       if (costStr) details.push(costStr);
 
@@ -2349,7 +2415,7 @@ export function createBoardController(getContext) {
         previewBtn.className = "btn btn-ghost";
         previewBtn.textContent = "Prever";
         previewBtn.addEventListener("click", () => {
-          setRangePreview(token, r.range);
+          setRangePreview(token, r.range, r.rangeType || "circle");
           rollsModal.hidden = true;
         });
         actions.appendChild(previewBtn);
@@ -2370,11 +2436,21 @@ export function createBoardController(getContext) {
             formula: r.formula,
             costPm: Math.max(0, Number(r.costPm) || 0),
             costPe: Math.max(0, Number(r.costPe) || 0),
-            costDc: Math.max(0, Number(r.costDc) || 0)
+            costDc: Math.max(0, Number(r.costDc) || 0),
+            costPa: r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1,
+            rangeType: ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle"
           });
         }
       });
       actions.appendChild(rollBtn);
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-ghost";
+      editBtn.textContent = "✎";
+      editBtn.title = "Editar rolagem";
+      editBtn.addEventListener("click", () => openRollEditModal(r));
+      actions.appendChild(editBtn);
 
       const delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -2412,9 +2488,15 @@ export function createBoardController(getContext) {
     rollNameInput.value = existingRoll?.title || "";
     rollFormulaInput.value = existingRoll?.formula || "2d10";
     rollRangeInput.value = String(existingRoll?.range ?? 1);
+    if (rollRangeTypeInput) {
+      rollRangeTypeInput.value = ["line", "cone", "self", "wall"].includes(existingRoll?.rangeType)
+        ? existingRoll.rangeType
+        : "circle";
+    }
     rollPmInput.value = String(existingRoll?.costPm ?? 0);
     rollPeInput.value = String(existingRoll?.costPe ?? 0);
     rollDcInput.value = String(existingRoll?.costDc ?? 0);
+    if (rollPaInput) rollPaInput.value = String(existingRoll?.costPa ?? 1);
     rollEditModal.hidden = false;
     rollNameInput.focus();
   }
@@ -2451,7 +2533,7 @@ export function createBoardController(getContext) {
     const pPos = cellToPlane(Number(token.q) || 0, Number(token.r) || 0, map);
     const wPos = planeToWorld(pPos.x, pPos.y, map);
     const isIso = isIsoMode(map);
-    const terrainH = getCellTerrainHeight(curMapForSize, Number(token.q) || 0, Number(token.r) || 0);
+    const terrainH = getCellTerrainHeight(map, Number(token.q) || 0, Number(token.r) || 0);
     const elev = isIso ? clampElevation(token.elevation) + terrainH : 0;
     const yLift = isIso ? HEX_SIZE * 0.72 * 0.45 : 0;
     camX = wPos.x;
@@ -3111,37 +3193,6 @@ export function createBoardController(getContext) {
       }
     }
 
-    if (playerMoveTokenId && playerMoveReachable.size > 0) {
-      ctx.fillStyle = "rgba(72, 148, 240, 0.34)";
-      ctx.strokeStyle = "rgba(140, 196, 255, 0.85)";
-      ctx.lineWidth = 1.4;
-      for (const key of playerMoveReachable) {
-        const [qs, rs] = key.split(",");
-        const pos = cellToPlane(Number(qs) || 0, Number(rs) || 0, map);
-        traceCellPath(pos.x, pos.y, 1, map);
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-
-    if (rangePreview && rangePreview.mapId === map.id && tokens[rangePreview.tokenId]) {
-      const src = tokens[rangePreview.tokenId];
-      const origin = { q: Number(src.q) || 0, r: Number(src.r) || 0 };
-      ctx.fillStyle = "rgba(224, 110, 82, 0.24)";
-      ctx.strokeStyle = "rgba(240, 190, 150, 0.55)";
-      ctx.lineWidth = 1;
-      for (const cell of cells) {
-        if (isCellBlocked(map, cell.q, cell.r)) continue;
-        const d = cellDistance(origin, cell, map);
-        if (d > 0 && d <= rangePreview.range) {
-          const pos = cellToPlane(cell.q, cell.r, map);
-          traceCellPath(pos.x, pos.y, 1, map);
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
-    }
-
     if (draggingToken && dragTargetHex) {
       const destFoot = getTokenFootprintCells({ ...draggingToken, q: dragTargetHex.q, r: dragTargetHex.r }, map);
       ctx.fillStyle = "rgba(240, 190, 150, 0.28)";
@@ -3199,6 +3250,34 @@ export function createBoardController(getContext) {
       ctx.stroke();
       return yOff;
     };
+
+    // Alcance de Movimento (azul) desenhado acima dos blocos de terreno e respeitando altura
+    if (playerMoveTokenId && playerMoveReachable.size > 0) {
+      for (const key of playerMoveReachable) {
+        if (!cellSet.has(key)) continue;
+        const [qs, rs] = key.split(",");
+        drawElevatedTilePoly(Number(qs) || 0, Number(rs) || 0, "rgba(72, 148, 240, 0.36)", "rgba(140, 196, 255, 0.9)", 1.5);
+      }
+    }
+
+    // Alcance de Roll (Circular, Linha, Cone, Self, Wall Line) acima dos blocos de terreno e respeitando altura
+    let validRollTargetCells = null;
+    if (rangePreview && rangePreview.mapId === map.id && tokens[rangePreview.tokenId]) {
+      const src = tokens[rangePreview.tokenId];
+      const origin = { q: Number(src.q) || 0, r: Number(src.r) || 0 };
+      const rCells = getRangePreviewCells(origin, rangePreview.range, rangePreview.rangeType, rangeHoverCell, cells, map);
+      validRollTargetCells = new Set(rCells.map((c) => `${c.q},${c.r}`));
+      for (const cell of rCells) {
+        const isSelf = cell.q === origin.q && cell.r === origin.r;
+        drawElevatedTilePoly(
+          cell.q,
+          cell.r,
+          isSelf ? "rgba(240, 190, 150, 0.34)" : "rgba(224, 110, 82, 0.30)",
+          isSelf ? "#ffdcb8" : "rgba(240, 190, 150, 0.72)",
+          isSelf ? 1.8 : 1.15
+        );
+      }
+    }
 
     // Áreas persistentes por tile respeitando altura do terreno
     const zoneTilesObj = getZoneTilesObj(map);
@@ -3542,6 +3621,33 @@ export function createBoardController(getContext) {
     }
 
     if (tokenWalkAnims.size > 0) {
+      scheduleRender();
+    }
+
+    // Seta (▼) pulsante acima dos tokens atingidos/válidos no alcance do Roll
+    if (pendingTargetRoll && validRollTargetCells && validRollTargetCells.size > 0) {
+      const pulse = Math.sin(performance.now() * 0.008) * 4;
+      for (const { token, wPos } of list) {
+        const tKey = `${Number(token.q) || 0},${Number(token.r) || 0}`;
+        if (!validRollTargetCells.has(tKey)) continue;
+        const th = getCellTerrainHeight(map, Number(token.q) || 0, Number(token.r) || 0);
+        const totalElev = isIso ? clampElevation(token.elevation) + th : 0;
+        const rTok = getTokenRadius(token, map);
+        const ax = wPos.x;
+        const ay = wPos.y - totalElev * ELEV_STEP_PX * elevProjHi - rTok * (isIso ? 2.15 : 1.75) + pulse;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(ax, ay + 9);
+        ctx.lineTo(ax - 7, ay - 2);
+        ctx.lineTo(ax + 7, ay - 2);
+        ctx.closePath();
+        ctx.fillStyle = token.id === pendingTargetRoll.tokenId ? "#ffe08a" : "#ff6b57";
+        ctx.fill();
+        ctx.strokeStyle = "#120f0d";
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.restore();
+      }
       scheduleRender();
     }
 
@@ -4114,7 +4220,7 @@ export function createBoardController(getContext) {
     }
   }
 
-  function onPlayerTokenRollSent() {
+  function onPlayerTokenRollSent(costPa = 1) {
     const { isGm } = getContext();
     const map = getActiveMap();
     if (isGm || !map) return;
@@ -4123,7 +4229,8 @@ export function createBoardController(getContext) {
     const activeTokenId = combat.order[combat.turnIndex];
     if (activeTokenId && activeTokenId === activeRollsTokenId && tokens[activeTokenId] && canMoveToken({ id: activeTokenId, ...tokens[activeTokenId] })) {
       playerMoveCombo = false;
-      spendPlayerActionPoint(map);
+      const amt = Math.max(0, Math.round(Number(costPa) || 0));
+      if (amt > 0) spendPlayerActionPoint(map, amt);
     }
   }
 
@@ -4170,9 +4277,76 @@ export function createBoardController(getContext) {
     rollBtn.disabled = locked;
     rollBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      closeActionMenu();
       clearPlayerMoveMode();
-      openRollsModal(token);
+      const savedRolls = getRollsArray(token);
+      if (savedRolls.length === 0) {
+        closeActionMenu();
+        openRollsModal(token);
+        return;
+      }
+      actionMenuEl.textContent = "";
+
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "action-menu-btn";
+      backBtn.textContent = "← Voltar";
+      backBtn.addEventListener("click", (e2) => {
+        e2.stopPropagation();
+        openActionMenu(token, clientX, clientY);
+      });
+      actionMenuEl.appendChild(backBtn);
+
+      for (const r of savedRolls) {
+        const rb = document.createElement("button");
+        rb.type = "button";
+        rb.className = "action-menu-btn";
+        const rRange = Math.max(0, Math.round(Number(r.range) || 0));
+        const rType = ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle";
+        const rPa = r.costPa !== undefined ? Math.max(0, Math.round(Number(r.costPa) || 0)) : 1;
+        const paTag = rPa !== 1 ? ` · ${rPa}PA` : "";
+        const typeShort = rType === "self" ? "Self" : rRange > 0 ? `${rRange}` : "";
+        rb.textContent = (typeShort ? `${r.title} (${typeShort})` : r.title) + paTag;
+        rb.title = `${r.formula}${rType === "self" ? " · Self" : rRange > 0 ? ` · ${rType} ${formatDistance(rRange, map)}` : ""} · Custo: ${rPa} PA`;
+        rb.disabled = rPa > pa;
+        rb.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          if (rType === "self" || rRange > 0) {
+            pendingTargetRoll = { tokenId: token.id, roll: r, range: rType === "self" ? 0 : rRange, rangeType: rType };
+            activeRollsTokenId = token.id;
+            setRangePreview(token, rRange, rType);
+            rangeClearBtn.textContent = rType === "self"
+              ? `Alvo: ${r.title} (Self) — clique no próprio token · ×`
+              : `Alvo: ${r.title} (${formatDistance(rRange, map)}) — clique no alvo · ×`;
+          } else {
+            activeRollsTokenId = token.id;
+            const { onExecuteTokenRoll } = getContext();
+            if (typeof onExecuteTokenRoll === "function") {
+              onExecuteTokenRoll({
+                tokenName: token.name,
+                title: r.title,
+                formula: r.formula,
+                costPm: Math.max(0, Number(r.costPm) || 0),
+                costPe: Math.max(0, Number(r.costPe) || 0),
+                costDc: Math.max(0, Number(r.costDc) || 0),
+                costPa: r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1
+              });
+            }
+          }
+        });
+        actionMenuEl.appendChild(rb);
+      }
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "action-menu-btn action-menu-end";
+      editBtn.textContent = "+ Outro / Editar";
+      editBtn.addEventListener("click", (e2) => {
+        e2.stopPropagation();
+        closeActionMenu();
+        openRollsModal(token);
+      });
+      actionMenuEl.appendChild(editBtn);
     });
 
     const endBtn = document.createElement("button");
@@ -4435,16 +4609,38 @@ export function createBoardController(getContext) {
       ...(sourceToken.bars ? { bars: JSON.parse(JSON.stringify(sourceToken.bars)) } : {}),
       ...(sourceToken.sheetId ? { sheetId: sourceToken.sheetId } : {})
     };
+    const appendToCombatIfActive = (newTokenId) => {
+      if (!newTokenId || (kind !== "player" && kind !== "npc")) return;
+      const combat = getActiveCombat(map);
+      if (!combat || combat.order.includes(newTokenId)) return;
+      const nextOrder = [...combat.order, newTokenId];
+      saveCombatState(map.id, {
+        active: true,
+        round: combat.round,
+        turnIndex: combat.turnIndex,
+        order: nextOrder,
+        skipped: combat.skipped,
+        pa: combat.pa
+      });
+    };
+
     const { db } = getContext();
     if (db) {
-      await push(ref(db, getBoardPath("tokens")), {
-        ...payload,
-        updatedAt: serverTimestamp()
-      }).catch(() => {});
+      try {
+        const pushedRef = await push(ref(db, getBoardPath("tokens")), {
+          ...payload,
+          updatedAt: serverTimestamp()
+        });
+        if (pushedRef && pushedRef.key) {
+          tokens[pushedRef.key] = { ...payload, id: pushedRef.key };
+          appendToCombatIfActive(pushedRef.key);
+        }
+      } catch {}
     } else {
       const id = `tok_${Date.now()}`;
-      localState.tokens[id] = { ...payload, updatedAt: Date.now() };
+      localState.tokens[id] = { ...payload, id, updatedAt: Date.now() };
       tokens = localState.tokens;
+      appendToCombatIfActive(id);
       renderTokensList();
       render();
     }
@@ -5897,7 +6093,7 @@ export function createBoardController(getContext) {
 
   canvas.addEventListener("pointerdown", (event) => {
     closeContextMenu();
-    if (rangePreview) clearRangePreview();
+    if (rangePreview && !(pendingTargetRoll && event.button === 0)) clearRangePreview();
     const map = getActiveMap();
     if (!map) return;
 
@@ -6129,6 +6325,57 @@ export function createBoardController(getContext) {
       const { isGm } = getContext();
       const combat = getActiveCombat(map);
 
+      if (event.button === 0 && pendingTargetRoll) {
+        const casterId = pendingTargetRoll.tokenId;
+        const casterTok = tokens[casterId];
+        if (casterTok) {
+          const { cells: mapCells } = getMapCells(map);
+          const origin = { q: Number(casterTok.q) || 0, r: Number(casterTok.r) || 0 };
+          const validCells = getRangePreviewCells(origin, pendingTargetRoll.range, pendingTargetRoll.rangeType, rangeHoverCell, mapCells, map);
+          const validSet = new Set(validCells.map((c) => `${c.q},${c.r}`));
+          const clickedCell = pickCellAtWorld(world.x, world.y, map);
+          const targetTok = findTokenAtWorld(world.x, world.y, orientation, map) ||
+            getVisibleMapTokens().find((t) => (Number(t.q) || 0) === clickedCell.q && (Number(t.r) || 0) === clickedCell.r) ||
+            null;
+          const isAreaShape = pendingTargetRoll.rangeType === "line" || pendingTargetRoll.rangeType === "cone" || pendingTargetRoll.rangeType === "wall";
+
+          let hitTargets = [];
+          if (isAreaShape) {
+            if (validSet.has(`${clickedCell.q},${clickedCell.r}`) || (targetTok && validSet.has(`${Number(targetTok.q) || 0},${Number(targetTok.r) || 0}`))) {
+              hitTargets = getVisibleMapTokens().filter((t) => validSet.has(`${Number(t.q) || 0},${Number(t.r) || 0}`));
+            }
+          } else if (targetTok && validSet.has(`${Number(targetTok.q) || 0},${Number(targetTok.r) || 0}`)) {
+            hitTargets = [targetTok];
+          } else if (pendingTargetRoll.rangeType === "self" && clickedCell.q === origin.q && clickedCell.r === origin.r) {
+            hitTargets = [{ id: casterId, ...casterTok }];
+          }
+
+          if (hitTargets.length > 0) {
+            const r = pendingTargetRoll.roll;
+            const names = hitTargets.map((t) => t.name || "token").join(", ");
+            const ok = window.confirm(`Rolar "${r.title}" atingindo: ${names}?`);
+            if (ok) {
+              pendingTargetRoll = null;
+              clearRangePreview();
+              activeRollsTokenId = casterId;
+              const { onExecuteTokenRoll } = getContext();
+              if (typeof onExecuteTokenRoll === "function") {
+                onExecuteTokenRoll({
+                  tokenName: casterTok.name,
+                  title: `${r.title} → ${names}`,
+                  formula: r.formula,
+                  costPm: Math.max(0, Number(r.costPm) || 0),
+                  costPe: Math.max(0, Number(r.costPe) || 0),
+                  costDc: Math.max(0, Number(r.costDc) || 0),
+                  costPa: r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1
+                });
+              }
+            }
+            return;
+          }
+        }
+      }
+
       if (event.button === 0 && isGm && npcBarHitboxes.length > 0) {
         for (let i = npcBarHitboxes.length - 1; i >= 0; i--) {
           const hb = npcBarHitboxes[i];
@@ -6269,6 +6516,16 @@ export function createBoardController(getContext) {
       if (isCameraMode) syncModeBanner();
       scheduleRender();
       return;
+    }
+
+    if (rangePreview && !isPanning && !draggingToken && !isCameraMode && !isTerrainMode) {
+      const hoverC = pickCellAtWorld(world.x, world.y, map);
+      if (!rangeHoverCell || rangeHoverCell.q !== hoverC.q || rangeHoverCell.r !== hoverC.r) {
+        rangeHoverCell = hoverC;
+        if (rangePreview.rangeType !== "circle" && rangePreview.rangeType !== "self") {
+          scheduleRender();
+        }
+      }
     }
 
     if (pathModeTokenId && tokens[pathModeTokenId] && !isPanning && !draggingToken && !isCameraMode && !isTerrainMode) {
@@ -6696,6 +6953,10 @@ export function createBoardController(getContext) {
     const costPm = Math.max(0, Math.min(999, Math.round(Number(rollPmInput.value) || 0)));
     const costPe = Math.max(0, Math.min(999, Math.round(Number(rollPeInput.value) || 0)));
     const costDc = Math.max(0, Math.min(999, Math.round(Number(rollDcInput.value) || 0)));
+    const costPa = rollPaInput ? Math.max(0, Math.min(10, Math.round(Number(rollPaInput.value) || 0))) : 1;
+    const rangeType = rollRangeTypeInput && ["line", "cone", "self", "wall"].includes(rollRangeTypeInput.value)
+      ? rollRangeTypeInput.value
+      : "circle";
 
     if (!title || !formula) {
       rollErrorEl.textContent = "Informe título e fórmula de dados.";
@@ -6703,7 +6964,7 @@ export function createBoardController(getContext) {
       return;
     }
 
-    const payload = { title, formula, range, costPm, costPe, costDc };
+    const payload = { title, formula, range, rangeType, costPm, costPe, costDc, costPa };
     const { db } = getContext();
     if (db) {
       try {
@@ -6833,7 +7094,6 @@ export function createBoardController(getContext) {
     const kind = isPlayerMain ? "player" : "npc";
     const defaultColor = isPlayerMain ? "#5cb874" : sheetData.type === "enemy" ? "#c95a5a" : "#c99a5a";
     const name = String(sheetData.name || "Nova Ficha").trim().slice(0, 32) || "Nova Ficha";
-    const visible = !sheetData.hidden;
     const pvMax = Math.max(0, Math.round(Number(stats?.pvMax) || 0));
     const pmMax = Math.max(0, Math.round(Number(stats?.pmMax) || 0));
     const peMax = Math.max(0, Math.round(Number(stats?.peMax) || 0));
@@ -6848,7 +7108,7 @@ export function createBoardController(getContext) {
         color: defaultColor,
         folderId: sheetData.type === "player" ? "players" : "npcs",
         ownerId: sheetData.type === "player" ? String(sheetData.ownerId || "") : "",
-        visible,
+        visible: true,
         onMap: false,
         mapId: "",
         q: 0,
@@ -6865,7 +7125,6 @@ export function createBoardController(getContext) {
       const patch = {
         name,
         kind,
-        visible,
         sheetId,
         ownerId: sheetData.type === "player" ? String(sheetData.ownerId || "") : (existing.ownerId || "")
       };
@@ -6888,7 +7147,7 @@ export function createBoardController(getContext) {
       // Propaga barras máximas e nome para clones já no mapa
       for (const [cid, ct] of Object.entries(tokens)) {
         if (!ct || ct.isClone !== true || ct.templateId !== tokenId) continue;
-        const cPatch = { name, kind, visible };
+        const cPatch = { name, kind };
         if (kind === "npc") {
           const cb = getNpcBars(ct);
           cPatch.bars = {

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227x">
-  <link rel="stylesheet" href="style.css?v=20261227x">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227al">
+  <link rel="stylesheet" href="style.css?v=20261227al">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -133,7 +133,7 @@
       <div class="room-info">
         <h2 id="room-title">Sala</h2>
         <div class="app-view-tabs" role="tablist" aria-label="Modo da sala">
-          <button id="app-tab-game" type="button" role="tab" aria-selected="true" class="app-view-tab is-active">Jogo</button>
+          <button id="app-tab-game" type="button" role="tab" aria-selected="true" class="app-view-tab is-active">Jogo<span id="game-unread-badge" class="game-unread-badge" hidden>0</span></button>
           <button id="app-tab-sheet" type="button" role="tab" aria-selected="false" class="app-view-tab">Ficha</button>
         </div>
         <span id="profile-badge" class="profile-badge"></span>
@@ -278,6 +278,17 @@
           <section id="board-canvas-wrap" class="board-canvas-wrap" aria-label="Tabuleiro hexagonal">
             <canvas id="board-canvas" class="board-canvas"></canvas>
             <div id="board-3d-overlay" class="board-3d-overlay" hidden></div>
+            <aside id="dm-window" class="dm-window" aria-label="Conversa privada" hidden>
+              <div class="dm-header">
+                <span id="dm-title" class="dm-title">Privado</span>
+                <button id="dm-close-btn" type="button" class="combat-icon-btn" title="Minimizar conversa">−</button>
+              </div>
+              <div id="dm-messages" class="dm-messages" aria-live="polite"></div>
+              <form id="dm-form" class="dm-form" autocomplete="off">
+                <input id="dm-input" type="text" maxlength="500" placeholder="Mensagem privada ou /r 2d10+3">
+                <button type="submit" class="btn btn-primary dm-send-btn">Enviar</button>
+              </form>
+            </aside>
             <div id="board-empty-hint" class="board-empty-hint">
               <span class="board-placeholder-title">Tabuleiro hexagonal</span>
               <span class="board-placeholder-sub">Aguardando o Mestre criar ou selecionar um mapa.</span>
@@ -998,6 +1009,16 @@
             <span>Alcance (tiles)</span>
             <input id="board-roll-range" type="number" min="0" max="40" value="1">
           </label>
+          <label class="field">
+            <span>Tipo de alcance</span>
+            <select id="board-roll-range-type" class="notes-select">
+              <option value="circle">Circular</option>
+              <option value="line">Linha</option>
+              <option value="cone">Cone</option>
+              <option value="self">Self</option>
+              <option value="wall">Wall Line</option>
+            </select>
+          </label>
         </div>
         <div class="board-form-row">
           <label class="field">
@@ -1011,6 +1032,10 @@
           <label class="field">
             <span>Custo DC</span>
             <input id="board-roll-dc" type="number" min="0" max="999" value="0">
+          </label>
+          <label class="field">
+            <span>Custo PA</span>
+            <input id="board-roll-pa" type="number" min="0" max="10" value="1">
           </label>
         </div>
         <div id="board-roll-error" class="alert alert-error" hidden></div>
@@ -1174,20 +1199,8 @@
     </div>
   </div>
 
-  <aside id="dm-window" class="dm-window" aria-label="Conversa privada" hidden>
-    <div class="dm-header">
-      <span id="dm-title" class="dm-title">Privado</span>
-      <button id="dm-close-btn" type="button" class="combat-icon-btn" title="Minimizar conversa">−</button>
-    </div>
-    <div id="dm-messages" class="dm-messages" aria-live="polite"></div>
-    <form id="dm-form" class="dm-form" autocomplete="off">
-      <input id="dm-input" type="text" maxlength="500" placeholder="Mensagem privada ou /r 2d10+3">
-      <button type="submit" class="btn btn-primary dm-send-btn">Enviar</button>
-    </form>
-  </aside>
-
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261227x"></script>
+  <script type="module" src="app.js?v=20261227al"></script>
 </body>
 </html>
