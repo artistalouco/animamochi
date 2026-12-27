@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227aw">
-  <link rel="stylesheet" href="style.css?v=20261227aw">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227bd">
+  <link rel="stylesheet" href="style.css?v=20261227bd">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -502,8 +502,13 @@
               <button id="sheet-vis-btn" type="button" class="btn btn-ghost sheets-mini-btn" hidden>👁 Visível</button>
               <button id="sheet-delete-btn" type="button" class="btn btn-ghost sheets-mini-btn sheet-del-btn">Excluir</button>
             </div>
+            <div class="sheet-subtabs" role="tablist" aria-label="Abas da ficha">
+              <button id="sheet-subtab-general" type="button" class="sheet-subtab-btn is-active" role="tab" aria-selected="true">Geral</button>
+              <button id="sheet-subtab-equip" type="button" class="sheet-subtab-btn" role="tab" aria-selected="false">Equipamentos</button>
+              <button id="sheet-subtab-talents" type="button" class="sheet-subtab-btn" role="tab" aria-selected="false">Talentos &amp; Falhas</button>
+            </div>
           </div>
-          <div class="sheet-editor-body">
+          <div id="sheet-general-panel" class="sheet-editor-body">
             <div class="sheet-board-grid">
               <!-- COLUNA 1: Nível/Base, Atributos, PV/PM/PE+DC, Psicológicos -->
               <div class="sheet-col-main">
@@ -734,6 +739,8 @@
               <div id="sheet-rolls-list" class="sheet-rolls-list"></div>
             </section>
           </div>
+          <div id="sheet-equip-panel" class="sheet-editor-body sheet-equip-panel" hidden></div>
+          <div id="sheet-talents-panel" class="sheet-editor-body sheet-equip-panel" hidden></div>
         </div>
       </main>
     </section>
@@ -1297,6 +1304,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261227aw"></script>
+  <script type="module" src="app.js?v=20261227bd"></script>
 </body>
 </html>
