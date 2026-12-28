@@ -1,7 +1,7 @@
 // board-path.js — Pathfinding ponderado com altura/LoS, células alcançáveis e cálculo de PA.
 
-import { getMapCells, getNeighbors } from "./board-grid.js?v=20261228v";
-import { isStepBlockedByLosWall } from "./board-fog.js?v=20261228v";
+import { getMapCells, getNeighbors } from "./board-grid.js?v=20261229o";
+import { isStepBlockedByLosWall } from "./board-fog.js?v=20261229o";
 
 export function findCellPathPure(origin, target, cellSet, map, isBlockedFn) {
   const targetKey = `${target.q},${target.r}`;

@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261228v">
   <link rel="stylesheet" href="base.css?v=20261228v">
   <link rel="stylesheet" href="chat.css?v=20261228v">
-  <link rel="stylesheet" href="board.css?v=20261228x">
+  <link rel="stylesheet" href="board.css?v=20261229q">
   <link rel="stylesheet" href="sheets.css?v=20261228v">
 </head>
 <body>
@@ -308,6 +308,12 @@
             <div id="board-terrain-bar" class="board-terrain-bar" hidden>
               <button id="terrain-mode-height-btn" type="button" class="board-aoe-shape is-active" title="Sculptar alturas e blocos base sem alterar a arte">Alturas</button>
               <button id="terrain-mode-paint-btn" type="button" class="board-aoe-shape" title="Pintar tilesets e objetos mantendo as alturas criadas" hidden>Pintar</button>
+              <span class="terrain-sep"></span>
+              <button id="terrain-tool-tile-btn" type="button" class="board-aoe-shape is-active" title="Pincel: 1 tile">1</button>
+              <button id="terrain-tool-line-btn" type="button" class="board-aoe-shape" title="Linha: arraste do início ao fim">╱</button>
+              <button id="terrain-tool-rect-btn" type="button" class="board-aoe-shape" title="Retângulo: arraste de um canto ao outro">▭</button>
+              <button id="terrain-tool-erase-btn" type="button" class="board-aoe-shape" title="Borracha: apagar tiles clicando ou usando Linha/Retângulo">⌫</button>
+              <button id="terrain-tool-stair-btn" type="button" class="board-aoe-shape" title="Escada: clique no tile, aponte a direção com o mouse e clique novamente">Esc</button>
               <span class="terrain-sep"></span>
               <span id="terrain-height-controls" style="display:inline-flex;align-items:center;gap:4px">
                 <button type="button" class="terrain-swatch is-active" data-terrain="grass" title="Verde" style="background:#4f7d46"></button>
@@ -1366,6 +1372,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261229m"></script>
+  <script type="module" src="app.js?v=20261229t"></script>
 </body>
 </html>

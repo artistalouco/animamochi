@@ -1512,7 +1512,7 @@
 /* ===== Abas de Andar do Mapa (board-floors-bar) ===== */
 .board-floors-bar {
   position: absolute;
-  top: 10px;
+  top: 75px;
   left: 10px;
   z-index: 12;
   display: inline-flex;

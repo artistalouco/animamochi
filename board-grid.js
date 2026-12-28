@@ -5,7 +5,7 @@ export const COS45 = Math.SQRT1_2;
 export const HEX_SIZE = 34;
 export const SQUARE_SIZE = 54;
 export const ISO_Y_SCALE = 0.5;
-export const ELEV_STEP_PX = 10;
+export const ELEV_STEP_PX = 27;
 export const ELEV_MIN = -10;
 export const ELEV_MAX = 20;
 

@@ -8,7 +8,7 @@ import {
   cellToPlane,
   getMapCells,
   getMapBounds
-} from "./board-grid.js?v=20261228v";
+} from "./board-grid.js?v=20261229o";
 
 export function normalizeTilesetUrl(raw) {
   const trimmed = String(raw || "").trim();

@@ -42,31 +42,31 @@ import {
   segOrient,
   segmentsIntersect,
   distPointToSegment
-} from "./board-grid.js?v=20261228v";
+} from "./board-grid.js?v=20261229o";
 import {
   normalizeTilesetUrl,
   getTilesetSize,
   drawAutotileA2Top,
   generateSeededTerrainData
-} from "./board-terrain.js?v=20261228v";
+} from "./board-terrain.js?v=20261229o";
 import {
   raySegmentHitDist,
   buildVisibilityPolygonPlane,
   isVisionTokenForViewer,
   isStepBlockedByLosWall
-} from "./board-fog.js?v=20261228v";
+} from "./board-fog.js?v=20261229o";
 import {
   findCellPathPure,
   computePathDistanceMetersPure,
   computePaForMetersPure,
   computeReachableCellsPure
-} from "./board-path.js?v=20261228v";
+} from "./board-path.js?v=20261229o";
 import {
   getRangePreviewCellsPure,
   getRollsArray,
   formatRollCostsSummary,
   isSheetLinkedToken
-} from "./board-rolls.js?v=20261228v";
+} from "./board-rolls.js?v=20261229o";
 import {
   getActiveCombatPure,
   isTokenUnavailableInCombatPure,
@@ -118,6 +118,11 @@ export function createBoardController(getContext) {
   const terrainTilesetBtn = document.getElementById("terrain-tileset-btn");
   const terrainModeHeightBtn = document.getElementById("terrain-mode-height-btn");
   const terrainModePaintBtn = document.getElementById("terrain-mode-paint-btn");
+  const terrainToolTileBtn = document.getElementById("terrain-tool-tile-btn");
+  const terrainToolLineBtn = document.getElementById("terrain-tool-line-btn");
+  const terrainToolRectBtn = document.getElementById("terrain-tool-rect-btn");
+  const terrainToolEraseBtn = document.getElementById("terrain-tool-erase-btn");
+  const terrainToolStairBtn = document.getElementById("terrain-tool-stair-btn");
   const terrainHeightControlsEl = document.getElementById("terrain-height-controls");
   const tilesetPanelEl = document.getElementById("board-tileset-panel");
   const tilesetCloseBtn = document.getElementById("tileset-panel-close");
@@ -435,6 +440,12 @@ export function createBoardController(getContext) {
   let useAutotileA2 = false;
   let tilesetLayerMode = "ground"; // "ground" | "prop"
   let terrainEditMode = "height"; // "height" | "paint"
+  let terrainBrushTool = "tile"; // "tile" | "line" | "rect" | "stair"
+  let terrainEraseMode = false;
+  let stairPlaceCell = null;
+  let stairHoverDir = 0; // 0:+q, 1:+r, 2:-q, 3:-r
+  let terrainShapeStart = null;
+  let terrainShapeEnd = null;
   let terrainHoverCell = null;
   const terrainUndoStack = []; // até 15 passos de Ctrl+Z
   const TERRAIN_UNDO_MAX = 15;
@@ -1778,7 +1789,29 @@ export function createBoardController(getContext) {
     scheduleRender();
   }
 
+  function getTerrainShapeCells(start, end, tool, cellSet, map) {
+    if (!start || !end) return [];
+    if (tool === "line") {
+      return cellLine(start, end, map).filter((c) => cellSet.has(`${c.q},${c.r}`));
+    }
+    if (tool === "rect") {
+      const minQ = Math.min(start.q, end.q);
+      const maxQ = Math.max(start.q, end.q);
+      const minR = Math.min(start.r, end.r);
+      const maxR = Math.max(start.r, end.r);
+      const out = [];
+      for (let r = minR; r <= maxR; r++) {
+        for (let q = minQ; q <= maxQ; q++) {
+          if (cellSet.has(`${q},${r}`)) out.push({ q, r });
+        }
+      }
+      return out;
+    }
+    return cellSet.has(`${end.q},${end.r}`) ? [{ q: end.q, r: end.r }] : [];
+  }
+
   function applyTerrainBrush(cur, add) {
+    if (terrainEraseMode) return null;
     const map = getActiveMap();
     if (terrainEditMode === "height") {
       if (!add) return null;
@@ -1824,6 +1857,9 @@ export function createBoardController(getContext) {
       if (v && TERRAIN_PALETTE[v.c]) {
         const h = clampElevation(v.h);
         const item = { c: v.c, h };
+        if (Number.isInteger(Number(v.stair)) && Number(v.stair) >= 0 && Number(v.stair) <= 3) {
+          item.stair = Number(v.stair);
+        }
         if (Number.isInteger(Number(v.tx)) && Number.isInteger(Number(v.ty)) && Number(v.tx) >= 0 && Number(v.ty) >= 0) {
           item.tx = Number(v.tx);
           item.ty = Number(v.ty);
@@ -2029,6 +2065,89 @@ export function createBoardController(getContext) {
     }
   }
 
+  function getStairDirFromMouse(cell, worldPos, map) {
+    const cP = cellToPlane(cell.q, cell.r, map);
+    const mP = worldToPlane(worldPos.x, worldPos.y, map);
+    const dx = mP.x - cP.x;
+    const dy = mP.y - cP.y;
+    if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? 0 : 2;
+    return dy >= 0 ? 1 : 3;
+  }
+
+  function drawStairBlock(q, r, h, dir, pal, isIso, elevProj, map) {
+    const steps = 3;
+    const pC = cellToPlane(q, r, map);
+    const half = isSquareGrid(map) ? SQUARE_SIZE / 2 : HEX_SIZE * 0.78;
+    const baseH = h - 1;
+    const solidBotH = h > 0 ? 0 : h - 1;
+    // Vetor que aponta do pé da escada até o topo (dir: 0:+x, 1:+y, 2:-x, 3:-y)
+    const dirVec = dir === 0 ? [1, 0] : dir === 1 ? [0, 1] : dir === 2 ? [-1, 0] : [0, -1];
+    const perpVec = [-dirVec[1], dirVec[0]];
+
+    const makePt = (along, perp) => ({
+      x: pC.x + (dirVec[0] * along + perpVec[0] * perp) * half,
+      y: pC.y + (dirVec[1] * along + perpVec[1] * perp) * half
+    });
+    const wp = (pt) => planeToWorld(pt.x, pt.y, map);
+
+    // Monta os 3 prismas e ordena de trás para frente (painter's algorithm)
+    const prisms = [];
+    for (let i = 0; i < steps; i++) {
+      const f0 = -1 + (i * 2) / steps;
+      const f1 = -1 + ((i + 1) * 2) / steps;
+      const stepTopH = baseH + ((i + 1) / steps);
+      const topOff = isIso ? -stepTopH * ELEV_STEP_PX * elevProj : 0;
+      const botOff = isIso ? -solidBotH * ELEV_STEP_PX * elevProj : 0;
+      const c00 = wp(makePt(f0, -1));
+      const c10 = wp(makePt(f1, -1));
+      const c11 = wp(makePt(f1, 1));
+      const c01 = wp(makePt(f0, 1));
+      const centerY = (c00.y + c10.y + c11.y + c01.y) / 4;
+      prisms.push({ c00, c10, c11, c01, topOff, botOff, centerY });
+    }
+    prisms.sort((a, b) => a.centerY - b.centerY);
+
+    for (const pr of prisms) {
+      const { c00, c10, c11, c01, topOff, botOff } = pr;
+      if (isIso) {
+        const faces = [
+          { a: c00, b: c01, fill: pal.sideL },
+          { a: c10, b: c11, fill: pal.sideR },
+          { a: c01, b: c11, fill: pal.sideR },
+          { a: c00, b: c10, fill: pal.sideL }
+        ].map((f) => ({ ...f, my: (f.a.y + f.b.y) / 2 }))
+         .sort((x, y) => x.my - y.my);
+
+        for (const f of faces) {
+          ctx.beginPath();
+          ctx.moveTo(f.a.x, f.a.y + topOff);
+          ctx.lineTo(f.b.x, f.b.y + topOff);
+          ctx.lineTo(f.b.x, f.b.y + botOff);
+          ctx.lineTo(f.a.x, f.a.y + botOff);
+          ctx.closePath();
+          ctx.fillStyle = f.fill;
+          ctx.fill();
+          ctx.strokeStyle = pal.stroke;
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+      }
+
+      // Topo do degrau (piso) sempre desenhado por último
+      ctx.beginPath();
+      ctx.moveTo(c00.x, c00.y + topOff);
+      ctx.lineTo(c10.x, c10.y + topOff);
+      ctx.lineTo(c11.x, c11.y + topOff);
+      ctx.lineTo(c01.x, c01.y + topOff);
+      ctx.closePath();
+      ctx.fillStyle = pal.top;
+      ctx.fill();
+      ctx.strokeStyle = pal.stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+
   function drawTerrainBlocks(map, cells, cellSet, isIso, bgImg, bgFlat, bounds) {
     const terrainObj = getTerrainObj(map);
     const entries = [];
@@ -2047,6 +2166,7 @@ export function createBoardController(getContext) {
         r,
         c: val.c,
         h: clampElevation(val.h),
+        stair: Number.isInteger(Number(val.stair)) && Number(val.stair) >= 0 && Number(val.stair) <= 3 ? Number(val.stair) : null,
         tx,
         ty,
         ts: val.ts || "",
@@ -2148,8 +2268,8 @@ export function createBoardController(getContext) {
         ctx.globalAlpha = 0.42;
       }
 
-      // Faces laterais 2.5D (quando em iso/iso34 e altura != 0)
-      if (isIso && Math.abs(yOff) > 0.5) {
+      // Faces laterais 2.5D (quando em iso/iso34 e altura != 0, exceto escada que desenha os 3 degraus)
+      if (isIso && e.stair === null && Math.abs(yOff) > 0.5) {
         const n = basePts.length;
         for (let i = 0; i < n; i++) {
           const j = (i + 1) % n;
@@ -2192,6 +2312,23 @@ export function createBoardController(getContext) {
             ctx.stroke();
           }
         }
+      }
+
+      if (e.stair !== null && e.c !== "none") {
+        drawStairBlock(e.q, e.r, e.h, e.stair, pal, isIso, elevProj, map);
+        if (isTerrainMode && e.h !== 0) {
+          ctx.save();
+          ctx.font = "700 10px ui-monospace, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgba(0,0,0,0.72)";
+          ctx.fillText(e.h > 0 ? `+${e.h}` : String(e.h), e.wPos.x + 1, e.wPos.y + yOff + 1);
+          ctx.fillStyle = "#ffe5a8";
+          ctx.fillText(e.h > 0 ? `+${e.h}` : String(e.h), e.wPos.x, e.wPos.y + yOff);
+          ctx.restore();
+        }
+        if (occludesBillboard) ctx.restore();
+        continue;
       }
 
       // Face superior (usa o tileset salvo no próprio tile — trocar tileset não altera os já pintados!)
@@ -2306,17 +2443,27 @@ export function createBoardController(getContext) {
   function findTokenAtWorld(wx, wy, orientation, map) {
     const list = getVisibleMapTokens();
     const isIso = isIsoMode(map);
+    const effTilt = isIso ? getEffectiveCamAngles(map).tilt : 1;
+    const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+    let best = null;
+    let bestScore = Infinity;
     for (let i = list.length - 1; i >= 0; i--) {
       const t = list[i];
       const terrainH = getCellTerrainHeight(map, Number(t.q) || 0, Number(t.r) || 0);
       const elev = isIso ? clampElevation(t.elevation) + terrainH : 0;
       const wPos = getTokenAnchorWorld(t, map);
-      const radius = getTokenRadius(t, map) * 1.05;
-      const yLift = isIso ? radius * 0.65 : 0;
-      const dist = Math.hypot(wx - wPos.x, wy - (wPos.y - yLift - elev * ELEV_STEP_PX));
-      if (dist <= radius) return t;
+      const baseR = getTokenRadius(t, map);
+      const hitR = baseR * 1.18;
+      const yLiftIso = isIso ? baseR * 0.72 * elevProj : 0;
+      const halfDropY = (t.fallingTo && t.fallingTo.mapId) ? Math.max(18, getLayerViewGap(map) * ELEV_STEP_PX * 0.45) : 0;
+      const drawY = isIso ? wPos.y - yLiftIso - elev * ELEV_STEP_PX * elevProj + halfDropY : wPos.y + halfDropY;
+      const dist = Math.hypot(wx - wPos.x, wy - drawY);
+      if (dist <= hitR && dist < bestScore) {
+        bestScore = dist;
+        best = t;
+      }
     }
-    return null;
+    return best;
   }
 
   function traceTokenShape(kind, cx, cy, radius) {
@@ -3505,18 +3652,54 @@ export function createBoardController(getContext) {
       }
     }
 
+    // Preview ao vivo da Escada (3 degraus apontando para o mouse)
+    if (isTerrainMode && terrainBrushTool === "stair" && stairPlaceCell && !terrainEraseMode) {
+      const sp = stairPlaceCell;
+      const sPal = TERRAIN_PALETTE[terrainColor] || TERRAIN_PALETTE.stone;
+      ctx.save();
+      ctx.globalAlpha = 0.85;
+      drawStairBlock(sp.q, sp.r, terrainHeight, stairHoverDir, sPal, isIso, elevProjAoe, map);
+      ctx.restore();
+    }
+
+    // Preview ao vivo da Linha ou Retângulo de terreno
+    if (isTerrainMode && isPaintingTerrain && terrainBrushTool !== "tile" && terrainShapeStart && terrainShapeEnd) {
+      const previewCells = getTerrainShapeCells(terrainShapeStart, terrainShapeEnd, terrainBrushTool, cellSet, map);
+      const pFill = terrainPaintAdd ? "rgba(110, 225, 255, 0.28)" : "rgba(255, 110, 110, 0.28)";
+      const pStroke = terrainPaintAdd ? "#7ae8ff" : "#ff8b80";
+      for (const pc of previewCells) {
+        drawElevatedTilePoly(pc.q, pc.r, pFill, pStroke, 1.8);
+      }
+      if (previewCells.length > 0) {
+        const ep = cellToPlane(terrainShapeEnd.q, terrainShapeEnd.r, map);
+        const ew = planeToWorld(ep.x, ep.y, map);
+        const ey = isIso ? -getCellTerrainHeight(map, terrainShapeEnd.q, terrainShapeEnd.r) * ELEV_STEP_PX * elevProjAoe : 0;
+        ctx.save();
+        ctx.font = "700 10px ui-monospace, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(0,0,0,0.85)";
+        ctx.fillRect(ew.x - 16, ew.y + ey - 24, 32, 15);
+        ctx.fillStyle = pStroke;
+        ctx.fillText(`${previewCells.length}t`, ew.x, ew.y + ey - 16);
+        ctx.restore();
+      }
+    }
+
     // Highlight do tile sob o cursor nos modos Alturas / Pintar
     if (isTerrainMode && terrainHoverCell && cellSet.has(`${terrainHoverCell.q},${terrainHoverCell.r}`)) {
       const hq = terrainHoverCell.q;
       const hr = terrainHoverCell.r;
       const isPaintGround = terrainEditMode === "paint" && tilesetLayerMode === "ground";
       const isPaintProp = terrainEditMode === "paint" && tilesetLayerMode === "prop";
-      const hFill = isPaintProp
-        ? "rgba(124, 232, 157, 0.22)"
-        : isPaintGround
-          ? "rgba(122, 215, 255, 0.22)"
-          : "rgba(240, 190, 150, 0.24)";
-      const hStroke = isPaintProp ? "#7ce89d" : isPaintGround ? "#7ad7ff" : "#f0be96";
+      const hFill = terrainEraseMode
+        ? "rgba(255, 110, 110, 0.28)"
+        : isPaintProp
+          ? "rgba(124, 232, 157, 0.22)"
+          : isPaintGround
+            ? "rgba(122, 215, 255, 0.22)"
+            : "rgba(240, 190, 150, 0.24)";
+      const hStroke = terrainEraseMode ? "#ff8b80" : isPaintProp ? "#7ce89d" : isPaintGround ? "#7ad7ff" : "#f0be96";
       const hYOff = drawElevatedTilePoly(hq, hr, hFill, hStroke, 2.4);
       if (terrainEditMode === "height") {
         const hp = cellToPlane(hq, hr, map);
@@ -4673,6 +4856,11 @@ export function createBoardController(getContext) {
       terrainModePaintBtn.hidden = !canTileset;
       terrainModePaintBtn.classList.toggle("is-active", terrainEditMode === "paint" && canTileset);
     }
+    if (terrainToolTileBtn) terrainToolTileBtn.classList.toggle("is-active", terrainBrushTool === "tile");
+    if (terrainToolLineBtn) terrainToolLineBtn.classList.toggle("is-active", terrainBrushTool === "line");
+    if (terrainToolRectBtn) terrainToolRectBtn.classList.toggle("is-active", terrainBrushTool === "rect");
+    if (terrainToolStairBtn) terrainToolStairBtn.classList.toggle("is-active", terrainBrushTool === "stair" && !terrainEraseMode);
+    if (terrainToolEraseBtn) terrainToolEraseBtn.classList.toggle("is-active", terrainEraseMode);
     if (terrainHeightControlsEl) {
       terrainHeightControlsEl.hidden = terrainEditMode !== "height";
       terrainHeightControlsEl.style.display = terrainEditMode === "height" ? "inline-flex" : "none";
@@ -5555,6 +5743,40 @@ export function createBoardController(getContext) {
     });
   }
 
+  for (const [btnEl, toolName] of [
+    [terrainToolTileBtn, "tile"],
+    [terrainToolLineBtn, "line"],
+    [terrainToolRectBtn, "rect"]
+  ]) {
+    if (btnEl) {
+      btnEl.addEventListener("click", () => {
+        terrainBrushTool = toolName;
+        terrainShapeStart = null;
+        terrainShapeEnd = null;
+        syncTerrainControls();
+        scheduleRender();
+      });
+    }
+  }
+
+  if (terrainToolStairBtn) {
+    terrainToolStairBtn.addEventListener("click", () => {
+      terrainBrushTool = "stair";
+      terrainEraseMode = false;
+      stairPlaceCell = null;
+      syncTerrainControls();
+      scheduleRender();
+    });
+  }
+
+  if (terrainToolEraseBtn) {
+    terrainToolEraseBtn.addEventListener("click", () => {
+      terrainEraseMode = !terrainEraseMode;
+      syncTerrainControls();
+      scheduleRender();
+    });
+  }
+
   if (terrainTilesetBtn && tilesetPanelEl) {
     terrainTilesetBtn.addEventListener("click", () => {
       terrainEditMode = terrainEditMode === "paint" ? "height" : "paint";
@@ -5888,6 +6110,48 @@ export function createBoardController(getContext) {
         const cell = pickCellAtWorld(world.x, world.y, map);
         const key = `${cell.q},${cell.r}`;
         if (cellSet.has(key)) {
+          if (terrainBrushTool === "stair" && !terrainEraseMode) {
+            if (!stairPlaceCell) {
+              stairPlaceCell = { q: cell.q, r: cell.r };
+              stairHoverDir = getStairDirFromMouse(stairPlaceCell, world, map);
+              scheduleRender();
+            } else {
+              pushTerrainUndo(map);
+              const nextTerr = { ...(map.terrain || {}) };
+              nextTerr[`${stairPlaceCell.q},${stairPlaceCell.r}`] = {
+                c: terrainColor,
+                h: terrainHeight,
+                stair: stairHoverDir
+              };
+              stairPlaceCell = null;
+              commitTerrain(map.id, nextTerr);
+              scheduleRender();
+            }
+            return;
+          }
+          if (terrainBrushTool !== "tile") {
+            isPaintingTerrain = true;
+            terrainShapeStart = { q: cell.q, r: cell.r };
+            terrainShapeEnd = { q: cell.q, r: cell.r };
+            if (terrainEraseMode) {
+              terrainPaintAdd = false;
+            } else if (terrainEditMode === "paint" && tilesetLayerMode === "prop" && isSquareGrid(map) && map.tilesetUrl) {
+              const curProp = (map.terrainProps || {})[key];
+              const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+              terrainPaintAdd = !(curProp && curProp.ts === nextTs && Number(curProp.tx) === selectedTileX && Number(curProp.ty) === selectedTileY);
+            } else {
+              const cur = (map.terrain || {})[key];
+              if (terrainEditMode === "height") {
+                terrainPaintAdd = !(cur && cur.c === terrainColor && Number(cur.h) === terrainHeight);
+              } else {
+                const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+                terrainPaintAdd = !(cur && cur.ts === nextTs && Number(cur.tx) === selectedTileX && Number(cur.ty) === selectedTileY);
+              }
+            }
+            canvas.setPointerCapture(event.pointerId);
+            scheduleRender();
+            return;
+          }
           pushTerrainUndo(map);
           isPaintingTerrain = true;
           terrainDirty = true;
@@ -5918,7 +6182,7 @@ export function createBoardController(getContext) {
               const isSameSprite = cur && cur.ts === nextTs && Number(cur.tx) === selectedTileX && Number(cur.ty) === selectedTileY;
               terrainPaintAdd = !isSameSprite;
             }
-            const nextVal = applyTerrainBrush(cur, terrainPaintAdd);
+            const nextVal = terrainEraseMode ? null : applyTerrainBrush(cur, terrainPaintAdd);
             if (nextVal) draftTerrain[key] = nextVal;
             else delete draftTerrain[key];
           }
@@ -6370,6 +6634,48 @@ export function createBoardController(getContext) {
         const cell = pickCellAtWorld(world.x, world.y, map);
         const key = `${cell.q},${cell.r}`;
         if (cellSet.has(key)) {
+          if (terrainBrushTool === "stair" && !terrainEraseMode) {
+            if (!stairPlaceCell) {
+              stairPlaceCell = { q: cell.q, r: cell.r };
+              stairHoverDir = getStairDirFromMouse(stairPlaceCell, world, map);
+              scheduleRender();
+            } else {
+              pushTerrainUndo(map);
+              const nextTerr = { ...(map.terrain || {}) };
+              nextTerr[`${stairPlaceCell.q},${stairPlaceCell.r}`] = {
+                c: terrainColor,
+                h: terrainHeight,
+                stair: stairHoverDir
+              };
+              stairPlaceCell = null;
+              commitTerrain(map.id, nextTerr);
+              scheduleRender();
+            }
+            return;
+          }
+          if (terrainBrushTool !== "tile") {
+            isPaintingTerrain = true;
+            terrainShapeStart = { q: cell.q, r: cell.r };
+            terrainShapeEnd = { q: cell.q, r: cell.r };
+            if (terrainEraseMode) {
+              terrainPaintAdd = false;
+            } else if (terrainEditMode === "paint" && tilesetLayerMode === "prop" && isSquareGrid(map) && map.tilesetUrl) {
+              const curProp = (map.terrainProps || {})[key];
+              const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+              terrainPaintAdd = !(curProp && curProp.ts === nextTs && Number(curProp.tx) === selectedTileX && Number(curProp.ty) === selectedTileY);
+            } else {
+              const cur = (map.terrain || {})[key];
+              if (terrainEditMode === "height") {
+                terrainPaintAdd = !(cur && cur.c === terrainColor && Number(cur.h) === terrainHeight);
+              } else {
+                const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+                terrainPaintAdd = !(cur && cur.ts === nextTs && Number(cur.tx) === selectedTileX && Number(cur.ty) === selectedTileY);
+              }
+            }
+            canvas.setPointerCapture(event.pointerId);
+            scheduleRender();
+            return;
+          }
           pushTerrainUndo(map);
           isPaintingTerrain = true;
           terrainDirty = true;
@@ -6400,7 +6706,7 @@ export function createBoardController(getContext) {
               const isSameSprite = cur && cur.ts === nextTs && Number(cur.tx) === selectedTileX && Number(cur.ty) === selectedTileY;
               terrainPaintAdd = !isSameSprite;
             }
-            const nextVal = applyTerrainBrush(cur, terrainPaintAdd);
+            const nextVal = terrainEraseMode ? null : applyTerrainBrush(cur, terrainPaintAdd);
             if (nextVal) draftTerrain[key] = nextVal;
             else delete draftTerrain[key];
           }
@@ -6737,7 +7043,7 @@ export function createBoardController(getContext) {
         if ((event.shiftKey || event.ctrlKey) && cellSet.has(key) && !isCellBlocked(map, cell.q, cell.r)) {
           pathWaypoints.push({ q: cell.q, r: cell.r });
           const wpProbe = resolveAutoLayerMove(map, cell.q, cell.r, tokens[pathModeTokenId]);
-          if (wpProbe.mapId && wpProbe.mapId !== map.id && !wpProbe.isHoleDrop) {
+          if (wpProbe.mapId && wpProbe.mapId !== map.id) {
             switchToMapFloor(wpProbe.mapId);
             const nextMapWp = maps[wpProbe.mapId];
             if (nextMapWp) rebuildPathPreview(cell, nextMapWp);
@@ -6900,6 +7206,26 @@ export function createBoardController(getContext) {
     } else if (terrainHoverCell) {
       terrainHoverCell = null;
       scheduleRender();
+    }
+
+    if (isTerrainMode && terrainBrushTool === "stair" && stairPlaceCell && !terrainEraseMode) {
+      const nextDir = getStairDirFromMouse(stairPlaceCell, world, map);
+      if (nextDir !== stairHoverDir) {
+        stairHoverDir = nextDir;
+        scheduleRender();
+      }
+      return;
+    }
+
+    if (isPaintingTerrain && terrainBrushTool !== "tile" && terrainShapeStart) {
+      const cell = pickCellAtWorld(world.x, world.y, map);
+      if (cellSet.has(`${cell.q},${cell.r}`)) {
+        if (!terrainShapeEnd || terrainShapeEnd.q !== cell.q || terrainShapeEnd.r !== cell.r) {
+          terrainShapeEnd = { q: cell.q, r: cell.r };
+          scheduleRender();
+        }
+      }
+      return;
     }
 
     if (isPaintingTerrain && (draftTerrain || draftTerrainProps)) {
@@ -7074,6 +7400,43 @@ export function createBoardController(getContext) {
       return;
     }
     if (isPaintingTerrain && map) {
+      if (terrainBrushTool !== "tile" && terrainShapeStart && terrainShapeEnd) {
+        const { cellSet: upCellSet } = getMapCells(map);
+        const shapeCells = getTerrainShapeCells(terrainShapeStart, terrainShapeEnd, terrainBrushTool, upCellSet, map);
+        terrainShapeStart = null;
+        terrainShapeEnd = null;
+        isPaintingTerrain = false;
+        if (shapeCells.length > 0) {
+          pushTerrainUndo(map);
+          if (terrainEditMode === "paint" && tilesetLayerMode === "prop" && isSquareGrid(map) && map.tilesetUrl) {
+            const nextProps = { ...(map.terrainProps || {}) };
+            const nextTs = normalizeTilesetUrl(map.tilesetUrl);
+            for (const sc of shapeCells) {
+              const sk = `${sc.q},${sc.r}`;
+              if (terrainPaintAdd) {
+                nextProps[sk] = { ts: nextTs, tsSz: getTilesetSize(map), tx: selectedTileX, ty: selectedTileY };
+              } else {
+                delete nextProps[sk];
+              }
+            }
+            commitTerrainProps(map.id, nextProps);
+          } else {
+            const nextTerr = { ...(map.terrain || {}) };
+            for (const sc of shapeCells) {
+              const sk = `${sc.q},${sc.r}`;
+              const nextVal = applyTerrainBrush(nextTerr[sk], terrainPaintAdd);
+              if (nextVal) nextTerr[sk] = nextVal;
+              else delete nextTerr[sk];
+            }
+            commitTerrain(map.id, nextTerr);
+          }
+          scheduleRender();
+        }
+        draftTerrain = null;
+        draftTerrainProps = null;
+        terrainDirty = false;
+        return;
+      }
       const toCommitT = draftTerrain;
       const toCommitP = draftTerrainProps;
       isPaintingTerrain = false;

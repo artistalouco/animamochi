@@ -1,6 +1,6 @@
 // board-fog.js — Fog of War, Raycast de visibilidade e paredes de Line of Sight (LoS).
 
-import { cellToPlane, segmentsIntersect } from "./board-grid.js?v=20261228v";
+import { cellToPlane, segmentsIntersect } from "./board-grid.js?v=20261229o";
 
 export function raySegmentHitDist(ox, oy, dx, dy, x1, y1, x2, y2, maxDist) {
   const sx = x2 - x1;
