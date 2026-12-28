@@ -7,7 +7,7 @@ import {
   onValue,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { createVfxController } from "./vfx.js?v=20261228q";
+import { createVfxController } from "./vfx.js?v=20261230h";
 import {
   SQRT3,
   COS45,
@@ -73,6 +73,11 @@ import {
   getActiveCombatTokenIdPure,
   decrementMapRollAoesPure
 } from "./board-combat.js?v=20261228q";
+import {
+  DEFENSIVE_ACTIONS,
+  calcCombatDamage,
+  calcBlockDcLoss
+} from "./rules.js?v=20261230b";
 
 export const BOARD_STATUSES = [
   { id: "poison", emoji: "🧪", label: "Veneno" },
@@ -276,6 +281,45 @@ export function createBoardController(getContext) {
   }
 
   const tokenFalls = new Map();
+  const tokenPopups = new Map();
+
+  function triggerTokenPopup(tokenId, text, color = "#ff7b7b", dur = 2600) {
+    if (!tokenId || !text) return;
+    tokenPopups.set(tokenId, { text, color, start: performance.now(), dur });
+    scheduleRender();
+  }
+
+  function applyFallDamage(tokenId, dropMeters) {
+    const dmg = Math.max(1, Math.round(Number(dropMeters) || 0));
+    if (dmg < 2 || !tokenId) return;
+    const tok = tokens[tokenId];
+    if (!tok) return;
+    const bars = getNpcBars(tok);
+    const patch = {};
+    let died = false;
+    if (bars.pvMax > 0) {
+      const nextPv = Math.max(0, bars.pvCur - dmg);
+      const nextBars = { ...(tok.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+      tok.bars = nextBars;
+      patch.bars = nextBars;
+      if (nextPv <= 0) {
+        died = true;
+        const curSt = Array.isArray(tok.statuses) ? [...tok.statuses] : [];
+        if (!curSt.includes("down")) {
+          curSt.push("down");
+          tok.statuses = curSt;
+          patch.statuses = curSt;
+        }
+      }
+      saveTokenPatch(tokenId, patch);
+    }
+    if (died) {
+      triggerTokenShake([tokenId], 650);
+      triggerTokenPopup(tokenId, `-${dmg} PV · CAÍDO`, "#ff5252", 3200);
+    } else {
+      triggerTokenPopup(tokenId, `-${dmg} PV (Queda)`, "#ff8585", 2600);
+    }
+  }
 
   function triggerTokenFall(tokenId, fromYOff, dur = 480) {
     if (!tokenId) return;
@@ -289,7 +333,7 @@ export function createBoardController(getContext) {
     const p = (performance.now() - st.start) / st.dur;
     if (p >= 1) {
       tokenFalls.delete(tokenId);
-      triggerTokenShake([tokenId], 240);
+      triggerTokenShake([tokenId], 520);
       return 0;
     }
     // Curva de gravidade (ease-in quadrático)
@@ -339,6 +383,8 @@ export function createBoardController(getContext) {
   const npcPmMaxInput = document.getElementById("npc-pm-max");
   const npcPeCurInput = document.getElementById("npc-pe-cur");
   const npcPeMaxInput = document.getElementById("npc-pe-max");
+  const npcDcCurInput = document.getElementById("npc-dc-cur");
+  const npcDcMaxInput = document.getElementById("npc-dc-max");
   let editingBarsTokenId = null;
   const npcBarHitboxes = [];
 
@@ -593,7 +639,7 @@ export function createBoardController(getContext) {
     requestAnimationFrame(() => {
       rafPending = false;
       render();
-      if (tilePulses.length > 0 || tokenFalls.size > 0 || tokenShakes.size > 0) {
+      if (tilePulses.length > 0 || tokenFalls.size > 0 || tokenShakes.size > 0 || tokenPopups.size > 0) {
         scheduleRender();
       }
     });
@@ -988,7 +1034,9 @@ export function createBoardController(getContext) {
       pmCur: Number.isFinite(Number(b.pmCur)) ? Number(b.pmCur) : 0,
       pmMax: Math.max(0, Number.isFinite(Number(b.pmMax)) ? Number(b.pmMax) : 0),
       peCur: Number.isFinite(Number(b.peCur)) ? Number(b.peCur) : 0,
-      peMax: Math.max(0, Number.isFinite(Number(b.peMax)) ? Number(b.peMax) : 0)
+      peMax: Math.max(0, Number.isFinite(Number(b.peMax)) ? Number(b.peMax) : 0),
+      dcCur: Number.isFinite(Number(b.dcCur)) ? Number(b.dcCur) : 0,
+      dcMax: Math.max(0, Number.isFinite(Number(b.dcMax)) ? Number(b.dcMax) : 0)
     };
   }
 
@@ -1003,6 +1051,8 @@ export function createBoardController(getContext) {
     npcPmMaxInput.value = String(bars.pmMax);
     npcPeCurInput.value = String(bars.peCur);
     npcPeMaxInput.value = String(bars.peMax);
+    if (npcDcCurInput) npcDcCurInput.value = String(bars.dcCur);
+    if (npcDcMaxInput) npcDcMaxInput.value = String(bars.dcMax);
     tokenBarsModal.hidden = false;
     npcPvCurInput.focus();
   }
@@ -1279,38 +1329,60 @@ export function createBoardController(getContext) {
     return String(map.floorGroupId || map.id);
   }
 
-  function getLayerViewGap(map) {
-    if (!map) return 3;
-    const floors = getFloorsForMap(map);
-    const baseMap = floors[0] || map;
-    if (baseMap && Number.isFinite(Number(baseMap.layerGap))) {
-      return Math.max(0, Math.min(20, Math.round(Number(baseMap.layerGap))));
+  function getSingleLayerGap(layerMap, floors) {
+    if (!layerMap || Number(layerMap.floorIndex) <= 0) return 0;
+    if (Number.isFinite(Number(layerMap.layerGap))) {
+      return Math.max(0, Math.min(20, Math.round(Number(layerMap.layerGap))));
     }
     try {
-      const saved = localStorage.getItem(`mesarpg_layer_gap_${getFloorGroupId(map)}`);
+      const saved = localStorage.getItem(`mesarpg_layer_gap_${layerMap.id}`);
       if (saved !== null && Number.isFinite(Number(saved))) {
         return Math.max(0, Math.min(20, Math.round(Number(saved))));
       }
     } catch {
       // ignore
     }
+    // Fallback legado: usa layerGap do mapa base se existir
+    const baseMap = Array.isArray(floors) ? floors[0] : null;
+    if (baseMap && Number.isFinite(Number(baseMap.layerGap))) {
+      return Math.max(0, Math.min(20, Math.round(Number(baseMap.layerGap))));
+    }
     return 3;
   }
 
-  function setLayerViewGap(map, nextVal) {
-    if (!map) return;
-    const clamped = Math.max(0, Math.min(20, Math.round(Number(nextVal) || 0)));
+  function getLayerViewGap(map) {
+    if (!map) return 3;
     const floors = getFloorsForMap(map);
-    const baseMap = floors[0] || map;
-    if (maps[baseMap.id]) maps[baseMap.id].layerGap = clamped;
+    if (Number(map.floorIndex) > 0) return getSingleLayerGap(map, floors);
+    // Se estiver em L1, retorna o gap de L2 como referência visual padrão
+    const nextFl = floors.find((f) => f.floorIndex > 0);
+    return nextFl ? getSingleLayerGap(nextFl, floors) : 3;
+  }
+
+  function getLayerAbsOffset(targetMap, floors) {
+    if (!targetMap || Number(targetMap.floorIndex) <= 0) return 0;
+    const tIdx = Number(targetMap.floorIndex);
+    let total = 0;
+    for (const fl of floors) {
+      if (fl.floorIndex > 0 && fl.floorIndex <= tIdx) {
+        total += getSingleLayerGap(fl, floors);
+      }
+    }
+    return total;
+  }
+
+  function setLayerViewGap(map, nextVal) {
+    if (!map || Number(map.floorIndex) <= 0) return;
+    const clamped = Math.max(0, Math.min(20, Math.round(Number(nextVal) || 0)));
+    if (maps[map.id]) maps[map.id].layerGap = clamped;
     try {
-      localStorage.setItem(`mesarpg_layer_gap_${getFloorGroupId(map)}`, String(clamped));
+      localStorage.setItem(`mesarpg_layer_gap_${map.id}`, String(clamped));
     } catch {
       // ignore
     }
     const { db } = getContext();
     if (db) {
-      update(ref(db, getBoardPath(`maps/${baseMap.id}`)), { layerGap: clamped }).catch(() => {});
+      update(ref(db, getBoardPath(`maps/${map.id}`)), { layerGap: clamped }).catch(() => {});
     }
     renderFloorsBar();
     scheduleRender();
@@ -1327,7 +1399,7 @@ export function createBoardController(getContext) {
           id,
           ...m,
           floorIndex: idx,
-          floorLabel: `Layer ${idx + 1}`
+          floorLabel: `L${idx + 1}`
         };
       })
       .sort((a, b) => a.floorIndex - b.floorIndex || (a.createdAt || 0) - (b.createdAt || 0));
@@ -1351,7 +1423,7 @@ export function createBoardController(getContext) {
     if (!currentMap) return { mapId: null, isHoleDrop: false, dropLevels: 0 };
     const floors = getFloorsForMap(currentMap);
     if (floors.length <= 1) return { mapId: currentMap.id, isHoleDrop: false, dropLevels: 0 };
-    const gap = getLayerViewGap(currentMap);
+    const curOff = getLayerAbsOffset(currentMap, floors);
     const key = `${q},${r}`;
     const curIdx = Number.isFinite(Number(currentMap.floorIndex)) ? Number(currentMap.floorIndex) : 0;
     const curHasTile = Boolean(currentMap.terrain && typeof currentMap.terrain === "object" && currentMap.terrain[key]);
@@ -1364,10 +1436,11 @@ export function createBoardController(getContext) {
         if (fl.floorIndex <= curIdx) continue;
         const flTerr = fl.terrain && typeof fl.terrain === "object" ? fl.terrain : null;
         if (!flTerr) continue;
+        const gapBetween = Math.max(0, getLayerAbsOffset(fl, floors) - curOff);
         const matchesHeight = (entry) => {
           if (!entry) return false;
           const tH = clampElevation(entry.h);
-          const tAbsH = (fl.floorIndex - curIdx) * gap + tH;
+          const tAbsH = gapBetween + tH;
           return curH === tH || curH === tAbsH;
         };
         if (matchesHeight(flTerr[key])) {
@@ -1390,7 +1463,8 @@ export function createBoardController(getContext) {
         if (!lowerEntry) continue;
         const lowerH = clampElevation(lowerEntry.h);
         if (lowerH <= 0) continue;
-        const curAbsH = (curIdx - fl.floorIndex) * gap + curH;
+        const gapBetween = Math.max(0, curOff - getLayerAbsOffset(fl, floors));
+        const curAbsH = gapBetween + curH;
         if (lowerH === curH || lowerH === curAbsH) {
           return { mapId: fl.id, isHoleDrop: false, dropLevels: 0 };
         }
@@ -1438,13 +1512,13 @@ export function createBoardController(getContext) {
         : (combatNow ? getMyTurnPa(combatNow) : 3);
       if (combatNow && isRealFall && paLeft <= 0) {
         // Sem PA em iniciativa (queda >= 2m): congela no ar pela metade e mostra "Caindo" até o próximo turno
-        const fallingTo = { mapId: moveRes.mapId, q, r, dropLevels: moveRes.dropLevels || 1 };
+        const fallingTo = { mapId: moveRes.mapId, q, r, dropLevels: moveRes.dropLevels || 1, dropMeters };
         if (tokenObj) tokenObj.fallingTo = fallingTo;
         if (tokens[tokenId]) tokens[tokenId].fallingTo = fallingTo;
         saveTokenPatch(tokenId, { q, r, fallingTo });
         scheduleRender();
       } else if (isRealFall) {
-        // Ainda tem PA (ou fora da iniciativa): cai direto até o chão com animação de gravidade
+        // Ainda tem PA (ou fora da iniciativa): cai direto até o chão com animação de gravidade + dano de queda
         const dropPx = gapPx * (moveRes.dropLevels || 1);
         if (tokenObj) {
           tokenObj.mapId = moveRes.mapId;
@@ -1457,6 +1531,7 @@ export function createBoardController(getContext) {
         saveTokenPatch(tokenId, { q, r, mapId: moveRes.mapId, fallingTo: null });
         switchToMapFloor(moveRes.mapId);
         triggerTokenFall(tokenId, -dropPx, 480);
+        applyFallDamage(tokenId, dropMeters);
       } else {
         // Desnível de 0m ou 1m: apenas desce naturalmente sem "Caindo"
         if (tokenObj) {
@@ -1546,7 +1621,7 @@ export function createBoardController(getContext) {
     const nextIdx = floors.length > 0 ? Math.max(...floors.map((f) => f.floorIndex)) + 1 : 1;
     const baseMap = floors[0] || cur;
     const baseName = String(baseMap.name || "Mapa").replace(/\s*·\s*(Layer \d+|\d+º Andar)$/i, "");
-    const floorLabel = `Layer ${nextIdx + 1}`;
+    const floorLabel = `L${nextIdx + 1}`;
     const payload = {
       name: `${baseName} · ${floorLabel}`.slice(0, 40),
       floorGroupId: gid,
@@ -1647,17 +1722,18 @@ export function createBoardController(getContext) {
       addBtn.addEventListener("click", () => addFloorToActiveMap());
       floorsBarEl.appendChild(addBtn);
     }
-    if (floors.length > 1) {
-      const curGap = getLayerViewGap(map);
+    if (floors.length > 1 && Number(map.floorIndex) > 0) {
+      const curGap = getSingleLayerGap(map, floors);
       const distWrap = document.createElement("span");
       distWrap.className = "board-floor-dist";
       const dLbl = document.createElement("span");
-      dLbl.textContent = "Dist:";
+      dLbl.textContent = "D";
+      dLbl.title = `Altura de ${map.floorLabel} acima da layer anterior`;
       const dDec = document.createElement("button");
       dDec.type = "button";
       dDec.className = "board-floor-del";
       dDec.textContent = "−";
-      dDec.title = "Diminuir distância visual entre layers";
+      dDec.title = `Diminuir distância de ${map.floorLabel}`;
       dDec.addEventListener("click", () => setLayerViewGap(map, curGap - 1));
       const dVal = document.createElement("span");
       dVal.className = "board-floor-dist-val";
@@ -1666,7 +1742,7 @@ export function createBoardController(getContext) {
       dInc.type = "button";
       dInc.className = "board-floor-del";
       dInc.textContent = "+";
-      dInc.title = "Aumentar distância visual entre layers";
+      dInc.title = `Aumentar distância de ${map.floorLabel}`;
       dInc.addEventListener("click", () => setLayerViewGap(map, curGap + 1));
       distWrap.append(dLbl, dDec, dVal, dInc);
       floorsBarEl.appendChild(distWrap);
@@ -2668,7 +2744,7 @@ export function createBoardController(getContext) {
   }
 
   function getCombatOwnerMap(map = getActiveMap()) {
-    if (!map) return null;
+    if (!map || !map.id) return null;
     const floors = getFloorsForMap(map);
     return floors[0] || map;
   }
@@ -2718,8 +2794,10 @@ export function createBoardController(getContext) {
 
   function saveCombatState(mapId, combatObj) {
     const { db } = getContext();
-    const ownerMap = getCombatOwnerMap(maps[mapId] || getActiveMap());
-    const targetId = ownerMap ? ownerMap.id : mapId;
+    const rawM = mapId && maps[mapId] ? { id: mapId, ...maps[mapId] } : getActiveMap();
+    const ownerMap = getCombatOwnerMap(rawM);
+    const targetId = (ownerMap && ownerMap.id) ? ownerMap.id : (rawM && rawM.id ? rawM.id : mapId);
+    if (!targetId) return;
     if (maps[targetId]) {
       maps[targetId].combat = combatObj;
     }
@@ -2817,6 +2895,8 @@ export function createBoardController(getContext) {
             saveTokenPatch(candidateId, { mapId: ft.mapId, q: ft.q, r: ft.r, fallingTo: null });
             switchToMapFloor(ft.mapId);
             triggerTokenFall(candidateId, -dropPx, 420);
+            const fallMeters = Number(ft.dropMeters) || (getLayerViewGap(map) * (Number(ft.dropLevels) || 1));
+            applyFallDamage(candidateId, fallMeters);
           }
         }
         saveCombatState(map.id, {
@@ -3224,6 +3304,7 @@ export function createBoardController(getContext) {
       if (b.pvMax > 0) activeBars.push({ cur: b.pvCur, max: b.pvMax, color: "#c95a5a" });
       if (b.pmMax > 0) activeBars.push({ cur: b.pmCur, max: b.pmMax, color: "#5a8ec9" });
       if (b.peMax > 0) activeBars.push({ cur: b.peCur, max: b.peMax, color: "#c9ab4f" });
+      if (b.dcMax > 0) activeBars.push({ cur: b.dcCur, max: b.dcMax, color: "#e6b94c" });
 
       if (activeBars.length > 0) {
         const bw = Math.max(46, Math.min(88, radius * 1.8));
@@ -3311,6 +3392,33 @@ export function createBoardController(getContext) {
       ctx.textBaseline = "middle";
       ctx.fillText(badgeText, x, by + 8.5);
       ctx.restore();
+    }
+
+    if (token.id && tokenPopups.has(token.id)) {
+      const pop = tokenPopups.get(token.id);
+      const pp = (performance.now() - pop.start) / pop.dur;
+      if (pp >= 1) {
+        tokenPopups.delete(token.id);
+      } else {
+        const popAlpha = pp < 0.6 ? 1 : Math.max(0, 1 - (pp - 0.6) / 0.4);
+        ctx.save();
+        ctx.globalAlpha = popAlpha;
+        ctx.font = "800 13px system-ui, sans-serif";
+        const pw = ctx.measureText(pop.text).width + 16;
+        const py = drawY - radius - 28 - pp * 22;
+        ctx.fillStyle = "rgba(18, 12, 12, 0.88)";
+        ctx.strokeStyle = pop.color;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(x - pw / 2, py - 10, pw, 20, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = pop.color;
+        ctx.fillText(pop.text, x, py + 0.5);
+        ctx.restore();
+      }
     }
   }
 
@@ -3502,12 +3610,12 @@ export function createBoardController(getContext) {
     const curFloorIdx = Number.isFinite(Number(map.floorIndex)) ? Number(map.floorIndex) : 0;
     const effTiltL = isIso ? getEffectiveCamAngles(map).tilt : 1;
     const elevProjL = isIso ? Math.sqrt(Math.max(0, 1 - effTiltL * effTiltL)) / Math.sqrt(0.75) : 0;
-    const curGapRender = getLayerViewGap(map);
+    const curAbsOffRender = getLayerAbsOffset(map, layerFloors);
     if (layerFloors.length > 1) {
       for (const fl of layerFloors) {
         if (fl.floorIndex >= curFloorIdx) continue;
-        const diff = curFloorIdx - fl.floorIndex;
-        const yShift = isIso ? diff * curGapRender * ELEV_STEP_PX * elevProjL : 0;
+        const meterDiff = Math.max(0, curAbsOffRender - getLayerAbsOffset(fl, layerFloors));
+        const yShift = isIso ? meterDiff * ELEV_STEP_PX * elevProjL : 0;
         drawGhostLayerTerrain(fl, map, cellSet, isIso, yShift, 0.36);
         drawGhostLayerTokens(fl, map, isIso, yShift, 0.45);
       }
@@ -3520,8 +3628,8 @@ export function createBoardController(getContext) {
     if (layerFloors.length > 1) {
       for (const fl of layerFloors) {
         if (fl.floorIndex <= curFloorIdx) continue;
-        const diff = fl.floorIndex - curFloorIdx;
-        const yShift = isIso ? -diff * curGapRender * ELEV_STEP_PX * elevProjL : 0;
+        const meterDiff = Math.max(0, getLayerAbsOffset(fl, layerFloors) - curAbsOffRender);
+        const yShift = isIso ? -meterDiff * ELEV_STEP_PX * elevProjL : 0;
         drawGhostLayerTerrain(fl, map, cellSet, isIso, yShift, 0.22);
         drawGhostLayerTokens(fl, map, isIso, yShift, 0.30);
       }
@@ -4528,6 +4636,10 @@ export function createBoardController(getContext) {
     const nextPa = Math.max(0, getMyTurnPa(combat) - cost);
     playerPaRemaining = nextPa;
     if (maps[map.id]?.combat) maps[map.id].combat.pa = nextPa;
+    const paTokId = combat.order[combat.turnIndex] || activeRollsTokenId;
+    if (paTokId && tokens[paTokId]) {
+      triggerTokenPopup(paTokId, `-${cost} PA`, "#ffd07a", 1400);
+    }
     saveCombatState(map.id, {
       active: true,
       round: combat.round,
@@ -4551,11 +4663,11 @@ export function createBoardController(getContext) {
   function onPlayerTokenRollSent(costPa = 1) {
     const { isGm } = getContext();
     const map = getActiveMap();
-    if (isGm || !map) return;
+    if (!map) return;
     const combat = getActiveCombat(map);
     if (!combat) return;
     const activeTokenId = combat.order[combat.turnIndex];
-    if (activeTokenId && activeTokenId === activeRollsTokenId && tokens[activeTokenId] && canMoveToken({ id: activeTokenId, ...tokens[activeTokenId] })) {
+    if (activeTokenId && activeTokenId === activeRollsTokenId && tokens[activeTokenId] && (isGm || canMoveToken({ id: activeTokenId, ...tokens[activeTokenId] }))) {
       playerMoveCombo = false;
       const amt = Math.max(0, Math.round(Number(costPa) || 0));
       if (amt > 0) spendPlayerActionPoint(map, amt);
@@ -4580,8 +4692,11 @@ export function createBoardController(getContext) {
     moveBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       closeActionMenu();
-      const { getMyMov } = getContext();
-      const baseMov = typeof getMyMov === "function" ? Math.max(0, Number(getMyMov()) || 0) : 0;
+      const { getMyMov, getSheetStatsById } = getContext();
+      const tokStats = token.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(token.sheetId) : null;
+      const baseMov = tokStats && Number(tokStats.mo) > 0
+        ? Number(tokStats.mo)
+        : (typeof getMyMov === "function" && Number(getMyMov()) > 0 ? Number(getMyMov()) : 4);
       const movDist = playerMoveCombo ? baseMov * 1.5 : baseMov;
       const distPer = Math.max(0.01, Number(map.distPerHex) || 1);
       const maxSteps = Math.max(0, Math.floor(movDist / distPer));
@@ -4600,12 +4715,15 @@ export function createBoardController(getContext) {
 
     const { isGm, getMyDc } = getContext();
     const myDc = typeof getMyDc === "function" ? getMyDc() : { cur: 1, max: 0 };
-    const noDc = !isGm && myDc.max > 0 && myDc.cur <= 0;
+    const npcBars = token.kind === "npc" ? getNpcBars(token) : null;
+    const noDc = token.kind === "npc"
+      ? Boolean(npcBars && npcBars.dcMax > 0 && npcBars.dcCur <= 0)
+      : (!isGm && myDc.max > 0 && myDc.cur <= 0);
 
     const rollBtn = document.createElement("button");
     rollBtn.type = "button";
     rollBtn.className = "action-menu-btn";
-    rollBtn.textContent = noDc ? "Roll (0 DC)" : "Roll";
+    rollBtn.textContent = noDc ? "Acerto (0 DC)" : "Acerto";
     rollBtn.disabled = locked || noDc;
     if (noDc) rollBtn.title = "Sem Dados de Combate (DC: 0) — mova o token para recuperar metade dos DCs.";
     rollBtn.addEventListener("click", (ev) => {
@@ -4696,7 +4814,14 @@ export function createBoardController(getContext) {
       stepCombatTurn(1);
     });
 
-    actionMenuEl.append(moveBtn, rollBtn, endBtn);
+    const manobrasBtn = document.createElement("button");
+    manobrasBtn.type = "button";
+    manobrasBtn.className = "action-menu-btn";
+    manobrasBtn.textContent = "Manobras";
+    manobrasBtn.disabled = true;
+    manobrasBtn.title = "Manobras de combate (em breve)";
+
+    actionMenuEl.append(moveBtn, rollBtn, manobrasBtn, endBtn);
     actionMenuEl.hidden = false;
 
     const rect = actionMenuEl.getBoundingClientRect();
@@ -5463,7 +5588,25 @@ export function createBoardController(getContext) {
 
   function syncFromSnapshot(data) {
     const prevMapId = activeMapId;
-    maps = data?.maps || {};
+    const rawMaps = data?.maps || {};
+    // Ignora stubs fantasmas/órfãos sem nome e layers filhas cujo mapa base foi deletado
+    const validMaps = {};
+    for (const [mid, mval] of Object.entries(rawMaps)) {
+      if (mval && typeof mval === "object" && mval.name) {
+        validMaps[mid] = mval;
+      }
+    }
+    maps = {};
+    const { isGm: gmClean, db: dbClean } = getContext();
+    for (const [mid, mval] of Object.entries(validMaps)) {
+      if (mval.floorGroupId && mval.floorGroupId !== mid && !validMaps[mval.floorGroupId]) {
+        if (gmClean && dbClean) {
+          remove(ref(dbClean, getBoardPath(`maps/${mid}`))).catch(() => {});
+        }
+        continue;
+      }
+      maps[mid] = mval;
+    }
     tokens = data?.tokens || {};
     customFolders = data?.folders || {};
     cachedVisSig = "";
@@ -6346,11 +6489,27 @@ export function createBoardController(getContext) {
     if (!editingMapId) return;
     const { db } = getContext();
     const toRemove = editingMapId;
+    const targetMap = maps[toRemove] ? { id: toRemove, ...maps[toRemove] } : null;
+    const removeIds = new Set([toRemove]);
+    if (targetMap && !targetMap.floorGroupId) {
+      // Se for mapa base, remove também todas as layers filhas vinculadas a ele
+      for (const [mid, m] of Object.entries(maps)) {
+        if (m && m.floorGroupId === toRemove) removeIds.add(mid);
+      }
+    }
+    try {
+      localStorage.removeItem(`mesarpg_layer_gap_${toRemove}`);
+    } catch {
+      // ignore
+    }
     mapModal.hidden = true;
     if (db) {
-      await remove(ref(db, getBoardPath(`maps/${toRemove}`))).catch(() => {});
+      for (const rid of removeIds) {
+        delete maps[rid];
+        await remove(ref(db, getBoardPath(`maps/${rid}`))).catch(() => {});
+      }
       for (const [tid, t] of Object.entries(tokens)) {
-        if (t?.mapId === toRemove) {
+        if (t && removeIds.has(t.mapId)) {
           if (t.isClone) {
             remove(ref(db, getBoardPath(`tokens/${tid}`))).catch(() => {});
           } else {
@@ -6358,18 +6517,24 @@ export function createBoardController(getContext) {
           }
         }
       }
-      if (activeMapId === toRemove) {
-        update(ref(db, getBoardPath()), { activeMapId: "" }).catch(() => {});
+      if (removeIds.has(activeMapId)) {
+        localViewedMapId = null;
+        activeMapId = Object.keys(maps)[0] || null;
+        update(ref(db, getBoardPath()), { activeMapId: activeMapId || "" }).catch(() => {});
       }
+      renderMapsList();
+      renderFloorsBar();
+      renderTokensList();
+      scheduleRender();
     } else {
-      delete localState.maps[toRemove];
+      for (const rid of removeIds) delete localState.maps[rid];
       for (const [tid, t] of Object.entries(localState.tokens)) {
-        if (t?.mapId === toRemove) {
+        if (t && removeIds.has(t.mapId)) {
           if (t.isClone) delete localState.tokens[tid];
           else localState.tokens[tid].onMap = false;
         }
       }
-      if (localState.activeMapId === toRemove) localState.activeMapId = null;
+      if (removeIds.has(localState.activeMapId)) localState.activeMapId = null;
       syncFromSnapshot(localState);
     }
   });
@@ -6884,7 +7049,7 @@ export function createBoardController(getContext) {
             const r = pendingTargetRoll.roll;
             const frozenHitTargets = hitTargets.slice();
             const frozenValidCells = validCells.slice();
-            const frozenCasterTok = { ...casterTok };
+            const frozenCasterTok = { id: casterId, ...casterTok };
             const frozenMap = map;
             const names = frozenHitTargets.map((t) => t.name || "token").join(", ");
             const { isGm: gmNow, getMyDc, onExecuteTokenRoll } = getContext();
@@ -6907,20 +7072,28 @@ export function createBoardController(getContext) {
             }
 
             const costParts = formatRollCostsSummary(r);
-            const canBoost = !gmNow && myDc.cur >= 2;
+            const cNpcBars = frozenCasterTok.kind === "npc" ? getNpcBars(frozenCasterTok) : null;
+            const { getSheetStatsById: getShStatsModal } = getContext();
+            const cShDcMax = frozenCasterTok.sheetId && typeof getShStatsModal === "function"
+              ? Math.max(0, Math.round(Number(getShStatsModal(frozenCasterTok.sheetId)?.dcMax) || 0))
+              : 0;
+            const cDcMax = cNpcBars && cNpcBars.dcMax > 0 ? cNpcBars.dcMax : (cShDcMax > 0 ? cShDcMax : myDc.max);
+            const cDcCur = cNpcBars && cNpcBars.dcMax > 0 ? cNpcBars.dcCur : (cShDcMax > 0 ? cShDcMax : myDc.cur);
+            const canBoost = cDcMax > 0 ? cDcCur >= 2 : (!gmNow && myDc.cur >= 2);
             openRollConfirmModal({
               title: r.title || "Confirmar ataque",
               summary: `Fórmula: ${r.formula}`,
               targetsText: `Alvo(s): ${names}`,
               costsText: costParts ? `Custos: ${costParts}` : "",
               canBoost,
-              dcCur: myDc.cur,
-              dcMax: myDc.max,
+              dcCur: cDcCur,
+              dcMax: cDcMax,
               onConfirm: (wantBoost) => {
                 let formulaFinal = String(r.formula || "");
                 let dcCost = Math.max(0, Number(r.costDc) || 0);
                 let boostedLabel = "";
 
+                const casterHasDcPool = Boolean(cNpcBars && cNpcBars.dcMax > 0) || (!gmNow && myDc.max > 0);
                 if (canBoost && wantBoost) {
                   if (/(\d+)d10/i.test(formulaFinal)) {
                     formulaFinal = formulaFinal.replace(/(\d+)d10/i, (_m, n) => `${Number(n) + 1}d10`);
@@ -6929,7 +7102,7 @@ export function createBoardController(getContext) {
                   }
                   dcCost = Math.max(1, dcCost) + 1;
                   boostedLabel = " [+1d10]";
-                } else if (!gmNow && myDc.max > 0) {
+                } else if (casterHasDcPool) {
                   dcCost = Math.max(1, dcCost);
                 }
 
@@ -6959,8 +7132,10 @@ export function createBoardController(getContext) {
                       ? frozenHitTargets.map((ht) => ({ q: Number(ht.q) || 0, r: Number(ht.r) || 0, e: clampElevation(ht.elevation) }))
                       : frozenValidCells.slice(0, 28).map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0, e: 0 }));
 
+                    const hasDefTargets = shakeIds.some((id) => id !== frozenCasterTok.id && tokens[id] && (tokens[id].kind === "npc" || tokens[id].kind === "player"));
+                    const fxOpts = hasDefTargets ? { freezeAt: 0.48 } : {};
                     for (const vt of vfxTargets) {
-                      vfx.spawn(r.vfx, fromW, ptWorld(vt.q, vt.r, vt.e));
+                      vfx.spawn(r.vfx, fromW, ptWorld(vt.q, vt.r, vt.e), fxOpts);
                     }
 
                     const vfxDur = Math.max(0, Math.min(20, Math.round(Number(r.vfxDur) || 0)));
@@ -6980,12 +7155,13 @@ export function createBoardController(getContext) {
                     }
                   }
 
-                  if (shakeIds.length > 0) {
-                    triggerTokenShake(shakeIds);
+                  const immediateShakeIds = shakeIds.filter((id) => id === frozenCasterTok.id || !tokens[id] || (tokens[id].kind !== "npc" && tokens[id].kind !== "player"));
+                  if (immediateShakeIds.length > 0) {
+                    triggerTokenShake(immediateShakeIds);
                   }
                   scheduleRender();
 
-                  if (db && (r.vfx || shakeIds.length > 0)) {
+                  if (db && (r.vfx || immediateShakeIds.length > 0)) {
                     const vfxEvent = {
                       id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                       type: r.vfx || "",
@@ -6993,7 +7169,7 @@ export function createBoardController(getContext) {
                       fromR: Number(frozenCasterTok.r) || 0,
                       fromE: clampElevation(frozenCasterTok.elevation),
                       targets: vfxTargets,
-                      shakeIds
+                      shakeIds: immediateShakeIds
                     };
                     lastSeenVfxId = vfxEvent.id;
                     mapPatch.lastVfx = vfxEvent;
@@ -7003,8 +7179,28 @@ export function createBoardController(getContext) {
                     update(ref(db, getBoardPath(`maps/${frozenMap.id}`)), mapPatch).catch(() => {});
                   }
 
+                  // Atualiza DC do token NPC em memória/Firebase ao gastar no Acerto
+                  const liveCaster = tokens[casterId];
+                  if (liveCaster && liveCaster.kind === "npc") {
+                    const cb = getNpcBars(liveCaster);
+                    const { getSheetStatsById } = getContext();
+                    const shDcMax = liveCaster.sheetId && typeof getSheetStatsById === "function"
+                      ? Math.max(0, Math.round(Number(getSheetStatsById(liveCaster.sheetId)?.dcMax) || 0))
+                      : 0;
+                    const effDcMax = cb.dcMax > 0 ? cb.dcMax : shDcMax;
+                    const effDcCur = cb.dcMax > 0 ? cb.dcCur : effDcMax;
+                    const spendAmt = Math.max(1, dcCost);
+                    if (effDcMax > 0) {
+                      const nextDc = Math.max(0, effDcCur - spendAmt);
+                      const nextBars = { ...(liveCaster.bars || {}), dcCur: nextDc, dcMax: effDcMax };
+                      liveCaster.bars = nextBars;
+                      saveTokenPatch(casterId, { bars: nextBars });
+                      triggerTokenPopup(casterId, `-${spendAmt} DC`, "#e6b94c", 1400);
+                    }
+                  }
+
                   if (typeof onExecuteTokenRoll === "function") {
-                    onExecuteTokenRoll({
+                    const rollPromise = onExecuteTokenRoll({
                       tokenName: frozenCasterTok.name,
                       title: `${r.title}${boostedLabel} → ${names}`,
                       formula: formulaFinal,
@@ -7013,6 +7209,27 @@ export function createBoardController(getContext) {
                       costDc: dcCost,
                       costPa: r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1
                     });
+                    // Dispara prompt de Defesa para os alvos atingidos (deduplicado e nunca contra o próprio atacante)
+                    const seenDef = new Set();
+                    const hitTargetTokens = shakeIds
+                      .filter((id) => {
+                        if (!id || id === casterId || seenDef.has(id)) return false;
+                        seenDef.add(id);
+                        return true;
+                      })
+                      .map((id) => (tokens[id] ? { id, ...tokens[id] } : null))
+                      .filter((t) => t && (t.kind === "npc" || t.kind === "player"));
+                    if (hitTargetTokens.length > 0 && rollPromise && typeof rollPromise.then === "function") {
+                      rollPromise.then((res) => {
+                        if (res && Number.isFinite(Number(res.total))) {
+                          const acVal = Number(res.total);
+                          // Aguarda 0.55s para o efeito congelar no meio do caminho antes do modal de Defesa
+                          window.setTimeout(() => {
+                            openDefenseQueue(frozenCasterTok, hitTargetTokens, r, acVal);
+                          }, 550);
+                        }
+                      }).catch(() => {});
+                    }
                   }
                 }, 500);
               }
@@ -7061,7 +7278,7 @@ export function createBoardController(getContext) {
           if (pathPreview.length > 1) {
             const { totalMeters } = computePathDistanceMeters(pathPreview, map);
             const paCost = computePaForMeters(totalMeters, map);
-            const enforcePa = !isGm && Boolean(combat);
+            const enforcePa = Boolean(combat) && movingId === combat.order[combat.turnIndex];
             const availPa = combat ? getMyTurnPa(combat) : 3;
             if (!enforcePa || paCost <= availPa) {
               const walkPath = [...pathPreview];
@@ -7072,8 +7289,20 @@ export function createBoardController(getContext) {
               if (enforcePa) {
                 playerMoveCombo = true;
                 spendPlayerActionPoint(map, paCost);
-                const { recoverMyDcOnMove } = getContext();
-                if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+                if (movingTok && movingTok.kind === "npc") {
+                  const nb = getNpcBars(movingTok);
+                  if (nb.dcMax > 0 && nb.dcCur < nb.dcMax) {
+                    const rec = Math.ceil(nb.dcMax / 2);
+                    const nextDc = Math.min(nb.dcMax, nb.dcCur + rec);
+                    const nextBars = { ...(movingTok.bars || {}), dcCur: nextDc, dcMax: nb.dcMax };
+                    movingTok.bars = nextBars;
+                    saveTokenPatch(movingId, { bars: nextBars });
+                    triggerTokenPopup(movingId, `+${nextDc - nb.dcCur} DC`, "#e6b94c", 1400);
+                  }
+                } else if (!isGm) {
+                  const { recoverMyDcOnMove } = getContext();
+                  if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+                }
               }
               render();
               return;
@@ -7084,8 +7313,8 @@ export function createBoardController(getContext) {
         if (!isGm && combat) return;
       }
 
-      // Se jogador estiver no modo Move (tiles azuis), clicar em um tile azul move o token e gasta 1 PA
-      if (event.button === 0 && !isGm && playerMoveTokenId && combat) {
+      // Se jogador (ou GM no turno do NPC) estiver no modo Move (tiles azuis), clicar em um tile azul move o token e gasta 1 PA
+      if (event.button === 0 && playerMoveTokenId && combat) {
         const plane = worldToPlane(world.x, world.y, map);
         const cell = planeToCell(plane.x, plane.y, map);
         const key = `${cell.q},${cell.r}`;
@@ -7096,8 +7325,10 @@ export function createBoardController(getContext) {
           applyTokenMoveWithLayer(mvId, tokens[mvId], map, cell.q, cell.r, paAfterBlueMove);
           playerMoveCombo = true;
           spendPlayerActionPoint(map);
-          const { recoverMyDcOnMove } = getContext();
-          if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+          if (!isGm) {
+            const { recoverMyDcOnMove } = getContext();
+            if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+          }
           render();
           return;
         }
@@ -7105,7 +7336,7 @@ export function createBoardController(getContext) {
       }
 
       const token = event.button === 0 ? findTokenAtWorld(world.x, world.y, orientation, map) : null;
-      if (token && !isGm && combat) {
+      if (token && combat && !isEditingTiles && !isRulerMode && !isAoeMode && !isFogPaintMode && !isLosWallMode && !isCameraMode && !isTerrainMode) {
         selectedTokenId = token.id;
         renderTokensList();
         if (token.kind === "info") {
@@ -7113,12 +7344,15 @@ export function createBoardController(getContext) {
           return;
         }
         const activeTurnId = combat.order[combat.turnIndex];
-        if (token.id === activeTurnId && canMoveToken(token) && !playerPaLocked && getMyTurnPa(combat) > 0) {
+        const canAct = token.id === activeTurnId && (isGm || canMoveToken(token)) && !playerPaLocked && getMyTurnPa(combat) > 0;
+        if (canAct) {
           openActionMenu(token, event.clientX, event.clientY);
           return;
         }
-        closeActionMenu();
-        return;
+        if (!isGm) {
+          closeActionMenu();
+          return;
+        }
       }
 
       closeActionMenu();
@@ -7785,13 +8019,16 @@ export function createBoardController(getContext) {
       const pvMax = Math.max(0, Math.round(Number(npcPvMaxInput.value) || 0));
       const pmMax = Math.max(0, Math.round(Number(npcPmMaxInput.value) || 0));
       const peMax = Math.max(0, Math.round(Number(npcPeMaxInput.value) || 0));
+      const dcMax = npcDcMaxInput ? Math.max(0, Math.round(Number(npcDcMaxInput.value) || 0)) : 0;
       const bars = {
         pvCur: clampCur(npcPvCurInput.value, pvMax),
         pvMax,
         pmCur: clampCur(npcPmCurInput.value, pmMax),
         pmMax,
         peCur: clampCur(npcPeCurInput.value, peMax),
-        peMax
+        peMax,
+        dcCur: npcDcCurInput ? clampCur(npcDcCurInput.value, dcMax) : 0,
+        dcMax
       };
       const tokRef = tokens[editingBarsTokenId];
       tokRef.bars = bars;
@@ -7839,6 +8076,7 @@ export function createBoardController(getContext) {
     const pvMax = Math.max(0, Math.round(Number(stats?.pvMax) || 0));
     const pmMax = Math.max(0, Math.round(Number(stats?.pmMax) || 0));
     const peMax = Math.max(0, Math.round(Number(stats?.peMax) || 0));
+    const dcMax = Math.max(0, Math.round(Number(stats?.dcMax) || 0));
     const sheetRolls = sheetData.rolls && typeof sheetData.rolls === "object"
       ? JSON.parse(JSON.stringify(sheetData.rolls))
       : null;
@@ -7861,7 +8099,7 @@ export function createBoardController(getContext) {
         rolls: sheetRolls
       };
       if (kind === "npc") {
-        next.bars = { pvCur: pvMax, pvMax, pmCur: pmMax, pmMax, peCur: peMax, peMax };
+        next.bars = { pvCur: pvMax, pvMax, pmCur: pmMax, pmMax, peCur: peMax, peMax, dcCur: dcMax, dcMax };
       }
       tokens[tokenId] = next;
       if (db) {
@@ -7881,9 +8119,11 @@ export function createBoardController(getContext) {
           pvMax,
           pmMax,
           peMax,
+          dcMax,
           pvCur: curB.pvMax <= 0 ? pvMax : Math.min(curB.pvCur, pvMax),
           pmCur: curB.pmMax <= 0 ? pmMax : Math.min(curB.pmCur, pmMax),
-          peCur: curB.peMax <= 0 ? peMax : Math.min(curB.peCur, peMax)
+          peCur: curB.peMax <= 0 ? peMax : Math.min(curB.peCur, peMax),
+          dcCur: curB.dcMax <= 0 ? dcMax : Math.min(curB.dcCur, dcMax)
         };
         patch.bars = nextBars;
       }
@@ -7901,9 +8141,11 @@ export function createBoardController(getContext) {
             pvMax,
             pmMax,
             peMax,
+            dcMax,
             pvCur: cb.pvMax <= 0 ? pvMax : Math.min(cb.pvCur, pvMax),
             pmCur: cb.pmMax <= 0 ? pmMax : Math.min(cb.pmCur, pmMax),
-            peCur: cb.peMax <= 0 ? peMax : Math.min(cb.peCur, peMax)
+            peCur: cb.peMax <= 0 ? peMax : Math.min(cb.peCur, peMax),
+            dcCur: cb.dcMax <= 0 ? dcMax : Math.min(cb.dcCur, dcMax)
           };
         }
         Object.assign(ct, cPatch);
@@ -7924,6 +8166,354 @@ export function createBoardController(getContext) {
       renderTokensList();
       scheduleRender();
     }
+  }
+
+  // ===== Loop de Defesa (Acerto → Defesa → MS / DE → PV / DC / X) =====
+  const defensePromptBar = document.getElementById("defense-prompt-bar");
+  const defensePromptYesBtn = document.getElementById("defense-prompt-yes-btn");
+  const defensePromptNoBtn = document.getElementById("defense-prompt-no-btn");
+  const defenseModal = document.getElementById("defense-modal");
+  const defenseTitleEl = document.getElementById("defense-modal-title");
+  const defenseSummaryEl = document.getElementById("defense-summary");
+  const defenseSkipBtn = document.getElementById("defense-skip-btn");
+  const defDbInput = document.getElementById("def-db-input");
+  const defRdInput = document.getElementById("def-rd-input");
+  const defEqInput = document.getElementById("def-eq-input");
+  const defFormulaInput = document.getElementById("def-formula-input");
+  const defenseActionsGrid = document.getElementById("defense-actions-grid");
+  const defenseActionNote = document.getElementById("defense-action-note");
+  const defenseBoostWrap = document.getElementById("defense-boost-wrap");
+  const defenseBoostCheck = document.getElementById("defense-boost-check");
+  const defenseBoostText = document.getElementById("defense-boost-text");
+  const defenseRollBtn = document.getElementById("defense-roll-btn");
+
+  let defenseQueue = [];
+  let activeDefenseCtx = null;
+  let selectedDefAction = "dodge";
+
+  function openDefenseQueue(attackerTok, targetList, rollDef, acTotal) {
+    if (!defenseModal || !Array.isArray(targetList) || targetList.length === 0) return;
+    defenseQueue = targetList.map((t) => ({ attackerTok, targetTok: t, rollDef, acTotal }));
+    showNextDefensePrompt();
+  }
+
+  function positionDefensePrompt(attackerTok, targetTok) {
+    if (!defensePromptBar) return;
+    const map = getActiveMap();
+    const wrapRect = canvasWrap ? canvasWrap.getBoundingClientRect() : null;
+    if (!map || !wrapRect) {
+      defensePromptBar.style.left = `${window.innerWidth / 2}px`;
+      defensePromptBar.style.top = `${window.innerHeight / 2 - 20}px`;
+      return;
+    }
+    const isIso = isIsoMode(map);
+    const effTilt = isIso ? getEffectiveCamAngles(map).tilt : 1;
+    const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+    const toScreen = (tk) => {
+      const p = cellToPlane(Number(tk.q) || 0, Number(tk.r) || 0, map);
+      const w = planeToWorld(p.x, p.y, map);
+      const th = getCellTerrainHeight(map, Number(tk.q) || 0, Number(tk.r) || 0);
+      const el = isIso ? clampElevation(tk.elevation) + th : 0;
+      const wy = w.y - el * ELEV_STEP_PX * elevProj - (isIso ? 14 : 0);
+      return {
+        x: wrapRect.left + wrapRect.width / 2 + (w.x - camX) * zoom,
+        y: wrapRect.top + wrapRect.height / 2 + (wy - camY) * zoom
+      };
+    };
+    const sA = toScreen(attackerTok);
+    const sB = toScreen(targetTok);
+    const mx = Math.max(80, Math.min(window.innerWidth - 80, (sA.x + sB.x) / 2));
+    const my = Math.max(60, Math.min(window.innerHeight - 60, (sA.y + sB.y) / 2 - 18));
+    defensePromptBar.style.left = `${mx}px`;
+    defensePromptBar.style.top = `${my}px`;
+  }
+
+  function showNextDefensePrompt() {
+    if (!defenseModal) return;
+    if (defenseQueue.length === 0) {
+      defenseModal.hidden = true;
+      if (defensePromptBar) defensePromptBar.hidden = true;
+      activeDefenseCtx = null;
+      return;
+    }
+    const ctxDef = defenseQueue.shift();
+    activeDefenseCtx = ctxDef;
+    const { attackerTok, targetTok, rollDef, acTotal } = ctxDef;
+    const { getSheetById, getSheetStatsById } = getContext();
+    const atkSheet = attackerTok.sheetId && typeof getSheetById === "function" ? getSheetById(attackerTok.sheetId) : null;
+    const atkStats = attackerTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(attackerTok.sheetId) : null;
+    const defSheet = targetTok.sheetId && typeof getSheetById === "function" ? getSheetById(targetTok.sheetId) : null;
+    const defStats = targetTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(targetTok.sheetId) : null;
+
+    // Resolve DB real do roll ou procura a arma pelo nome na ficha do atacante (retrocompatível)
+    let estDb = Number(rollDef?.db) || 0;
+    if (estDb <= 0 && rollDef?.dmgRaw) {
+      const m = String(rollDef.dmgRaw).match(/\d+/);
+      if (m) estDb = parseInt(m[0], 10) || 0;
+    }
+    if (estDb <= 0 && atkSheet?.equipment?.items && rollDef?.title) {
+      const rName = String(rollDef.title).toLowerCase().trim();
+      const eqArr = Object.values(atkSheet.equipment.items);
+      const matched = eqArr.find((it) => it && it.cat === "weapon" && it.name && (rName === String(it.name).toLowerCase().trim() || rName.includes(String(it.name).toLowerCase().trim())));
+      if (matched && matched.dmg) {
+        const m = String(matched.dmg).match(/\d+/);
+        if (m) estDb = parseInt(m[0], 10) || 0;
+      }
+    }
+    if (estDb <= 0) {
+      estDb = atkStats ? Math.max(0, Number(atkStats.dn) || 0) : 6;
+    }
+    const estRd = defStats ? Math.max(0, Number(defStats.rd) || 0) : 0;
+    const estEq = defSheet?.health ? Math.max(0, Number(defSheet.health.eqBase) || 0) + (Number(defSheet.health.eqMod) || 0) : 0;
+    const defBars = targetTok.kind === "npc" ? getNpcBars(targetTok) : null;
+    const dcCur = defBars && defBars.dcMax > 0
+      ? Math.max(0, defBars.dcCur)
+      : (targetTok.dcCur !== undefined ? Math.max(0, Number(targetTok.dcCur) || 0) : (defStats ? Number(defStats.dcMax) || 1 : 1));
+    const hasDc = dcCur > 0;
+
+    defenseTitleEl.textContent = `Defesa · ${targetTok.name}`;
+    defenseSummaryEl.textContent = `${attackerTok.name} usou ${rollDef?.title || "Acerto"} — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}`;
+    if (defDbInput) defDbInput.value = String(estDb);
+    if (defRdInput) defRdInput.value = String(estRd);
+    if (defEqInput) defEqInput.value = String(estEq);
+    if (defFormulaInput) defFormulaInput.value = "2d10";
+
+    selectedDefAction = hasDc ? "dodge" : "bare";
+    if (defenseActionsGrid) {
+      defenseActionsGrid.innerHTML = "";
+      const buttons = [];
+      for (const act of DEFENSIVE_ACTIONS) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `defense-act-btn${act.key === selectedDefAction ? " is-active" : ""}`;
+        b.textContent = act.label;
+        b.title = act.note;
+        b.disabled = !hasDc && act.key !== "bare";
+        b.addEventListener("click", () => {
+          selectedDefAction = act.key;
+          for (const x of buttons) x.el.classList.toggle("is-active", x.key === selectedDefAction);
+          if (defenseActionNote) defenseActionNote.textContent = act.note;
+        });
+        buttons.push({ key: act.key, el: b });
+        defenseActionsGrid.appendChild(b);
+      }
+      const curDefAct = DEFENSIVE_ACTIONS.find((a) => a.key === selectedDefAction);
+      if (defenseActionNote) defenseActionNote.textContent = curDefAct ? curDefAct.note : (hasDc ? "" : "Sem DC — Defesa Nua automática.");
+    }
+
+    if (defenseBoostWrap) {
+      const canBoost = hasDc && dcCur >= 2 && selectedDefAction !== "bare";
+      defenseBoostWrap.hidden = !canBoost;
+      if (defenseBoostCheck) defenseBoostCheck.checked = false;
+      if (defenseBoostText && canBoost) defenseBoostText.textContent = `Gastar +1 DC para +1d10 na Defesa (DC: ${dcCur})`;
+    }
+
+    // Primeiro exibe apenas o botão flutuante "Defender?" + "×" acima do efeito paralisado
+    defenseModal.hidden = true;
+    if (defensePromptBar) {
+      positionDefensePrompt(attackerTok, targetTok);
+      defensePromptBar.hidden = false;
+    } else {
+      defenseModal.hidden = false;
+    }
+  }
+
+  function acceptDirectHit() {
+    if (!activeDefenseCtx) {
+      vfx.releaseAll();
+      scheduleRender();
+      return;
+    }
+    const { targetTok, acTotal } = activeDefenseCtx;
+    const { onCombatLog } = getContext();
+    const db = Math.max(0, Math.round(Number(defDbInput?.value) || 0));
+    const rd = Math.max(0, Math.round(Number(defRdInput?.value) || 0));
+    const dbAdj = Math.max(0, db - rd);
+    if (defensePromptBar) defensePromptBar.hidden = true;
+    defenseModal.hidden = true;
+    activeDefenseCtx = null;
+
+    const tokRef = tokens[targetTok.id];
+    const patch = {};
+    let died = false;
+    if (dbAdj > 0 && tokRef) {
+      const bars = getNpcBars(tokRef);
+      if (bars.pvMax > 0) {
+        const nextPv = Math.max(0, bars.pvCur - dbAdj);
+        const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+        tokRef.bars = nextBars;
+        patch.bars = nextBars;
+        if (nextPv <= 0) {
+          died = true;
+          const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+          if (!curSt.includes("down")) {
+            curSt.push("down");
+            tokRef.statuses = curSt;
+            patch.statuses = curSt;
+          }
+        }
+      }
+    }
+    if (Object.keys(patch).length > 0) saveTokenPatch(targetTok.id, patch);
+
+    if (typeof onCombatLog === "function") {
+      onCombatLog(`${targetTok.name} recebeu o ataque (sem defesa) · Acerto ${acTotal} · Dano Base ${db} − Redução de Dano ${rd} = Dano Efetivo ${dbAdj} PV${died ? " · CAÍDO (X)" : ""}`);
+    }
+
+    vfx.releaseAll();
+    scheduleRender();
+    window.setTimeout(() => {
+      if (dbAdj > 0) {
+        triggerTokenShake([targetTok.id], died ? 650 : 480);
+        triggerTokenPopup(targetTok.id, died ? `-${dbAdj} PV · CAÍDO` : `-${dbAdj} PV`, died ? "#ff5252" : "#ff8585", died ? 3600 : 3000);
+      }
+      if (defenseQueue.length > 0) {
+        window.setTimeout(() => showNextDefensePrompt(), 900);
+      }
+    }, 260);
+  }
+
+  if (defensePromptYesBtn) {
+    defensePromptYesBtn.addEventListener("click", () => {
+      if (defensePromptBar) defensePromptBar.hidden = true;
+      if (activeDefenseCtx) defenseModal.hidden = false;
+    });
+  }
+
+  if (defensePromptNoBtn) {
+    defensePromptNoBtn.addEventListener("click", () => acceptDirectHit());
+  }
+
+  if (defenseSkipBtn) {
+    defenseSkipBtn.addEventListener("click", () => acceptDirectHit());
+  }
+
+  if (defenseRollBtn) {
+    defenseRollBtn.addEventListener("click", () => {
+      if (!activeDefenseCtx) return;
+      const { targetTok, acTotal } = activeDefenseCtx;
+      const { rollExpr, onCombatLog, onExecuteTokenRoll } = getContext();
+      const actDef = DEFENSIVE_ACTIONS.find((a) => a.key === selectedDefAction) || DEFENSIVE_ACTIONS[0];
+      const baseFormula = String(defFormulaInput?.value || "1d10").trim() || "1d10";
+      const boostDc = Boolean(defenseBoostWrap && !defenseBoostWrap.hidden && defenseBoostCheck?.checked);
+      const pen = actDef.pen || 0;
+      const exprWithBoost = boostDc ? `${baseFormula}+1d10` : baseFormula;
+      const exprFinal = pen !== 0 ? `${exprWithBoost}${pen}` : exprWithBoost;
+      const db = Math.max(0, Math.round(Number(defDbInput?.value) || 0));
+      const rd = Math.max(0, Math.round(Number(defRdInput?.value) || 0));
+      const eq = Math.max(0, Math.round(Number(defEqInput?.value) || 0));
+
+      // Fecha a janela imediatamente para o usuário assistir a rolagem de Defesa no chat
+      defenseModal.hidden = true;
+      activeDefenseCtx = null;
+
+      const finishDefense = (dfTotal) => {
+        const dmg = calcCombatDamage({ ac: acTotal, df: dfTotal, db, rd });
+        const success = dmg.ms <= 0;
+        const defWordMap = {
+          dodge: "DESVIOU!",
+          block: "BLOQUEOU!",
+          parry: "APAROU!",
+          bar: "BARROU!",
+          defend: "DEFENDEU!",
+          bare: "EVITOU!"
+        };
+        const extras = [];
+        if (actDef.key === "dodge" && success) extras.push("Recua 1m");
+        if (actDef.key === "parry" && success) extras.push("Contra-ataque livre (1 PA)");
+        if (actDef.key === "block") {
+          const blkLoss = calcBlockDcLoss(db, eq);
+          if (blkLoss > 0) extras.push(`Quebra de Equilíbrio: -${blkLoss} DC`);
+        }
+
+        // Após a rolagem no chat (1.1s), posta o veredito e solta o efeito congelado!
+        window.setTimeout(() => {
+          const tokRef = tokens[targetTok.id];
+          const patch = {};
+          let died = false;
+          if (dmg.de > 0 && tokRef) {
+            const bars = getNpcBars(tokRef);
+            if (bars.pvMax > 0) {
+              const nextPv = Math.max(0, bars.pvCur - dmg.de);
+              const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+              tokRef.bars = nextBars;
+              patch.bars = nextBars;
+              if (nextPv <= 0) {
+                died = true;
+                const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+                if (!curSt.includes("down")) {
+                  curSt.push("down");
+                  tokRef.statuses = curSt;
+                  patch.statuses = curSt;
+                }
+              }
+            }
+          }
+          if (died) extras.push("CAÍDO (X)");
+          // Desconta DC do token NPC ao defender (não desconta em Defesa Nua)
+          if (tokRef && tokRef.kind === "npc") {
+            const dbars = getNpcBars(tokRef);
+            if (dbars.dcMax > 0) {
+              let dcLoss = actDef.key === "bare" ? 0 : 1;
+              if (boostDc) dcLoss += 1;
+              if (actDef.key === "block") dcLoss += calcBlockDcLoss(db, eq);
+              if (dcLoss > 0) {
+                const nextDc = Math.max(0, dbars.dcCur - dcLoss);
+                const baseBars = patch.bars || tokRef.bars || {};
+                const nextBars = { ...baseBars, dcCur: nextDc, dcMax: dbars.dcMax };
+                tokRef.bars = nextBars;
+                patch.bars = nextBars;
+              }
+            }
+          }
+          if (Object.keys(patch).length > 0) saveTokenPatch(targetTok.id, patch);
+
+          const verdict = success ? `SUCESSO! (${defWordMap[actDef.key] || "DEFENDEU!"})` : `FALHOU! (Dano Efetivo ${dmg.de} PV)`;
+          const summary = `${targetTok.name} [${actDef.label}] · Defesa ${dfTotal} vs Acerto ${acTotal} · Margem de Sucesso ${dmg.ms >= 0 ? `+${dmg.ms}` : dmg.ms} · Dano Base ${db} − Redução de Dano ${rd} = ${dmg.dbAdj} → ${verdict}${extras.length ? ` · ${extras.join(" · ")}` : ""}`;
+          if (typeof onCombatLog === "function") onCombatLog(summary);
+
+          // Libera o efeito visual congelado para terminar de chegar no alvo!
+          vfx.releaseAll();
+          scheduleRender();
+
+          // Aguarda o impacto (260ms) para tremer o token e mostrar o popup
+          window.setTimeout(() => {
+            if (dmg.de > 0) {
+              triggerTokenShake([targetTok.id], died ? 650 : 480);
+              triggerTokenPopup(targetTok.id, died ? `-${dmg.de} PV · CAÍDO` : `-${dmg.de} PV`, died ? "#ff5252" : "#ff8585", died ? 3600 : 3000);
+            } else {
+              triggerTokenPopup(targetTok.id, defWordMap[actDef.key] || "DEFENDEU!", "#7ce89d", 3000);
+            }
+            if (defenseQueue.length > 0) {
+              window.setTimeout(() => showNextDefensePrompt(), 900);
+            }
+          }, 260);
+        }, 1100);
+      };
+
+      if (typeof onExecuteTokenRoll === "function") {
+        const defPromise = onExecuteTokenRoll({
+          tokenName: targetTok.name,
+          title: `Defesa (${actDef.label})${boostDc ? " [+1d10 DC]" : ""}`,
+          formula: exprFinal,
+          costPm: 0,
+          costPe: 0,
+          costDc: 0,
+          costPa: 0
+        });
+        if (defPromise && typeof defPromise.then === "function") {
+          defPromise.then((res) => {
+            if (res && Number.isFinite(Number(res.total))) finishDefense(Math.round(Number(res.total)));
+            else finishDefense(0);
+          }).catch(() => finishDefense(0));
+        } else {
+          finishDefense(0);
+        }
+      } else {
+        const res = typeof rollExpr === "function" ? rollExpr(exprFinal) : { total: Math.floor(Math.random() * 10) + 1 };
+        finishDefense(Math.round(Number(res?.total) || 0));
+      }
+    });
   }
 
   return {

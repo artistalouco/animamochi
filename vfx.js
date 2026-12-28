@@ -51,16 +51,33 @@ function mulberry(seed) {
 export function createVfxController() {
   const active = [];
 
-  function spawn(type, fromPos, toPos) {
+  function spawn(type, fromPos, toPos, opts = {}) {
     if (!type || !VFX_DURATION_MS[type]) return;
+    const freezeAt = opts && Number.isFinite(Number(opts.freezeAt))
+      ? Math.max(0.1, Math.min(0.9, Number(opts.freezeAt)))
+      : null;
     active.push({
       type,
       from: { x: fromPos.x, y: fromPos.y },
       to: { x: toPos.x, y: toPos.y },
       start: performance.now(),
       dur: VFX_DURATION_MS[type],
-      seed: Math.floor(Math.random() * 1e9)
+      seed: Math.floor(Math.random() * 1e9),
+      freezeAt,
+      frozen: false,
+      released: false
     });
+  }
+
+  function releaseAll() {
+    const now = performance.now();
+    for (const fx of active) {
+      if (fx.frozen && !fx.released) {
+        fx.released = true;
+        fx.frozen = false;
+        fx.start = now - fx.freezeAt * fx.dur;
+      }
+    }
   }
 
   function hasActive() {
@@ -72,7 +89,11 @@ export function createVfxController() {
     const now = performance.now();
     for (let i = active.length - 1; i >= 0; i--) {
       const fx = active[i];
-      const p = (now - fx.start) / fx.dur;
+      let p = (now - fx.start) / fx.dur;
+      if (fx.freezeAt !== null && !fx.released && p >= fx.freezeAt) {
+        fx.frozen = true;
+        p = fx.freezeAt;
+      }
       if (p >= 1) {
         active.splice(i, 1);
         continue;
@@ -84,7 +105,7 @@ export function createVfxController() {
     return active.length > 0;
   }
 
-  return { spawn, hasActive, drawAll };
+  return { spawn, releaseAll, hasActive, drawAll };
 }
 
 function drawOne(ctx, fx, p) {

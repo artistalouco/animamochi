@@ -17,11 +17,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261229t";
+import { createBoardController } from "./board.js?v=20261230o";
 import { createWhispersController } from "./whispers.js?v=20261227be";
 import { createLogsController } from "./logs.js?v=20261227be";
 import { createSfx } from "./sfx.js?v=20261227be";
-import { createSheetsController } from "./sheets.js?v=20261228q";
+import { createSheetsController } from "./sheets.js?v=20261230e";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -290,6 +290,7 @@ async function executeTokenRoll({ tokenName, title, formula, costPm, costPe, cos
     total: result.total
   });
   scrollToBottom(true);
+  return result;
 }
 
 const boardController = createBoardController(() => ({
@@ -323,6 +324,10 @@ const boardController = createBoardController(() => ({
   },
   onTurnChange: (name) => appendNotice(`Turno de ${name}`),
   onExecuteTokenRoll: executeTokenRoll,
+  rollExpr: rollExpression,
+  getSheetById: (id) => (sheetsController && typeof sheetsController.getSheetById === "function" ? sheetsController.getSheetById(id) : null),
+  getSheetStatsById: (id) => (sheetsController && typeof sheetsController.getSheetStatsById === "function" ? sheetsController.getSheetStatsById(id) : null),
+  onCombatLog: (msg) => appendNotice(msg),
   onSyncTokenBarsToSheet: (sheetId, bars) => {
     if (sheetsController && typeof sheetsController.syncVitalsToSheet === "function") {
       sheetsController.syncVitalsToSheet(sheetId, bars);

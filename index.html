@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261228v">
   <link rel="stylesheet" href="base.css?v=20261228v">
   <link rel="stylesheet" href="chat.css?v=20261228v">
-  <link rel="stylesheet" href="board.css?v=20261229q">
+  <link rel="stylesheet" href="board.css?v=20261230i">
   <link rel="stylesheet" href="sheets.css?v=20261228v">
 </head>
 <body>
@@ -1254,6 +1254,16 @@
             <input id="npc-pe-max" type="number" min="0" step="1" placeholder="0">
           </label>
         </div>
+        <div class="board-form-row">
+          <label class="field">
+            <span style="color:#e6b94c">DC Atual</span>
+            <input id="npc-dc-cur" type="number" step="1" placeholder="0">
+          </label>
+          <label class="field">
+            <span style="color:#e6b94c">DC Máx (0=oculta)</span>
+            <input id="npc-dc-max" type="number" min="0" step="1" placeholder="0">
+          </label>
+        </div>
         <div class="modal-actions">
           <button type="submit" class="btn btn-primary">Salvar</button>
         </div>
@@ -1370,8 +1380,50 @@
     </div>
   </div>
 
+  <div id="defense-prompt-bar" class="defense-prompt-bar" hidden>
+    <button id="defense-prompt-yes-btn" type="button" class="btn btn-primary defense-prompt-yes">Defender?</button>
+    <button id="defense-prompt-no-btn" type="button" class="btn btn-ghost defense-prompt-no" title="Receber o ataque sem defender">×</button>
+  </div>
+
+  <div id="defense-modal" class="modal-backdrop" hidden>
+    <div class="modal-card defense-modal-card" role="dialog" aria-modal="true" aria-labelledby="defense-modal-title">
+      <div class="modal-header">
+        <h3 id="defense-modal-title">Defesa</h3>
+        <button id="defense-skip-btn" type="button" class="btn btn-ghost">Receber ataque</button>
+      </div>
+      <div id="defense-summary" class="defense-summary"></div>
+      <div class="defense-stats-grid">
+        <label class="field">
+          <span>Dano Base</span>
+          <input id="def-db-input" type="number" min="0" step="1" value="8">
+        </label>
+        <label class="field">
+          <span>Redução de Dano (Alvo)</span>
+          <input id="def-rd-input" type="number" min="0" step="1" value="0">
+        </label>
+        <label class="field">
+          <span>Equilíbrio (Alvo)</span>
+          <input id="def-eq-input" type="number" min="0" step="1" value="0">
+        </label>
+        <label class="field">
+          <span>Fórmula de Defesa</span>
+          <input id="def-formula-input" type="text" maxlength="40" value="2d10">
+        </label>
+      </div>
+      <div id="defense-actions-grid" class="defense-actions-grid"></div>
+      <div id="defense-action-note" class="defense-action-note"></div>
+      <label id="defense-boost-wrap" class="defense-boost-wrap" hidden>
+        <input id="defense-boost-check" type="checkbox">
+        <span id="defense-boost-text">Gastar +1 DC para +1d10 na Defesa</span>
+      </label>
+      <div class="modal-actions">
+        <button id="defense-roll-btn" type="button" class="btn btn-primary">Rolar Defesa</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261229t"></script>
+  <script type="module" src="app.js?v=20261230o"></script>
 </body>
 </html>

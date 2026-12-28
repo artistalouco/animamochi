@@ -679,9 +679,13 @@ export function createEquipmentController({ containerEl, onSave, onGenerateRoll 
         rBtn.title = "Criar Roll desta arma na aba Geral";
         rBtn.addEventListener("click", () => {
           const rNum = parseInt(String(it.range || "1"), 10);
+          const dbMatch = String(eff.dmg || it.dmg || "").match(/\d+/);
+          const dbNum = dbMatch ? Math.max(0, parseInt(dbMatch[0], 10)) : 0;
           onGenerateRoll(currentSheetId, {
             title: String(it.name || "Arma").slice(0, 32),
             formula: "2d10",
+            db: dbNum,
+            dmgRaw: String(eff.dmg || it.dmg || "").slice(0, 24),
             range: Number.isFinite(rNum) && rNum > 0 ? rNum : (eff.pre > 0 ? eff.pre * 2 : 1),
             rangeType: "circle",
             vfx: it.vfx || (eff.pre > 0 ? "shot" : "slash"),

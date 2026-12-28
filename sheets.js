@@ -7,7 +7,7 @@ import {
   update,
   remove
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261228q";
+import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261230e";
 import { createTalentsController } from "./talents.js?v=20261228q";
 import { computeTalentBonuses } from "./talents-data.js?v=20261228q";
 import { createSupernaturalController } from "./supernatural.js?v=20261228q";
@@ -42,7 +42,7 @@ import {
   computeControlCalc,
   computeCargoState,
   getNormalizedSkillTotals
-} from "./rules.js?v=20261228q";
+} from "./rules.js?v=20261230b";
 import {
   DEFAULT_FOLDERS,
   DEFAULT_FOLDER_IDS,

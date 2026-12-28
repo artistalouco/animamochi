@@ -470,3 +470,29 @@ export function getNormalizedSkillTotals(item) {
   }
   return out;
 }
+
+export const DEFENSIVE_ACTIONS = [
+  { key: "dodge", label: "Desviar", pen: 0, note: "Recua 1m se bem-sucedido" },
+  { key: "block", label: "Bloquear", pen: 0, note: "Se DB > EQ: -1 DC (+1/5pts)" },
+  { key: "parry", label: "Aparar", pen: -5, note: "-5 DF · Contra-ataque 1 PA se barrar" },
+  { key: "bar", label: "Barrar", pen: 0, note: "Longo alcance na ZC (sem EQ)" },
+  { key: "defend", label: "Defender", pen: -5, note: "-5 DF · Protege aliado adjacente" },
+  { key: "bare", label: "Defesa Nua", pen: 0, note: "Sem gasto de DC" }
+];
+
+export function calcCombatDamage({ ac, df, db, rd }) {
+  const safeAc = Math.round(Number(ac) || 0);
+  const safeDf = Math.round(Number(df) || 0);
+  const safeDb = Math.max(0, Math.round(Number(db) || 0));
+  const safeRd = Math.max(0, Math.round(Number(rd) || 0));
+  const dbAdj = Math.max(0, safeDb - safeRd);
+  const ms = safeAc - safeDf;
+  const de = ms <= 0 ? 0 : Math.min(ms, dbAdj);
+  return { ac: safeAc, df: safeDf, db: safeDb, rd: safeRd, dbAdj, ms, de };
+}
+
+export function calcBlockDcLoss(db, eq) {
+  const diff = Math.round(Number(db) || 0) - Math.round(Number(eq) || 0);
+  if (diff <= 0) return 0;
+  return 1 + Math.floor(diff / 5);
+}
