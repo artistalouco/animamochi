@@ -42,6 +42,11 @@ export function clampElevation(val) {
   return Math.max(ELEV_MIN, Math.min(ELEV_MAX, n));
 }
 
+export function formatElevLabel(val) {
+  const n = clampElevation(val);
+  return n > 0 ? `+${n}m` : `${n}m`;
+}
+
 export function offsetToAxial(col, row, orientation) {
   if (orientation === "flat-top") {
     const q = col;

@@ -1508,3 +1508,106 @@
   color: #e8c7ab;
 }
 
+
+/* ===== Abas de Andar do Mapa (board-floors-bar) ===== */
+.board-floors-bar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: rgba(18, 15, 13, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  backdrop-filter: blur(4px);
+}
+
+.board-floors-bar[hidden] {
+  display: none;
+}
+
+.board-floor-tab {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d8cfc6;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.board-floor-tab:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.board-floor-tab.is-active {
+  background: #b87a4e;
+  border-color: #f0be96;
+  color: #fff;
+}
+
+.board-floor-add {
+  padding: 3px 8px;
+  color: #f0be96;
+}
+
+.board-map-floors-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: rgba(184, 122, 78, 0.25);
+  color: #f0be96;
+  margin-left: 4px;
+  flex: 0 0 auto;
+}
+
+.board-floor-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.board-floor-del {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e6c6b0;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.board-floor-del:hover {
+  background: rgba(212, 106, 106, 0.35);
+  color: #fff;
+}
+
+.board-floor-dist {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 10px;
+  color: #cbbcae;
+}
+
+.board-floor-dist-val {
+  min-width: 24px;
+  text-align: center;
+  font-family: ui-monospace, monospace;
+  color: #f0be96;
+  font-weight: 700;
+}

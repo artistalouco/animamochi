@@ -21,6 +21,7 @@ import {
   normalizeUrl,
   formatDistance,
   clampElevation,
+  formatElevLabel,
   offsetToAxial,
   axialToPixel,
   pixelToAxial,
@@ -41,31 +42,31 @@ import {
   segOrient,
   segmentsIntersect,
   distPointToSegment
-} from "./board-grid.js?v=20261228q";
+} from "./board-grid.js?v=20261228v";
 import {
   normalizeTilesetUrl,
   getTilesetSize,
   drawAutotileA2Top,
   generateSeededTerrainData
-} from "./board-terrain.js?v=20261228q";
+} from "./board-terrain.js?v=20261228v";
 import {
   raySegmentHitDist,
   buildVisibilityPolygonPlane,
   isVisionTokenForViewer,
   isStepBlockedByLosWall
-} from "./board-fog.js?v=20261228q";
+} from "./board-fog.js?v=20261228v";
 import {
   findCellPathPure,
   computePathDistanceMetersPure,
   computePaForMetersPure,
   computeReachableCellsPure
-} from "./board-path.js?v=20261228q";
+} from "./board-path.js?v=20261228v";
 import {
   getRangePreviewCellsPure,
   getRollsArray,
   formatRollCostsSummary,
   isSheetLinkedToken
-} from "./board-rolls.js?v=20261228q";
+} from "./board-rolls.js?v=20261228v";
 import {
   getActiveCombatPure,
   isTokenUnavailableInCombatPure,
@@ -105,6 +106,7 @@ export function createBoardController(getContext) {
   const terrainHDecBtn = document.getElementById("terrain-h-dec");
   const terrainHValEl = document.getElementById("terrain-h-val");
   const terrainHIncBtn = document.getElementById("terrain-h-inc");
+  const floorsBarEl = document.getElementById("board-floors-bar");
   const terrainClearBtn = document.getElementById("terrain-clear-btn");
   const terrainGenOpenBtn = document.getElementById("terrain-gen-open-btn");
   const terrainGenBarEl = document.getElementById("board-terrain-gen-bar");
@@ -266,6 +268,27 @@ export function createBoardController(getContext) {
       dx: Math.sin(p * Math.PI * 10) * amp,
       dy: Math.cos(p * Math.PI * 14) * amp * 0.35
     };
+  }
+
+  const tokenFalls = new Map();
+
+  function triggerTokenFall(tokenId, fromYOff, dur = 480) {
+    if (!tokenId) return;
+    tokenFalls.set(tokenId, { start: performance.now(), dur, fromYOff });
+    scheduleRender();
+  }
+
+  function getTokenFallOffset(tokenId) {
+    if (!tokenId || !tokenFalls.has(tokenId)) return 0;
+    const st = tokenFalls.get(tokenId);
+    const p = (performance.now() - st.start) / st.dur;
+    if (p >= 1) {
+      tokenFalls.delete(tokenId);
+      triggerTokenShake([tokenId], 240);
+      return 0;
+    }
+    // Curva de gravidade (ease-in quadrático)
+    return st.fromYOff * (1 - p * p);
   }
 
   const VFX_AOE_COLORS = {
@@ -559,7 +582,7 @@ export function createBoardController(getContext) {
     requestAnimationFrame(() => {
       rafPending = false;
       render();
-      if (tilePulses.length > 0) {
+      if (tilePulses.length > 0 || tokenFalls.size > 0 || tokenShakes.size > 0) {
         scheduleRender();
       }
     });
@@ -1240,6 +1263,405 @@ export function createBoardController(getContext) {
     return isGm || (token.ownerId && token.ownerId === authorId);
   }
 
+  function getFloorGroupId(map) {
+    if (!map) return "";
+    return String(map.floorGroupId || map.id);
+  }
+
+  function getLayerViewGap(map) {
+    if (!map) return 3;
+    const floors = getFloorsForMap(map);
+    const baseMap = floors[0] || map;
+    if (baseMap && Number.isFinite(Number(baseMap.layerGap))) {
+      return Math.max(0, Math.min(20, Math.round(Number(baseMap.layerGap))));
+    }
+    try {
+      const saved = localStorage.getItem(`mesarpg_layer_gap_${getFloorGroupId(map)}`);
+      if (saved !== null && Number.isFinite(Number(saved))) {
+        return Math.max(0, Math.min(20, Math.round(Number(saved))));
+      }
+    } catch {
+      // ignore
+    }
+    return 3;
+  }
+
+  function setLayerViewGap(map, nextVal) {
+    if (!map) return;
+    const clamped = Math.max(0, Math.min(20, Math.round(Number(nextVal) || 0)));
+    const floors = getFloorsForMap(map);
+    const baseMap = floors[0] || map;
+    if (maps[baseMap.id]) maps[baseMap.id].layerGap = clamped;
+    try {
+      localStorage.setItem(`mesarpg_layer_gap_${getFloorGroupId(map)}`, String(clamped));
+    } catch {
+      // ignore
+    }
+    const { db } = getContext();
+    if (db) {
+      update(ref(db, getBoardPath(`maps/${baseMap.id}`)), { layerGap: clamped }).catch(() => {});
+    }
+    renderFloorsBar();
+    scheduleRender();
+  }
+
+  function getFloorsForMap(map) {
+    if (!map) return [];
+    const gid = getFloorGroupId(map);
+    return Object.entries(maps)
+      .filter(([, m]) => m && getFloorGroupId({ id: "", ...m }) === gid)
+      .map(([id, m]) => {
+        const idx = Number.isFinite(Number(m.floorIndex)) ? Number(m.floorIndex) : 0;
+        return {
+          id,
+          ...m,
+          floorIndex: idx,
+          floorLabel: `Layer ${idx + 1}`
+        };
+      })
+      .sort((a, b) => a.floorIndex - b.floorIndex || (a.createdAt || 0) - (b.createdAt || 0));
+  }
+
+  function switchToMapFloor(targetMapId) {
+    if (!targetMapId || !maps[targetMapId] || targetMapId === activeMapId) return;
+    localViewedMapId = targetMapId;
+    activeMapId = targetMapId;
+    lastTurnSignature = "";
+    setViewingMapPresence(targetMapId);
+    renderMapsList();
+    renderFloorsBar();
+    renderTokensList();
+    renderCombatPanel(false);
+    syncTerrainControls();
+    scheduleRender(); // mantém câmera/zoom/ângulo exatos!
+  }
+
+  function resolveAutoLayerMove(currentMap, q, r, token = null) {
+    if (!currentMap) return { mapId: null, isHoleDrop: false, dropLevels: 0 };
+    const floors = getFloorsForMap(currentMap);
+    if (floors.length <= 1) return { mapId: currentMap.id, isHoleDrop: false, dropLevels: 0 };
+    const gap = getLayerViewGap(currentMap);
+    const key = `${q},${r}`;
+    const curIdx = Number.isFinite(Number(currentMap.floorIndex)) ? Number(currentMap.floorIndex) : 0;
+    const curHasTile = Boolean(currentMap.terrain && typeof currentMap.terrain === "object" && currentMap.terrain[key]);
+    const curH = getCellTerrainHeight(currentMap, q, r);
+
+    // 1. Subida: se o tile atual está elevado (curH > 0) e coincide com tile na layer superior
+    // (exatamente em cima em (q,r) OU adjacente como topo de escada ligado ao piso da Layer 2)
+    if (curHasTile && curH > 0) {
+      for (const fl of floors) {
+        if (fl.floorIndex <= curIdx) continue;
+        const flTerr = fl.terrain && typeof fl.terrain === "object" ? fl.terrain : null;
+        if (!flTerr) continue;
+        const matchesHeight = (entry) => {
+          if (!entry) return false;
+          const tH = clampElevation(entry.h);
+          const tAbsH = (fl.floorIndex - curIdx) * gap + tH;
+          return curH === tH || curH === tAbsH;
+        };
+        if (matchesHeight(flTerr[key])) {
+          return { mapId: fl.id, isHoleDrop: false, dropLevels: 0 };
+        }
+        // Checa também vizinhos diretos (topo de escada encostado na borda da Layer superior)
+        for (const nb of getNeighbors(q, r, currentMap)) {
+          if (matchesHeight(flTerr[`${nb.q},${nb.r}`])) {
+            return { mapId: fl.id, isHoleDrop: false, dropLevels: 0 };
+          }
+        }
+      }
+    }
+
+    // 2. Descida por escada/rampa: só desce se a layer inferior tiver tile elevado (lowerH > 0) na mesma altura
+    if (curHasTile) {
+      for (const fl of floors) {
+        if (fl.floorIndex >= curIdx) continue;
+        const lowerEntry = fl.terrain && typeof fl.terrain === "object" ? fl.terrain[key] : null;
+        if (!lowerEntry) continue;
+        const lowerH = clampElevation(lowerEntry.h);
+        if (lowerH <= 0) continue;
+        const curAbsH = (curIdx - fl.floorIndex) * gap + curH;
+        if (lowerH === curH || lowerH === curAbsH) {
+          return { mapId: fl.id, isHoleDrop: false, dropLevels: 0 };
+        }
+      }
+    }
+
+    // 3. Buraco (Layer 2+): se não há tile colocado em (q,r) e o token não está voando, cai na layer abaixo que tiver chão/tile
+    if (curIdx > 0 && !curHasTile) {
+      const isFlying = token && clampElevation(token.elevation) > 0;
+      if (!isFlying) {
+        const lowerFloors = floors.filter((f) => f.floorIndex < curIdx).sort((a, b) => b.floorIndex - a.floorIndex);
+        for (const fl of lowerFloors) {
+          const hasTile = Boolean(fl.terrain && typeof fl.terrain === "object" && fl.terrain[key]);
+          if (hasTile || fl.floorIndex === 0) {
+            return { mapId: fl.id, isHoleDrop: true, dropLevels: curIdx - fl.floorIndex };
+          }
+        }
+      }
+    }
+
+    return { mapId: currentMap.id, isHoleDrop: false, dropLevels: 0 };
+  }
+
+  function applyTokenMoveWithLayer(tokenId, tokenObj, currentMap, q, r, remainingPaOverride = null) {
+    const prevQ = tokenObj ? (Number(tokenObj.q) || 0) : (tokens[tokenId] ? (Number(tokens[tokenId].q) || 0) : q);
+    const prevR = tokenObj ? (Number(tokenObj.r) || 0) : (tokens[tokenId] ? (Number(tokens[tokenId].r) || 0) : r);
+    const prevTileH = getCellTerrainHeight(currentMap, prevQ, prevR);
+    const moveRes = resolveAutoLayerMove(currentMap, q, r, tokenObj);
+    const combatNow = getActiveCombat(currentMap);
+    const gapPx = Math.max(36, getLayerViewGap(currentMap) * ELEV_STEP_PX);
+    if (tokenObj) {
+      tokenObj.q = q;
+      tokenObj.r = r;
+    }
+
+    if (moveRes.isHoleDrop && moveRes.mapId && moveRes.mapId !== currentMap.id) {
+      const landMap = maps[moveRes.mapId];
+      const landH = landMap ? getCellTerrainHeight(landMap, q, r) : 0;
+      const upperGapH = (moveRes.dropLevels || 1) * getLayerViewGap(currentMap);
+      const upperRefH = Math.max(upperGapH, prevTileH);
+      const dropMeters = Math.max(0, upperRefH - landH);
+      const isRealFall = dropMeters >= 2;
+      const paLeft = remainingPaOverride !== null
+        ? Math.max(0, remainingPaOverride)
+        : (combatNow ? getMyTurnPa(combatNow) : 3);
+      if (combatNow && isRealFall && paLeft <= 0) {
+        // Sem PA em iniciativa (queda >= 2m): congela no ar pela metade e mostra "Caindo" até o próximo turno
+        const fallingTo = { mapId: moveRes.mapId, q, r, dropLevels: moveRes.dropLevels || 1 };
+        if (tokenObj) tokenObj.fallingTo = fallingTo;
+        if (tokens[tokenId]) tokens[tokenId].fallingTo = fallingTo;
+        saveTokenPatch(tokenId, { q, r, fallingTo });
+        scheduleRender();
+      } else if (isRealFall) {
+        // Ainda tem PA (ou fora da iniciativa): cai direto até o chão com animação de gravidade
+        const dropPx = gapPx * (moveRes.dropLevels || 1);
+        if (tokenObj) {
+          tokenObj.mapId = moveRes.mapId;
+          tokenObj.fallingTo = null;
+        }
+        if (tokens[tokenId]) {
+          tokens[tokenId].mapId = moveRes.mapId;
+          tokens[tokenId].fallingTo = null;
+        }
+        saveTokenPatch(tokenId, { q, r, mapId: moveRes.mapId, fallingTo: null });
+        switchToMapFloor(moveRes.mapId);
+        triggerTokenFall(tokenId, -dropPx, 480);
+      } else {
+        // Desnível de 0m ou 1m: apenas desce naturalmente sem "Caindo"
+        if (tokenObj) {
+          tokenObj.mapId = moveRes.mapId;
+          tokenObj.fallingTo = null;
+        }
+        if (tokens[tokenId]) {
+          tokens[tokenId].mapId = moveRes.mapId;
+          tokens[tokenId].fallingTo = null;
+        }
+        saveTokenPatch(tokenId, { q, r, mapId: moveRes.mapId, fallingTo: null });
+        switchToMapFloor(moveRes.mapId);
+      }
+      return;
+    }
+
+    const patch = { q, r };
+    if (tokenObj?.fallingTo || tokens[tokenId]?.fallingTo) {
+      patch.fallingTo = null;
+      if (tokenObj) tokenObj.fallingTo = null;
+      if (tokens[tokenId]) tokens[tokenId].fallingTo = null;
+    }
+    const targetMapId = moveRes.mapId || currentMap.id;
+    const prevMapId = tokenObj?.mapId || tokens[tokenId]?.mapId;
+    if (targetMapId !== prevMapId) {
+      patch.mapId = targetMapId;
+      if (tokenObj) tokenObj.mapId = targetMapId;
+      if (tokens[tokenId]) tokens[tokenId].mapId = targetMapId;
+    }
+    if (targetMapId !== currentMap.id) {
+      saveTokenPatch(tokenId, patch);
+      switchToMapFloor(targetMapId);
+      // Mantém o modo de movimento ativo na nova layer para continuar andando com o Mov restante
+      if (maps[targetMapId]) {
+        pathModeTokenId = tokenId;
+        pathWaypoints = [];
+        pathPreview = [];
+        pathHoverCell = null;
+        scheduleRender();
+      }
+    } else {
+      saveTokenPatch(tokenId, patch);
+    }
+  }
+
+  function deleteFloorLayer(layerMap) {
+    const { isGm, db } = getContext();
+    if (!isGm || !layerMap || Number(layerMap.floorIndex) <= 0) return;
+    const floors = getFloorsForMap(layerMap);
+    const baseMap = floors[0];
+    if (!baseMap || baseMap.id === layerMap.id) return;
+    if (!window.confirm(`Remover ${layerMap.floorLabel}? Tokens nesta layer voltam para Layer 1.`)) return;
+
+    // Move tokens que estavam nessa layer de volta para Layer 1
+    for (const [tid, tok] of Object.entries(tokens)) {
+      if (tok && tok.mapId === layerMap.id) {
+        tok.mapId = baseMap.id;
+        saveTokenPatch(tid, { mapId: baseMap.id });
+      }
+    }
+
+    const delId = layerMap.id;
+    delete maps[delId];
+    if (db) {
+      remove(ref(db, getBoardPath(`maps/${delId}`))).catch(() => {});
+    }
+    if (activeMapId === delId) {
+      localViewedMapId = baseMap.id;
+      activeMapId = baseMap.id;
+      setViewingMapPresence(baseMap.id);
+    }
+    renderMapsList();
+    renderFloorsBar();
+    renderTokensList();
+    renderCombatPanel(false);
+    syncTerrainControls();
+    scheduleRender();
+  }
+
+  async function addFloorToActiveMap() {
+    const { isGm, db } = getContext();
+    const cur = getActiveMap();
+    if (!isGm || !cur) return;
+    const gid = getFloorGroupId(cur);
+    const floors = getFloorsForMap(cur);
+    if (floors.length >= 5) return;
+    const nextIdx = floors.length > 0 ? Math.max(...floors.map((f) => f.floorIndex)) + 1 : 1;
+    const baseMap = floors[0] || cur;
+    const baseName = String(baseMap.name || "Mapa").replace(/\s*·\s*(Layer \d+|\d+º Andar)$/i, "");
+    const floorLabel = `Layer ${nextIdx + 1}`;
+    const payload = {
+      name: `${baseName} · ${floorLabel}`.slice(0, 40),
+      floorGroupId: gid,
+      floorIndex: nextIdx,
+      floorLabel,
+      cols: baseMap.cols || 18,
+      rows: baseMap.rows || 12,
+      gridType: baseMap.gridType || "square",
+      orientation: baseMap.orientation || "pointy-top",
+      viewMode: baseMap.viewMode || "topdown",
+      distPerHex: Number(baseMap.distPerHex) || 1,
+      distUnit: String(baseMap.distUnit || "m").slice(0, 8),
+      showGrid: baseMap.showGrid !== false,
+      gridOpacity: Number.isFinite(Number(baseMap.gridOpacity)) ? Number(baseMap.gridOpacity) : 0.35,
+      bgUrl: "",
+      bgColor: baseMap.bgColor || "#1f1a16",
+      tilesetUrl: baseMap.tilesetUrl || "",
+      tilesetSize: baseMap.tilesetSize || 16,
+      createdAt: Date.now()
+    };
+    if (db) {
+      try {
+        const pushed = await push(ref(db, getBoardPath("maps")), payload);
+        if (pushed && pushed.key) {
+          maps[pushed.key] = { id: pushed.key, ...payload };
+          if (!baseMap.floorGroupId) {
+            maps[baseMap.id].floorGroupId = gid;
+            maps[baseMap.id].floorIndex = 0;
+            maps[baseMap.id].floorLabel = "Layer 1";
+            update(ref(db, getBoardPath(`maps/${baseMap.id}`)), {
+              floorGroupId: gid,
+              floorIndex: 0,
+              floorLabel: "Layer 1"
+            }).catch(() => {});
+          }
+          switchToMapFloor(pushed.key);
+        }
+      } catch {
+        // falha silenciosa
+      }
+    } else {
+      const fid = `map_${Date.now().toString(36)}`;
+      maps[fid] = { id: fid, ...payload };
+      if (!baseMap.floorGroupId) {
+        maps[baseMap.id].floorGroupId = gid;
+        maps[baseMap.id].floorIndex = 0;
+        maps[baseMap.id].floorLabel = "Layer 1";
+      }
+      switchToMapFloor(fid);
+    }
+  }
+
+  function renderFloorsBar() {
+    if (!floorsBarEl) return;
+    const { isGm } = getContext();
+    const map = getActiveMap();
+    if (!map) {
+      floorsBarEl.hidden = true;
+      return;
+    }
+    const floors = getFloorsForMap(map);
+    if (floors.length <= 1 && !isGm) {
+      floorsBarEl.hidden = true;
+      return;
+    }
+    floorsBarEl.hidden = false;
+    floorsBarEl.textContent = "";
+    for (const fl of floors) {
+      const wrap = document.createElement("span");
+      wrap.className = "board-floor-tab-wrap";
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = `board-floor-tab${fl.id === activeMapId ? " is-active" : ""}`;
+      tab.textContent = fl.floorLabel;
+      tab.title = `Ir para ${fl.floorLabel} (mantém câmera e zoom)`;
+      tab.addEventListener("click", () => switchToMapFloor(fl.id));
+      wrap.appendChild(tab);
+      if (isGm && fl.floorIndex > 0) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "board-floor-del";
+        del.textContent = "×";
+        del.title = `Remover ${fl.floorLabel}`;
+        del.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          deleteFloorLayer(fl);
+        });
+        wrap.appendChild(del);
+      }
+      floorsBarEl.appendChild(wrap);
+    }
+    if (isGm && floors.length < 5) {
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "board-floor-tab board-floor-add";
+      addBtn.textContent = "+";
+      addBtn.title = "Criar nova layer neste mapa";
+      addBtn.addEventListener("click", () => addFloorToActiveMap());
+      floorsBarEl.appendChild(addBtn);
+    }
+    if (floors.length > 1) {
+      const curGap = getLayerViewGap(map);
+      const distWrap = document.createElement("span");
+      distWrap.className = "board-floor-dist";
+      const dLbl = document.createElement("span");
+      dLbl.textContent = "Dist:";
+      const dDec = document.createElement("button");
+      dDec.type = "button";
+      dDec.className = "board-floor-del";
+      dDec.textContent = "−";
+      dDec.title = "Diminuir distância visual entre layers";
+      dDec.addEventListener("click", () => setLayerViewGap(map, curGap - 1));
+      const dVal = document.createElement("span");
+      dVal.className = "board-floor-dist-val";
+      dVal.textContent = `${curGap}m`;
+      const dInc = document.createElement("button");
+      dInc.type = "button";
+      dInc.className = "board-floor-del";
+      dInc.textContent = "+";
+      dInc.title = "Aumentar distância visual entre layers";
+      dInc.addEventListener("click", () => setLayerViewGap(map, curGap + 1));
+      distWrap.append(dLbl, dDec, dVal, dInc);
+      floorsBarEl.appendChild(distWrap);
+    }
+  }
+
   function getTerrainObj(map) {
     if (!map) return {};
     if (isPaintingTerrain && draftTerrain) return draftTerrain;
@@ -1251,8 +1673,7 @@ export function createBoardController(getContext) {
     const obj = getTerrainObj(map);
     const entry = obj[`${q},${r}`];
     if (!entry) return 0;
-    const h = Math.round(Number(entry.h));
-    return Number.isFinite(h) ? Math.max(ELEV_MIN, Math.min(ELEV_MAX, h)) : 0;
+    return clampElevation(entry.h);
   }
 
   function isAutotileA2Active(map) {
@@ -1401,7 +1822,7 @@ export function createBoardController(getContext) {
     const clean = {};
     for (const [k, v] of Object.entries(nextObj || {})) {
       if (v && TERRAIN_PALETTE[v.c]) {
-        const h = Math.max(ELEV_MIN, Math.min(ELEV_MAX, Math.round(Number(v.h) || 0)));
+        const h = clampElevation(v.h);
         const item = { c: v.c, h };
         if (Number.isInteger(Number(v.tx)) && Number.isInteger(Number(v.ty)) && Number(v.tx) >= 0 && Number(v.ty) >= 0) {
           item.tx = Number(v.tx);
@@ -1466,7 +1887,7 @@ export function createBoardController(getContext) {
       const candidates = [];
       for (const [key, val] of Object.entries(terrainObj)) {
         if (!val || !cellSet.has(key)) continue;
-        const h = Math.round(Number(val.h) || 0);
+        const h = clampElevation(val.h);
         if (h === 0) continue;
         const [qs, rs] = key.split(",");
         const q = Number(qs);
@@ -1492,6 +1913,122 @@ export function createBoardController(getContext) {
     return planeToCell(plane.x, plane.y, map);
   }
 
+  function drawGhostLayerTerrain(targetMap, refMap, cellSet, isIso, yShiftPx, alpha) {
+    if (!targetMap || !targetMap.terrain || typeof targetMap.terrain !== "object") return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(0, yShiftPx);
+    const effTilt = isIso ? getEffectiveCamAngles(refMap).tilt : 1;
+    const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+    for (const [k, v] of Object.entries(targetMap.terrain)) {
+      if (!v || !TERRAIN_PALETTE[v.c] || !cellSet.has(k)) continue;
+      const [qs, rs] = k.split(",");
+      const q = Number(qs);
+      const r = Number(rs);
+      const h = clampElevation(v.h);
+      const yOff = isIso ? -h * ELEV_STEP_PX * elevProj : 0;
+      const planePts = getCellCornerPlanePoints(q, r, refMap);
+      const basePts = planePts.map((pt) => planeToWorld(pt.x, pt.y, refMap));
+      const topPts = basePts.map((pt) => ({ x: pt.x, y: pt.y + yOff }));
+      ctx.beginPath();
+      topPts.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = TERRAIN_PALETTE[v.c].top;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.28)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawGhostLayerTokens(targetMap, refMap, isIso, yShiftPx, alpha) {
+    if (!targetMap) return;
+    const { isGm } = getContext();
+    const tList = Object.entries(tokens)
+      .filter(([, t]) => t && t.mapId === targetMap.id && t.onMap !== false && (isGm || !isTokenHiddenForPlayers(t)))
+      .map(([id, t]) => ({ id, ...t }));
+    if (tList.length === 0) return;
+    const effTilt = isIso ? getEffectiveCamAngles(refMap).tilt : 1;
+    const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+    const tTerrain = targetMap.terrain && typeof targetMap.terrain === "object" ? targetMap.terrain : {};
+    for (const tok of tList) {
+      const q = Number(tok.q) || 0;
+      const r = Number(tok.r) || 0;
+      const tEntry = tTerrain[`${q},${r}`];
+      const th = tEntry ? clampElevation(tEntry.h) : 0;
+      const tElev = isIso ? clampElevation(tok.elevation) + th : 0;
+      const isGhostFalling = Boolean(tok.fallingTo && tok.fallingTo.mapId);
+      const ghostHalfDrop = isGhostFalling ? Math.max(18, getLayerViewGap(targetMap) * ELEV_STEP_PX * 0.45) : 0;
+      const pPos = cellToPlane(q, r, refMap);
+      const wPos = planeToWorld(pPos.x, pPos.y, refMap);
+      const rad = getTokenRadius(tok, refMap) * 0.88;
+      const drawY = wPos.y + yShiftPx + ghostHalfDrop - (isIso ? rad * 0.72 * elevProj + tElev * ELEV_STEP_PX * elevProj : 0);
+      const col = isValidHexColor(tok.color) ? tok.color : "#b87a4e";
+      ctx.save();
+      ctx.globalAlpha = Math.max(alpha, isGhostFalling ? 0.8 : alpha);
+      ctx.beginPath();
+      ctx.arc(wPos.x, drawY, rad, 0, Math.PI * 2);
+      ctx.fillStyle = "#1b1714";
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      const safeImg = normalizeUrl(tok.imageUrl);
+      const img = safeImg ? loadImage(safeImg) : null;
+      if (img) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(wPos.x, drawY, rad - 1.5, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(img, wPos.x - rad, drawY - rad, rad * 2, rad * 2);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = "#f2ebe3";
+        ctx.font = `700 ${Math.max(9, Math.round(rad * 0.75))}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(getInitials(tok.name), wPos.x, drawY + 0.5);
+      }
+      // Exibe emojis de status/condições também nos tokens de outras layers
+      if (Array.isArray(tok.statuses) && tok.statuses.length > 0) {
+        const emojis = tok.statuses
+          .map((sid) => BOARD_STATUSES.find((s) => s.id === sid)?.emoji)
+          .filter(Boolean)
+          .slice(0, 4);
+        if (emojis.length > 0) {
+          ctx.font = "11px system-ui, Apple Color Emoji, Segoe UI Emoji, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillText(emojis.join(""), wPos.x, drawY + rad + 2);
+        }
+      }
+      // Exibe aviso "Caindo" mesmo quando o usuário está olhando outra layer
+      if (isGhostFalling) {
+        const badgeText = "Caindo";
+        ctx.font = "700 10px system-ui, sans-serif";
+        const bw = Math.max(44, ctx.measureText(badgeText).width + 12);
+        const bx = wPos.x - bw / 2;
+        const by = drawY - rad - 20;
+        ctx.fillStyle = "rgba(185, 90, 20, 0.94)";
+        ctx.strokeStyle = "#ffd08a";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(badgeText, wPos.x, by + 8.5);
+      }
+      ctx.restore();
+    }
+  }
+
   function drawTerrainBlocks(map, cells, cellSet, isIso, bgImg, bgFlat, bounds) {
     const terrainObj = getTerrainObj(map);
     const entries = [];
@@ -1509,7 +2046,7 @@ export function createBoardController(getContext) {
         q,
         r,
         c: val.c,
-        h: Math.max(ELEV_MIN, Math.min(ELEV_MAX, Math.round(Number(val.h) || 0))),
+        h: clampElevation(val.h),
         tx,
         ty,
         ts: val.ts || "",
@@ -1748,14 +2285,15 @@ export function createBoardController(getContext) {
 
       // Mostra altura apenas durante o modo editar terreno
       if (isTerrainMode && e.h !== 0) {
+        const lbl = e.h > 0 ? `+${e.h}` : String(e.h);
         ctx.save();
         ctx.font = "700 10px ui-monospace, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = "rgba(0,0,0,0.72)";
-        ctx.fillText(e.h > 0 ? `+${e.h}` : String(e.h), e.wPos.x + 1, e.wPos.y + yOff + 1);
+        ctx.fillText(lbl, e.wPos.x + 1, e.wPos.y + yOff + 1);
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(e.h > 0 ? `+${e.h}` : String(e.h), e.wPos.x, e.wPos.y + yOff);
+        ctx.fillText(lbl, e.wPos.x, e.wPos.y + yOff);
         ctx.restore();
       }
 
@@ -1982,20 +2520,44 @@ export function createBoardController(getContext) {
     rollNameInput.focus();
   }
 
+  function getCombatOwnerMap(map = getActiveMap()) {
+    if (!map) return null;
+    const floors = getFloorsForMap(map);
+    return floors[0] || map;
+  }
+
   function getActiveCombat(map = getActiveMap()) {
-    return getActiveCombatPure(map);
+    const owner = getCombatOwnerMap(map);
+    return getActiveCombatPure(owner || map);
   }
 
   function isTokenUnavailableInCombat(tokenId, combat, map = getActiveMap()) {
-    return isTokenUnavailableInCombatPure(tokenId, combat, map, tokens);
+    const t = tokens[tokenId];
+    if (!t || !map || t.onMap === false) return true;
+    const floors = getFloorsForMap(map);
+    const sameGroup = floors.length > 1
+      ? floors.some((f) => f.id === t.mapId)
+      : t.mapId === map.id;
+    if (!sameGroup) return true;
+    if (combat && combat.skipped && combat.skipped[tokenId]) return true;
+    if (Array.isArray(t.statuses) && t.statuses.includes("down")) return true;
+    return false;
   }
 
   function getActiveCombatTokenId(map = getActiveMap()) {
-    return getActiveCombatTokenIdPure(map, tokens);
+    const owner = getCombatOwnerMap(map);
+    return getActiveCombatTokenIdPure(owner || map, tokens);
   }
 
   function focusOnToken(token, map = getActiveMap()) {
     if (!token || !map) return;
+    if (token.mapId && token.mapId !== map.id && maps[token.mapId]) {
+      const sameFloors = getFloorsForMap(map);
+      if (sameFloors.some((f) => f.id === token.mapId)) {
+        switchToMapFloor(token.mapId);
+        map = maps[token.mapId];
+      }
+    }
     const pPos = cellToPlane(Number(token.q) || 0, Number(token.r) || 0, map);
     const wPos = planeToWorld(pPos.x, pPos.y, map);
     const isIso = isIsoMode(map);
@@ -2009,13 +2571,15 @@ export function createBoardController(getContext) {
 
   function saveCombatState(mapId, combatObj) {
     const { db } = getContext();
-    if (maps[mapId]) {
-      maps[mapId].combat = combatObj;
+    const ownerMap = getCombatOwnerMap(maps[mapId] || getActiveMap());
+    const targetId = ownerMap ? ownerMap.id : mapId;
+    if (maps[targetId]) {
+      maps[targetId].combat = combatObj;
     }
     if (db) {
-      set(ref(db, getBoardPath(`maps/${mapId}/combat`)), combatObj).catch(() => {});
-    } else if (localState.maps[mapId]) {
-      localState.maps[mapId].combat = combatObj;
+      set(ref(db, getBoardPath(`maps/${targetId}/combat`)), combatObj).catch(() => {});
+    } else if (localState.maps[targetId]) {
+      localState.maps[targetId].combat = combatObj;
       renderCombatPanel(true);
     const curMapVfx = getActiveMap();
     const evVfx = curMapVfx?.lastVfx;
@@ -2048,7 +2612,25 @@ export function createBoardController(getContext) {
     }
   }
 
+  let turnStepTimer = null;
+
   function stepCombatTurn(direction) {
+    const map = getActiveMap();
+    const combat = getActiveCombat(map);
+    if (!map || !combat || combat.order.length === 0) return;
+
+    if (direction > 0) {
+      if (turnStepTimer) return;
+      turnStepTimer = window.setTimeout(() => {
+        turnStepTimer = null;
+        executeStepCombatTurn(direction);
+      }, 400);
+      return;
+    }
+    executeStepCombatTurn(direction);
+  }
+
+  function executeStepCombatTurn(direction) {
     const map = getActiveMap();
     const combat = getActiveCombat(map);
     if (!map || !combat || combat.order.length === 0) return;
@@ -2077,6 +2659,18 @@ export function createBoardController(getContext) {
         if (direction > 0) {
           decrementTokenStatusDurations(candidateId);
           if (round > combat.round) decrementMapRollAoes(map);
+          const fallTok = tokens[candidateId];
+          if (fallTok && fallTok.fallingTo && fallTok.fallingTo.mapId && maps[fallTok.fallingTo.mapId]) {
+            const ft = fallTok.fallingTo;
+            const dropPx = Math.max(36, getLayerViewGap(map) * ELEV_STEP_PX) * (Number(ft.dropLevels) || 1) * 0.6;
+            fallTok.mapId = ft.mapId;
+            fallTok.q = ft.q;
+            fallTok.r = ft.r;
+            fallTok.fallingTo = null;
+            saveTokenPatch(candidateId, { mapId: ft.mapId, q: ft.q, r: ft.r, fallingTo: null });
+            switchToMapFloor(ft.mapId);
+            triggerTokenFall(candidateId, -dropPx, 420);
+          }
         }
         saveCombatState(map.id, {
           active: true,
@@ -2246,8 +2840,10 @@ export function createBoardController(getContext) {
     if (!map) return;
     combatErrorEl.hidden = true;
     const existing = getActiveCombat(map);
+    const floorIdSet = new Set(getFloorsForMap(map).map((f) => f.id));
+    if (floorIdSet.size === 0) floorIdSet.add(map.id);
     const onMapTokens = Object.entries(tokens)
-      .filter(([, t]) => t && t.mapId === map.id && t.onMap !== false && t.kind !== "info" && t.kind !== "prop")
+      .filter(([, t]) => t && floorIdSet.has(t.mapId) && t.onMap !== false && t.kind !== "info" && t.kind !== "prop")
       .map(([id, t]) => ({ id, ...t }));
 
     const orderMap = new Map();
@@ -2294,9 +2890,12 @@ export function createBoardController(getContext) {
 
     ctx.save();
     ctx.globalAlpha = alpha;
+    const isFallingPending = Boolean(token.fallingTo && token.fallingTo.mapId);
+    const fallAnimY = token.id ? getTokenFallOffset(token.id) : 0;
+    const halfDropY = isFallingPending ? Math.max(18, getLayerViewGap(curMapForSize) * ELEV_STEP_PX * 0.45) : 0;
     const shake = token.id ? getTokenShakeOffset(token.id) : { dx: 0, dy: 0 };
-    if (shake.dx !== 0 || shake.dy !== 0) {
-      ctx.translate(shake.dx, shake.dy);
+    if (shake.dx !== 0 || shake.dy !== 0 || fallAnimY !== 0 || halfDropY !== 0) {
+      ctx.translate(shake.dx, shake.dy + fallAnimY + halfDropY);
     }
 
     if (isIso && token.kind !== "info" && tokenElev > 0) {
@@ -2545,6 +3144,27 @@ export function createBoardController(getContext) {
       ctx.fillText(label, x, ly + 9);
       ctx.restore();
     }
+
+    if (isFallingPending) {
+      const badgeText = "Caindo";
+      ctx.save();
+      ctx.font = "700 10px system-ui, sans-serif";
+      const bw = Math.max(44, ctx.measureText(badgeText).width + 12);
+      const bx = x - bw / 2;
+      const by = drawY + halfDropY - radius - 22;
+      ctx.fillStyle = "rgba(185, 90, 20, 0.92)";
+      ctx.strokeStyle = "#ffd08a";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, 16, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#fff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(badgeText, x, by + 8.5);
+      ctx.restore();
+    }
   }
 
   function render() {
@@ -2621,12 +3241,15 @@ export function createBoardController(getContext) {
       applyPlaneTransform(ctx, map);
     }
 
-    if (!bgFlat) {
+    const isUpperLayer = Number(map.floorIndex) > 0;
+    if (!bgFlat && !isUpperLayer) {
       ctx.fillStyle = "#14110f";
       ctx.fillRect(bounds.minX, bounds.minY, bounds.width, bounds.height);
       if (bgImg) {
         drawBg(bgImg, bounds.minX, bounds.minY, bounds.width, bounds.height);
       }
+    } else if (!bgFlat && isUpperLayer && bgImg) {
+      drawBg(bgImg, bounds.minX, bounds.minY, bounds.width, bounds.height);
     }
 
     const showGrid = map.showGrid !== false;
@@ -2727,8 +3350,35 @@ export function createBoardController(getContext) {
 
     ctx.restore();
 
+    // Layers inferiores semi-transparentes (sempre visíveis abaixo da layer atual)
+    const layerFloors = getFloorsForMap(map);
+    const curFloorIdx = Number.isFinite(Number(map.floorIndex)) ? Number(map.floorIndex) : 0;
+    const effTiltL = isIso ? getEffectiveCamAngles(map).tilt : 1;
+    const elevProjL = isIso ? Math.sqrt(Math.max(0, 1 - effTiltL * effTiltL)) / Math.sqrt(0.75) : 0;
+    const curGapRender = getLayerViewGap(map);
+    if (layerFloors.length > 1) {
+      for (const fl of layerFloors) {
+        if (fl.floorIndex >= curFloorIdx) continue;
+        const diff = curFloorIdx - fl.floorIndex;
+        const yShift = isIso ? diff * curGapRender * ELEV_STEP_PX * elevProjL : 0;
+        drawGhostLayerTerrain(fl, map, cellSet, isIso, yShift, 0.36);
+        drawGhostLayerTokens(fl, map, isIso, yShift, 0.45);
+      }
+    }
+
     // Terreno 2.5D colorido com blocos extrudados (compatível com iso, iso34 e Câmera)
     drawTerrainBlocks(map, cells, cellSet, isIso, bgImg, bgFlat, bounds);
+
+    // Layers superiores semi-transparentes (visão sutil acima da layer atual)
+    if (layerFloors.length > 1) {
+      for (const fl of layerFloors) {
+        if (fl.floorIndex <= curFloorIdx) continue;
+        const diff = fl.floorIndex - curFloorIdx;
+        const yShift = isIso ? -diff * curGapRender * ELEV_STEP_PX * elevProjL : 0;
+        drawGhostLayerTerrain(fl, map, cellSet, isIso, yShift, 0.22);
+        drawGhostLayerTokens(fl, map, isIso, yShift, 0.30);
+      }
+    }
 
     // Helper para desenhar face de tile no topo da altura do terreno
     const effTiltAoe = isIso ? getEffectiveCamAngles(map).tilt : 1;
@@ -2871,7 +3521,7 @@ export function createBoardController(getContext) {
       if (terrainEditMode === "height") {
         const hp = cellToPlane(hq, hr, map);
         const hw = planeToWorld(hp.x, hp.y, map);
-        const hLabel = terrainHeight > 0 ? `+${terrainHeight}m` : `${terrainHeight}m`;
+        const hLabel = formatElevLabel(terrainHeight);
         ctx.save();
         ctx.font = "700 10px ui-monospace, monospace";
         ctx.textAlign = "center";
@@ -3243,18 +3893,28 @@ export function createBoardController(getContext) {
       return;
     }
 
+    renderFloorsBar();
     for (const map of list) {
+      if (map.floorGroupId && Number(map.floorIndex) > 0) continue;
+      const groupFloors = getFloorsForMap(map);
+      const isAnyFloorActive = groupFloors.some((f) => f.id === activeMapId);
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "board-list-btn board-map-item-btn";
-      if (map.id === activeMapId) btn.classList.add("is-selected");
+      if (isAnyFloorActive) btn.classList.add("is-selected");
       btn.title = `${map.name} (${map.orientation === "flat-top" ? "topo reto" : "ponta cima"})`;
 
       const nameSpan = document.createElement("span");
       nameSpan.className = "board-map-name";
-      nameSpan.textContent = map.name;
+      nameSpan.textContent = String(map.name || "").replace(/\s*·\s*(Layer \d+|\d+º Andar)$/i, "");
       btn.appendChild(nameSpan);
+      if (groupFloors.length > 1) {
+        const fBadge = document.createElement("span");
+        fBadge.className = "board-map-floors-badge";
+        fBadge.textContent = `${groupFloors.length} layers`;
+        btn.appendChild(fBadge);
+      }
 
       const viewers = (users || []).filter((u) => u && u.viewingMapId === map.id);
       if (viewers.length > 0) {
@@ -4030,7 +4690,8 @@ export function createBoardController(getContext) {
       tilesetSizeSelect.value = String(getTilesetSize(map));
     }
     if (tilesetPanelEl && !tilesetPanelEl.hidden) renderTilesetPicker();
-    if (terrainHValEl) terrainHValEl.textContent = `${terrainHeight > 0 ? `+${terrainHeight}` : terrainHeight}m`;
+    if (terrainHValEl) terrainHValEl.textContent = formatElevLabel(terrainHeight);
+    renderFloorsBar();
   }
 
   function syncFogControls() {
@@ -4231,6 +4892,43 @@ export function createBoardController(getContext) {
     ctxMenu.appendChild(statusGrid);
     renderDurations();
     ctxMenu.appendChild(durBox);
+
+    const { authorId: meFloorId } = getContext();
+    const curMapForFloors = getActiveMap();
+    const canMoveFloor = isGm || Boolean(token.ownerId && token.ownerId === meFloorId);
+    if (canMoveFloor && curMapForFloors) {
+      const floors = getFloorsForMap(curMapForFloors);
+      if (floors.length > 1) {
+        const flLabel = document.createElement("div");
+        flLabel.className = "ctx-subtitle";
+        flLabel.textContent = "Mover p/ Layer";
+        ctxMenu.appendChild(flLabel);
+        const flRow = document.createElement("div");
+        flRow.style.display = "flex";
+        flRow.style.flexWrap = "wrap";
+        flRow.style.gap = "4px";
+        flRow.style.padding = "2px 6px 6px";
+        for (const fl of floors) {
+          const fb = document.createElement("button");
+          fb.type = "button";
+          fb.className = `ctx-dur-btn${fl.id === token.mapId ? " is-active" : ""}`;
+          fb.style.padding = "2px 6px";
+          fb.style.width = "auto";
+          fb.textContent = fl.floorLabel;
+          fb.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (fl.id === token.mapId) return;
+            token.mapId = fl.id;
+            if (tokens[token.id]) tokens[token.id].mapId = fl.id;
+            saveTokenPatch(token.id, { mapId: fl.id });
+            closeContextMenu();
+            switchToMapFloor(fl.id);
+          });
+          flRow.appendChild(fb);
+        }
+        ctxMenu.appendChild(flRow);
+      }
+    }
 
     if (isGm) {
       const visRowLabel = document.createElement("div");
@@ -5051,9 +5749,11 @@ export function createBoardController(getContext) {
       const { db } = getContext();
       if (db) {
         remove(ref(db, getBoardPath(`maps/${map.id}/terrain`))).catch(() => {});
+        remove(ref(db, getBoardPath(`maps/${map.id}/terrainLayers`))).catch(() => {});
         remove(ref(db, getBoardPath(`maps/${map.id}/terrainProps`))).catch(() => {});
       } else {
         delete maps[map.id].terrain;
+        delete maps[map.id].terrainLayers;
         delete maps[map.id].terrainProps;
         scheduleRender();
       }
@@ -6036,7 +6736,14 @@ export function createBoardController(getContext) {
 
         if ((event.shiftKey || event.ctrlKey) && cellSet.has(key) && !isCellBlocked(map, cell.q, cell.r)) {
           pathWaypoints.push({ q: cell.q, r: cell.r });
-          rebuildPathPreview(cell, map);
+          const wpProbe = resolveAutoLayerMove(map, cell.q, cell.r, tokens[pathModeTokenId]);
+          if (wpProbe.mapId && wpProbe.mapId !== map.id && !wpProbe.isHoleDrop) {
+            switchToMapFloor(wpProbe.mapId);
+            const nextMapWp = maps[wpProbe.mapId];
+            if (nextMapWp) rebuildPathPreview(cell, nextMapWp);
+          } else {
+            rebuildPathPreview(cell, map);
+          }
           scheduleRender();
           return;
         }
@@ -6053,10 +6760,9 @@ export function createBoardController(getContext) {
             if (!enforcePa || paCost <= availPa) {
               const walkPath = [...pathPreview];
               startTokenWalk(movingId, walkPath);
-              movingTok.q = cell.q;
-              movingTok.r = cell.r;
-              saveTokenPatch(movingId, { q: cell.q, r: cell.r });
+              const paAfterMove = enforcePa ? Math.max(0, availPa - paCost) : null;
               clearPlayerMoveMode();
+              applyTokenMoveWithLayer(movingId, movingTok, map, cell.q, cell.r, paAfterMove);
               if (enforcePa) {
                 playerMoveCombo = true;
                 spendPlayerActionPoint(map, paCost);
@@ -6079,10 +6785,9 @@ export function createBoardController(getContext) {
         const key = `${cell.q},${cell.r}`;
         if (playerMoveReachable.has(key) && tokens[playerMoveTokenId]) {
           const mvId = playerMoveTokenId;
-          tokens[mvId].q = cell.q;
-          tokens[mvId].r = cell.r;
-          saveTokenPatch(mvId, { q: cell.q, r: cell.r });
+          const paAfterBlueMove = combat ? Math.max(0, getMyTurnPa(combat) - 1) : null;
           clearPlayerMoveMode();
+          applyTokenMoveWithLayer(mvId, tokens[mvId], map, cell.q, cell.r, paAfterBlueMove);
           playerMoveCombo = true;
           spendPlayerActionPoint(map);
           const { recoverMyDcOnMove } = getContext();
@@ -6456,7 +7161,7 @@ export function createBoardController(getContext) {
         !isHexOccupied(map.id, dragTargetHex.q, dragTargetHex.r, draggingToken.id)
       ) {
         if (dragTrail.length > 1) startTokenWalk(draggingToken.id, dragTrail);
-        saveTokenPatch(draggingToken.id, { q: dragTargetHex.q, r: dragTargetHex.r });
+        applyTokenMoveWithLayer(draggingToken.id, tokens[draggingToken.id] || draggingToken, map, dragTargetHex.q, dragTargetHex.r);
       } else if (!dragMoved && draggingToken.kind === "info") {
         openInfoNoteModal(draggingToken);
       } else if (!dragMoved && canMoveToken(draggingToken)) {

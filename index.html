@@ -4,11 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261228q">
-  <link rel="stylesheet" href="base.css?v=20261228q">
-  <link rel="stylesheet" href="chat.css?v=20261228q">
-  <link rel="stylesheet" href="board.css?v=20261228q">
-  <link rel="stylesheet" href="sheets.css?v=20261228q">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261228v">
+  <link rel="stylesheet" href="base.css?v=20261228v">
+  <link rel="stylesheet" href="chat.css?v=20261228v">
+  <link rel="stylesheet" href="board.css?v=20261228x">
+  <link rel="stylesheet" href="sheets.css?v=20261228v">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -296,6 +296,7 @@
               <span class="board-placeholder-title">Tabuleiro hexagonal</span>
               <span class="board-placeholder-sub">Aguardando o Mestre criar ou selecionar um mapa.</span>
             </div>
+            <div id="board-floors-bar" class="board-floors-bar" hidden></div>
             <div class="board-top-controls">
               <button id="board-combat-open-btn" type="button" class="board-ruler-btn" title="Gerar ou editar iniciativa do combate" hidden>Iniciativa</button>
               <button id="board-camera-btn" type="button" class="board-ruler-btn" title="Modo câmera: rotacionar e inclinar o mapa (botão dir. gira, esq. move)" hidden>Câmera</button>
@@ -317,9 +318,9 @@
                 <button type="button" class="terrain-swatch" data-terrain="water" title="Azul" style="background:#3e6e94"></button>
                 <button type="button" class="terrain-swatch terrain-swatch-none" data-terrain="none" title="Sem cor (apenas altura transparente sobre a imagem do mapa)"></button>
                 <span class="terrain-sep"></span>
-                <button id="terrain-h-dec" type="button" class="board-aoe-shape" title="Diminuir altura">−</button>
+                <button id="terrain-h-dec" type="button" class="board-aoe-shape" title="Diminuir altura (1m)">−</button>
                 <span id="terrain-h-val" class="terrain-h-val">0m</span>
-                <button id="terrain-h-inc" type="button" class="board-aoe-shape" title="Aumentar altura">+</button>
+                <button id="terrain-h-inc" type="button" class="board-aoe-shape" title="Aumentar altura (1m)">+</button>
               </span>
               <button id="terrain-gen-open-btn" type="button" class="board-aoe-shape" title="Gerar terreno procedural por seed (cores e alturas)">Gerar</button>
               <button id="terrain-clear-btn" type="button" class="board-aoe-shape board-aoe-clear-btn" title="Limpar todo o terreno do mapa">Limpar</button>
@@ -1365,6 +1366,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261228q"></script>
+  <script type="module" src="app.js?v=20261229m"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@ import {
   cellToPlane,
   cellDistance,
   getAoeCells
-} from "./board-grid.js?v=20261228q";
+} from "./board-grid.js?v=20261228v";
 
 export function getRangePreviewCellsPure(origin, range, rangeType, hoverCell, cells, map, isBlockedFn) {
   const safeType = ["line", "cone", "self", "wall"].includes(rangeType) ? rangeType : "circle";
