@@ -1333,6 +1333,13 @@
   border-radius: 3px;
 }
 
+.sheet-rolls-form input[readonly] {
+  opacity: 0.72;
+  cursor: default;
+  background: rgba(255, 255, 255, 0.04);
+  border-style: dashed;
+}
+
 .sheet-rolls-list {
   display: flex;
   flex-wrap: wrap;

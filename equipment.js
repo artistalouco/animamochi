@@ -681,10 +681,19 @@ export function createEquipmentController({ containerEl, onSave, onGenerateRoll 
           const rNum = parseInt(String(it.range || "1"), 10);
           const dbMatch = String(eff.dmg || it.dmg || "").match(/\d+/);
           const dbNum = dbMatch ? Math.max(0, parseInt(dbMatch[0], 10)) : 0;
+          const isRanged = eff.pre > 0 || rNum > 1;
+          const guessSkill = /arco|besta|flecha/i.test(String(it.name || "")) ? "arquearia" : isRanged ? "armas_fogo" : "armas_brancas";
           onGenerateRoll(currentSheetId, {
             title: String(it.name || "Arma").slice(0, 32),
+            combatSkillKey: guessSkill,
+            weaponId: String(it.id || ""),
+            talId: "",
             formula: "2d10",
             db: dbNum,
+            dmgWeapon: dbNum,
+            dmgTal: 0,
+            dmgMod: 0,
+            useNaturalDmg: false,
             dmgRaw: String(eff.dmg || it.dmg || "").slice(0, 24),
             range: Number.isFinite(rNum) && rNum > 0 ? rNum : (eff.pre > 0 ? eff.pre * 2 : 1),
             rangeType: "circle",

@@ -7,7 +7,7 @@ import {
   onValue,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { createVfxController } from "./vfx.js?v=20261230h";
+import { createVfxController } from "./vfx.js?v=20261230q";
 import {
   SQRT3,
   COS45,
@@ -76,8 +76,9 @@ import {
 import {
   DEFENSIVE_ACTIONS,
   calcCombatDamage,
-  calcBlockDcLoss
-} from "./rules.js?v=20261230b";
+  calcBlockDcLoss,
+  skillAllowsNaturalDmg
+} from "./rules.js?v=20261230u";
 
 export const BOARD_STATUSES = [
   { id: "poison", emoji: "🧪", label: "Veneno" },
@@ -3373,6 +3374,29 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
+    const turnCombat = getActiveCombat();
+    const isMyActiveTurn = Boolean(turnCombat && turnCombat.order[turnCombat.turnIndex] === token.id);
+    if (isMyActiveTurn) {
+      const tLabel = "SUA VEZ";
+      ctx.save();
+      ctx.font = "800 9px system-ui, sans-serif";
+      const tw = ctx.measureText(tLabel).width + 10;
+      const barTopOffset = token.kind === "npc" ? (radius + 56) : (radius + 44);
+      const ty = drawY + halfDropY - barTopOffset - 16;
+      ctx.fillStyle = "rgba(24, 18, 12, 0.92)";
+      ctx.strokeStyle = "#f0be96";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.roundRect(x - tw / 2, ty, tw, 14, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffd07a";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tLabel, x, ty + 7.5);
+      ctx.restore();
+    }
+
     if (isFallingPending) {
       const badgeText = "Caindo";
       ctx.save();
@@ -4094,6 +4118,10 @@ export function createBoardController(getContext) {
 
     if (tokenWalkAnims.size > 0 || tokenShakes.size > 0) {
       scheduleRender();
+    }
+
+    if (defensePromptBar && !defensePromptBar.hidden && activeDefenseCtx) {
+      positionDefensePrompt(activeDefenseCtx.attackerTok, activeDefenseCtx.targetTok);
     }
 
     if (vfx.drawAll(ctx)) {
@@ -7118,24 +7146,41 @@ export function createBoardController(getContext) {
                   let vfxTargets = [];
 
                   if (r.vfx) {
-                    const effTiltV = isIsoMode(frozenMap) ? getEffectiveCamAngles(frozenMap).tilt : 1;
-                    const elevProjV = isIsoMode(frozenMap) ? Math.sqrt(Math.max(0, 1 - effTiltV * effTiltV)) / Math.sqrt(0.75) : 0;
-                    const ptWorld = (q, rr, elev = 0) => {
-                      const p = cellToPlane(Number(q) || 0, Number(rr) || 0, frozenMap);
-                      const w = planeToWorld(p.x, p.y, frozenMap);
-                      const th = getCellTerrainHeight(frozenMap, Number(q) || 0, Number(rr) || 0);
-                      const el = isIsoMode(frozenMap) ? clampElevation(elev) + th : 0;
-                      return { x: w.x, y: w.y - el * ELEV_STEP_PX * elevProjV - (isIsoMode(frozenMap) ? 14 : 0) };
+                    const livePtWorld = (q, rr, elev = 0) => {
+                      const lm = getActiveMap() || frozenMap;
+                      const isI = isIsoMode(lm);
+                      const effT = isI ? getEffectiveCamAngles(lm).tilt : 1;
+                      const eP = isI ? Math.sqrt(Math.max(0, 1 - effT * effT)) / Math.sqrt(0.75) : 0;
+                      const p = cellToPlane(Number(q) || 0, Number(rr) || 0, lm);
+                      const w = planeToWorld(p.x, p.y, lm);
+                      const th = getCellTerrainHeight(lm, Number(q) || 0, Number(rr) || 0);
+                      const el = isI ? clampElevation(elev) + th : 0;
+                      return { x: w.x, y: w.y - el * ELEV_STEP_PX * eP - (isI ? 14 : 0) };
                     };
-                    const fromW = ptWorld(frozenCasterTok.q, frozenCasterTok.r, frozenCasterTok.elevation);
+                    const fq = frozenCasterTok.q;
+                    const fr = frozenCasterTok.r;
+                    const fe = frozenCasterTok.elevation;
+                    const vfxCells = (() => {
+                      const maxVfx = 96;
+                      if (frozenValidCells.length <= maxVfx) return frozenValidCells;
+                      const out = [];
+                      const step = frozenValidCells.length / maxVfx;
+                      for (let i = 0; i < maxVfx; i++) {
+                        out.push(frozenValidCells[Math.floor(i * step)]);
+                      }
+                      return out;
+                    })();
                     vfxTargets = r.vfx === "shot"
                       ? frozenHitTargets.map((ht) => ({ q: Number(ht.q) || 0, r: Number(ht.r) || 0, e: clampElevation(ht.elevation) }))
-                      : frozenValidCells.slice(0, 28).map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0, e: 0 }));
-
+                      : vfxCells.map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0, e: 0 }));
                     const hasDefTargets = shakeIds.some((id) => id !== frozenCasterTok.id && tokens[id] && (tokens[id].kind === "npc" || tokens[id].kind === "player"));
-                    const fxOpts = hasDefTargets ? { freezeAt: 0.48 } : {};
                     for (const vt of vfxTargets) {
-                      vfx.spawn(r.vfx, fromW, ptWorld(vt.q, vt.r, vt.e), fxOpts);
+                      const vq = vt.q; const vr = vt.r; const ve = vt.e;
+                      vfx.spawn(r.vfx, livePtWorld(fq, fr, fe), livePtWorld(vq, vr, ve), {
+                        freezeAt: hasDefTargets ? 0.48 : null,
+                        getFrom: () => livePtWorld(fq, fr, fe),
+                        getTo: () => livePtWorld(vq, vr, ve)
+                      });
                     }
 
                     const vfxDur = Math.max(0, Math.min(20, Math.round(Number(r.vfxDur) || 0)));
@@ -7146,7 +7191,7 @@ export function createBoardController(getContext) {
                         vfx: r.vfx,
                         title: String(r.title || "AoE").slice(0, 32),
                         rounds: vfxDur,
-                        cells: frozenValidCells.slice(0, 60).map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0 }))
+                        cells: frozenValidCells.slice(0, 400).map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0 }))
                       };
                       const nextAoes = { ...(frozenMap.activeRollAoes || {}), [aoeId]: aoeEntry };
                       frozenMap.activeRollAoes = nextAoes;
@@ -8245,13 +8290,22 @@ export function createBoardController(getContext) {
     const defSheet = targetTok.sheetId && typeof getSheetById === "function" ? getSheetById(targetTok.sheetId) : null;
     const defStats = targetTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(targetTok.sheetId) : null;
 
-    // Resolve DB real do roll ou procura a arma pelo nome na ficha do atacante (retrocompatível)
-    let estDb = Number(rollDef?.db) || 0;
+    // Resolve DB real do roll: Arma + DN (se permitido pela perícia e marcado) + Tal/Sob + Extra (retrocompatível com lookup de arma na ficha)
+    let estDb = 0;
+    const allowDn = skillAllowsNaturalDmg(rollDef?.combatSkillKey);
+    const hasSplitDmg = rollDef && (rollDef.dmgWeapon !== undefined || rollDef.dmgTal !== undefined || rollDef.dmgMod !== undefined || rollDef.useNaturalDmg !== undefined);
+    if (hasSplitDmg) {
+      const dnVal = (allowDn && rollDef.useNaturalDmg && atkStats) ? Math.max(0, Number(atkStats.dn) || 0) : 0;
+      const weaponVal = Math.max(0, Number(rollDef.dmgWeapon) || 0);
+      estDb = Math.max(0, weaponVal + dnVal + (Number(rollDef.dmgTal) || 0) + (Number(rollDef.dmgMod) || 0));
+    } else {
+      estDb = Number(rollDef?.db) || 0;
+    }
     if (estDb <= 0 && rollDef?.dmgRaw) {
       const m = String(rollDef.dmgRaw).match(/\d+/);
       if (m) estDb = parseInt(m[0], 10) || 0;
     }
-    if (estDb <= 0 && atkSheet?.equipment?.items && rollDef?.title) {
+    if (estDb <= 0 && !rollDef?.useNaturalDmg && atkSheet?.equipment?.items && rollDef?.title) {
       const rName = String(rollDef.title).toLowerCase().trim();
       const eqArr = Object.values(atkSheet.equipment.items);
       const matched = eqArr.find((it) => it && it.cat === "weapon" && it.name && (rName === String(it.name).toLowerCase().trim() || rName.includes(String(it.name).toLowerCase().trim())));
@@ -8260,7 +8314,7 @@ export function createBoardController(getContext) {
         if (m) estDb = parseInt(m[0], 10) || 0;
       }
     }
-    if (estDb <= 0) {
+    if (estDb <= 0 && allowDn) {
       estDb = atkStats ? Math.max(0, Number(atkStats.dn) || 0) : 6;
     }
     const estRd = defStats ? Math.max(0, Number(defStats.rd) || 0) : 0;
@@ -8278,17 +8332,17 @@ export function createBoardController(getContext) {
     if (defEqInput) defEqInput.value = String(estEq);
     if (defFormulaInput) defFormulaInput.value = "2d10";
 
-    selectedDefAction = hasDc ? "dodge" : "bare";
+    selectedDefAction = "dodge";
     if (defenseActionsGrid) {
       defenseActionsGrid.innerHTML = "";
       const buttons = [];
       for (const act of DEFENSIVE_ACTIONS) {
+        if (act.key === "bare") continue;
         const b = document.createElement("button");
         b.type = "button";
         b.className = `defense-act-btn${act.key === selectedDefAction ? " is-active" : ""}`;
         b.textContent = act.label;
         b.title = act.note;
-        b.disabled = !hasDc && act.key !== "bare";
         b.addEventListener("click", () => {
           selectedDefAction = act.key;
           for (const x of buttons) x.el.classList.toggle("is-active", x.key === selectedDefAction);
@@ -8298,7 +8352,7 @@ export function createBoardController(getContext) {
         defenseActionsGrid.appendChild(b);
       }
       const curDefAct = DEFENSIVE_ACTIONS.find((a) => a.key === selectedDefAction);
-      if (defenseActionNote) defenseActionNote.textContent = curDefAct ? curDefAct.note : (hasDc ? "" : "Sem DC — Defesa Nua automática.");
+      if (defenseActionNote) defenseActionNote.textContent = curDefAct ? curDefAct.note : "";
     }
 
     if (defenseBoostWrap) {
@@ -8306,6 +8360,14 @@ export function createBoardController(getContext) {
       defenseBoostWrap.hidden = !canBoost;
       if (defenseBoostCheck) defenseBoostCheck.checked = false;
       if (defenseBoostText && canBoost) defenseBoostText.textContent = `Gastar +1 DC para +1d10 na Defesa (DC: ${dcCur})`;
+    }
+
+    // Defesa Nua (0 DC): não abre janela nem pergunta "Defender?", recebe Dano Base − Redução de Dano direto!
+    if (!hasDc) {
+      if (defensePromptBar) defensePromptBar.hidden = true;
+      defenseModal.hidden = true;
+      acceptDirectHit(true);
+      return;
     }
 
     // Primeiro exibe apenas o botão flutuante "Defender?" + "×" acima do efeito paralisado
@@ -8318,7 +8380,7 @@ export function createBoardController(getContext) {
     }
   }
 
-  function acceptDirectHit() {
+  function acceptDirectHit(isBareDefense = false) {
     if (!activeDefenseCtx) {
       vfx.releaseAll();
       scheduleRender();
@@ -8357,7 +8419,8 @@ export function createBoardController(getContext) {
     if (Object.keys(patch).length > 0) saveTokenPatch(targetTok.id, patch);
 
     if (typeof onCombatLog === "function") {
-      onCombatLog(`${targetTok.name} recebeu o ataque (sem defesa) · Acerto ${acTotal} · Dano Base ${db} − Redução de Dano ${rd} = Dano Efetivo ${dbAdj} PV${died ? " · CAÍDO (X)" : ""}`);
+      const reasonTag = isBareDefense ? "Defesa Nua · 0 DC" : "sem defesa";
+      onCombatLog(`${targetTok.name} [${reasonTag}] · Acerto ${acTotal} · Dano Base ${db} − Redução de Dano ${rd} = Dano Efetivo ${dbAdj} PV${died ? " · CAÍDO (X)" : ""}`);
     }
 
     vfx.releaseAll();

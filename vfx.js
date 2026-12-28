@@ -60,6 +60,8 @@ export function createVfxController() {
       type,
       from: { x: fromPos.x, y: fromPos.y },
       to: { x: toPos.x, y: toPos.y },
+      getFrom: typeof opts?.getFrom === "function" ? opts.getFrom : null,
+      getTo: typeof opts?.getTo === "function" ? opts.getTo : null,
       start: performance.now(),
       dur: VFX_DURATION_MS[type],
       seed: Math.floor(Math.random() * 1e9),
@@ -109,7 +111,9 @@ export function createVfxController() {
 }
 
 function drawOne(ctx, fx, p) {
-  const { type, from, to, seed } = fx;
+  const { type, seed } = fx;
+  const from = typeof fx.getFrom === "function" ? fx.getFrom() : fx.from;
+  const to = typeof fx.getTo === "function" ? fx.getTo() : fx.to;
   const rnd = mulberry(seed);
   const tx = to.x;
   const ty = to.y;

@@ -471,6 +471,12 @@ export function getNormalizedSkillTotals(item) {
   return out;
 }
 
+export const NO_NATURAL_DMG_SKILLS = new Set(["armas_fogo", "arquearia"]);
+
+export function skillAllowsNaturalDmg(skillKey) {
+  return !NO_NATURAL_DMG_SKILLS.has(String(skillKey || ""));
+}
+
 export const DEFENSIVE_ACTIONS = [
   { key: "dodge", label: "Desviar", pen: 0, note: "Recua 1m se bem-sucedido" },
   { key: "block", label: "Bloquear", pen: 0, note: "Se DB > EQ: -1 DC (+1/5pts)" },

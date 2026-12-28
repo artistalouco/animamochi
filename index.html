@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="base.css?v=20261228v">
   <link rel="stylesheet" href="chat.css?v=20261228v">
   <link rel="stylesheet" href="board.css?v=20261230i">
-  <link rel="stylesheet" href="sheets.css?v=20261228v">
+  <link rel="stylesheet" href="sheets.css?v=20261230t">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -716,7 +716,24 @@
               </div>
               <form id="sheet-roll-form" class="sheet-rolls-form" autocomplete="off" hidden>
                 <input id="sr-title" type="text" maxlength="32" placeholder="Título (ex.: Espada)" required>
-                <input id="sr-formula" type="text" maxlength="60" placeholder="Fórmula (ex.: 2d10+3)" required>
+                <select id="sr-skill" aria-label="Perícia de combate">
+                  <option value="">Perícia: Nenhuma (2d10)</option>
+                  <option value="armas_fogo">Armas de Fogo</option>
+                  <option value="arquearia">Arquearia</option>
+                  <option value="desarmado">Desarmado</option>
+                  <option value="armas_brancas">Armas Brancas</option>
+                </select>
+                <input id="sr-formula" type="text" maxlength="60" placeholder="2d10" readonly tabindex="-1" title="Calculado automaticamente: 2d10 + bônus da perícia escolhida" required>
+                <select id="sr-weapon-src" aria-label="Equipamento (arma)" title="Escolha a arma da ficha para puxar o dano automaticamente">
+                  <option value="">Arma: Nenhuma</option>
+                </select>
+                <label class="sr-lbl" title="Dano automático da arma escolhida (somente leitura)">Arma<input id="sr-dmg-weapon" type="number" value="0" readonly tabindex="-1"></label>
+                <select id="sr-tal-src" aria-label="Talento ou Sobrenatural" title="Escolha um talento ou poder sobrenatural da ficha para puxar o dano automaticamente">
+                  <option value="">Tal./Sob.: Nenhum</option>
+                </select>
+                <label class="sr-lbl" title="Dano automático do talento/sobrenatural escolhido (somente leitura)">Tal/Sob<input id="sr-dmg-tal" type="number" value="0" readonly tabindex="-1"></label>
+                <label class="sr-lbl" title="Dano extra manual (jogador/GM)">Extra<input id="sr-dmg-mod" type="number" min="-99" max="999" value="0"></label>
+                <label class="sr-lbl" title="Somar Dano Natural (Força efetiva) — indisponível para Armas de Fogo e Arquearia"><input id="sr-use-dn" type="checkbox">DN</label>
                 <label class="sr-lbl">Alc.<input id="sr-range" type="number" min="0" max="40" value="1"></label>
                 <select id="sr-range-type" aria-label="Tipo de alcance">
                   <option value="circle">Circular</option>
@@ -1424,6 +1441,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261230o"></script>
+  <script type="module" src="app.js?v=20261230w"></script>
 </body>
 </html>

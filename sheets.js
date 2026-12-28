@@ -7,7 +7,8 @@ import {
   update,
   remove
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261230e";
+import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261230t";
+import { computeEffectiveItemStats } from "./equipment-data.js?v=20261228q";
 import { createTalentsController } from "./talents.js?v=20261228q";
 import { computeTalentBonuses } from "./talents-data.js?v=20261228q";
 import { createSupernaturalController } from "./supernatural.js?v=20261228q";
@@ -41,8 +42,9 @@ import {
   computeSheetStats,
   computeControlCalc,
   computeCargoState,
-  getNormalizedSkillTotals
-} from "./rules.js?v=20261230b";
+  getNormalizedSkillTotals,
+  skillAllowsNaturalDmg
+} from "./rules.js?v=20261230u";
 import {
   DEFAULT_FOLDERS,
   DEFAULT_FOLDER_IDS,
@@ -130,7 +132,14 @@ export function createSheetsController(getContext) {
   const rollFormEl = document.getElementById("sheet-roll-form");
   const rollsListEl = document.getElementById("sheet-rolls-list");
   const srTitleEl = document.getElementById("sr-title");
+  const srSkillEl = document.getElementById("sr-skill");
   const srFormulaEl = document.getElementById("sr-formula");
+  const srWeaponSrcEl = document.getElementById("sr-weapon-src");
+  const srDmgWeaponEl = document.getElementById("sr-dmg-weapon");
+  const srTalSrcEl = document.getElementById("sr-tal-src");
+  const srDmgTalEl = document.getElementById("sr-dmg-tal");
+  const srDmgModEl = document.getElementById("sr-dmg-mod");
+  const srUseDnEl = document.getElementById("sr-use-dn");
   const srRangeEl = document.getElementById("sr-range");
   const srRangeTypeEl = document.getElementById("sr-range-type");
   const srVfxEl = document.getElementById("sr-vfx");
@@ -185,6 +194,7 @@ export function createSheetsController(getContext) {
         recalcAllDisplayedTotals(it);
         pushSupernaturalContext(sheetId, it);
       }
+      emitSheetSync(sheetId, it);
     }
   });
 
@@ -275,18 +285,25 @@ export function createSheetsController(getContext) {
       }
       if (selectedId === sheetId) {
         syncCargoDisplay(it, getBaseTotals(it));
+        renderSheetRolls(it, canEditSheet(it));
+        syncRollFormOpenLive(it);
         refreshZeroDims();
       }
+      emitSheetSync(sheetId, it);
     },
     onGenerateRoll: (sheetId, rollPayload) => {
       const it = sheetId ? items[sheetId] : null;
       if (!it || !canEditSheet(it)) return;
+      const finalPayload = {
+        ...rollPayload,
+        formula: buildSkillFormula(it, rollPayload?.combatSkillKey || "")
+      };
       const rid = uid("rol");
-      const nextRolls = { ...(it.rolls || {}), [rid]: rollPayload };
+      const nextRolls = { ...(it.rolls || {}), [rid]: finalPayload };
       it.rolls = nextRolls;
       const { db } = getContext();
       if (db) {
-        set(ref(db, getRoomPath(`items/${sheetId}/rolls/${rid}`)), rollPayload).catch(() => {});
+        set(ref(db, getRoomPath(`items/${sheetId}/rolls/${rid}`)), finalPayload).catch(() => {});
       }
       emitSheetSync(sheetId, it);
       if (selectedId === sheetId) {
@@ -1188,6 +1205,8 @@ export function createSheetsController(getContext) {
     syncCargoDisplay(item, effTotals);
     syncControlDisplay(item, rawTotals, lvl);
     syncHealthDisplay(item, canEditSheet(item));
+    renderSheetRolls(item, canEditSheet(item));
+    syncRollFormOpenLive(item);
     refreshZeroDims();
   }
 
@@ -1602,8 +1621,249 @@ export function createSheetsController(getContext) {
     renderSheetRolls(item, editable);
   }
 
+  function getCombatSkillTotal(item, skillKey) {
+    if (!item || !skillKey) return 0;
+    const sk = item.skills && item.skills[skillKey];
+    if (!sk) return 0;
+    return Math.max(0, toInt(sk.base, 0) + toInt(sk.mod, 0));
+  }
+
+  function buildSkillFormula(item, skillKey) {
+    const bonus = getCombatSkillTotal(item, skillKey);
+    return bonus > 0 ? `2d10+${bonus}` : "2d10";
+  }
+
+  const COMBAT_SKILL_OPTIONS = [
+    { key: "armas_fogo", label: "Armas de Fogo" },
+    { key: "arquearia", label: "Arquearia" },
+    { key: "desarmado", label: "Desarmado" },
+    { key: "armas_brancas", label: "Armas Brancas" }
+  ];
+
+  function asEntryList(raw) {
+    if (Array.isArray(raw)) return raw;
+    if (raw && typeof raw === "object") return Object.values(raw);
+    return [];
+  }
+
+  function getSheetWeaponOptions(item) {
+    const rawItems = asEntryList(item?.equipment?.items);
+    const charSize = toInt(item?.size, 0);
+    const out = [];
+    for (const eq of rawItems) {
+      if (!eq || eq.cat !== "weapon") continue;
+      const eff = computeEffectiveItemStats(eq, charSize);
+      const dbMatch = String(eff.dmg || eq.dmg || "").match(/\d+/);
+      const dmg = dbMatch ? Math.max(0, parseInt(dbMatch[0], 10)) : 0;
+      out.push({
+        id: String(eq.id || ""),
+        name: String(eq.name || "Arma"),
+        dmg
+      });
+    }
+    return out;
+  }
+
+  function getSheetTalentOptions(item) {
+    const out = [];
+    for (const t of asEntryList(item?.talents)) {
+      if (!t || t.kind === "flaw") continue;
+      const rawDmg = Number(t?.effects?.dmg ?? t?.dmg ?? 0);
+      const dmg = Number.isFinite(rawDmg) ? Math.max(0, Math.round(rawDmg)) : 0;
+      out.push({
+        id: `tal:${t.id || t.name || out.length}`,
+        label: `[Tal] ${String(t.name || "Talento")}`,
+        dmg
+      });
+    }
+    for (const s of asEntryList(item?.supernatural)) {
+      if (!s) continue;
+      const rawDmg = Number(s?.effects?.dmg ?? s?.dmg ?? 0);
+      const dmg = Number.isFinite(rawDmg) ? Math.max(0, Math.round(rawDmg)) : 0;
+      out.push({
+        id: `sup:${s.id || s.name || out.length}`,
+        label: `[Sob] ${String(s.name || "Sobrenatural")}`,
+        dmg
+      });
+    }
+    return out;
+  }
+
+  function populateSkillSelect(item, selectedKey = "") {
+    if (!srSkillEl) return;
+    srSkillEl.textContent = "";
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "";
+    noneOpt.textContent = "Perícia: Nenhuma (2d10)";
+    srSkillEl.appendChild(noneOpt);
+    for (const opt of COMBAT_SKILL_OPTIONS) {
+      const bonus = getCombatSkillTotal(item, opt.key);
+      const o = document.createElement("option");
+      o.value = opt.key;
+      o.textContent = bonus > 0 ? `${opt.label} (+${bonus})` : `${opt.label} (+0)`;
+      srSkillEl.appendChild(o);
+    }
+    srSkillEl.value = COMBAT_SKILL_OPTIONS.some((x) => x.key === selectedKey) ? selectedKey : "";
+  }
+
+  function populateWeaponSelect(item, selectedWeaponId = "", useDn = false) {
+    if (!srWeaponSrcEl) return;
+    srWeaponSrcEl.textContent = "";
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "";
+    noneOpt.textContent = "Arma: Nenhuma (0)";
+    srWeaponSrcEl.appendChild(noneOpt);
+    const dnOpt = document.createElement("option");
+    dnOpt.value = "__dn__";
+    dnOpt.textContent = "Dano Natural (DN)";
+    srWeaponSrcEl.appendChild(dnOpt);
+    const weapons = getSheetWeaponOptions(item);
+    for (const w of weapons) {
+      const o = document.createElement("option");
+      o.value = w.id;
+      o.textContent = `${w.name} (${w.dmg})`;
+      srWeaponSrcEl.appendChild(o);
+    }
+    if (useDn) srWeaponSrcEl.value = "__dn__";
+    else if (selectedWeaponId && weapons.some((w) => w.id === selectedWeaponId)) srWeaponSrcEl.value = selectedWeaponId;
+    else srWeaponSrcEl.value = "";
+  }
+
+  function populateTalentSelect(item, selectedTalId = "") {
+    if (!srTalSrcEl) return;
+    srTalSrcEl.textContent = "";
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "";
+    noneOpt.textContent = "Tal./Sob.: Nenhum (0)";
+    srTalSrcEl.appendChild(noneOpt);
+    const talents = getSheetTalentOptions(item);
+    for (const t of talents) {
+      const o = document.createElement("option");
+      o.value = t.id;
+      o.textContent = t.dmg > 0 ? `${t.label} (+${t.dmg})` : t.label;
+      srTalSrcEl.appendChild(o);
+    }
+    srTalSrcEl.value = selectedTalId && talents.some((t) => t.id === selectedTalId) ? selectedTalId : "";
+  }
+
+  function syncRollFormDerived(item) {
+    const skillKey = String(srSkillEl?.value || "");
+    const allowDn = skillAllowsNaturalDmg(skillKey);
+    if (srFormulaEl) {
+      srFormulaEl.value = buildSkillFormula(item, skillKey);
+    }
+    const dnOption = srWeaponSrcEl ? srWeaponSrcEl.querySelector('option[value="__dn__"]') : null;
+    if (dnOption) dnOption.disabled = !allowDn;
+    if (!allowDn) {
+      if (srUseDnEl) {
+        srUseDnEl.checked = false;
+        srUseDnEl.disabled = true;
+      }
+      if (srWeaponSrcEl && srWeaponSrcEl.value === "__dn__") srWeaponSrcEl.value = "";
+    } else if (srUseDnEl) {
+      srUseDnEl.disabled = false;
+    }
+    const wId = String(srWeaponSrcEl?.value || "");
+    if (wId === "__dn__") {
+      if (allowDn && srUseDnEl) srUseDnEl.checked = true;
+      if (srDmgWeaponEl) srDmgWeaponEl.value = "0";
+    } else {
+      const w = getSheetWeaponOptions(item).find((x) => x.id === wId);
+      if (srDmgWeaponEl) srDmgWeaponEl.value = String(w ? w.dmg : 0);
+    }
+    const tId = String(srTalSrcEl?.value || "");
+    const t = getSheetTalentOptions(item).find((x) => x.id === tId);
+    if (srDmgTalEl) srDmgTalEl.value = String(t ? t.dmg : 0);
+  }
+
+  function syncRollFormOpenLive(item) {
+    if (!rollFormEl || rollFormEl.hidden || !item) return;
+    const curSkill = String(srSkillEl?.value || "");
+    const curWeapon = String(srWeaponSrcEl?.value || "");
+    const curTal = String(srTalSrcEl?.value || "");
+    const curUseDn = Boolean(srUseDnEl?.checked);
+    populateSkillSelect(item, curSkill);
+    populateWeaponSelect(item, curWeapon === "__dn__" ? "" : curWeapon, curWeapon === "__dn__");
+    populateTalentSelect(item, curTal);
+    if (srUseDnEl) srUseDnEl.checked = curUseDn && skillAllowsNaturalDmg(curSkill);
+    syncRollFormDerived(item);
+  }
+
+  function resolveSheetRollLive(item, r) {
+    if (!r || typeof r !== "object") return r;
+    const skillKey = String(r.combatSkillKey || "");
+    const formula = skillKey
+      ? buildSkillFormula(item, skillKey)
+      : (r.formula || "2d10");
+    let dmgWeapon = Math.max(0, Number(r.dmgWeapon) || 0);
+    if (r.weaponId && item) {
+      const w = getSheetWeaponOptions(item).find((x) => x.id === String(r.weaponId));
+      if (w) dmgWeapon = w.dmg;
+    }
+    let dmgTal = Math.max(0, Number(r.dmgTal) || 0);
+    if (r.talId && item) {
+      const t = getSheetTalentOptions(item).find((x) => x.id === String(r.talId));
+      if (t) dmgTal = t.dmg;
+    }
+    const dmgMod = Number(r.dmgMod) || 0;
+    const allowDn = skillAllowsNaturalDmg(skillKey);
+    const useNaturalDmg = allowDn && Boolean(r.useNaturalDmg);
+    const hasSplit = r.dmgWeapon !== undefined || r.dmgTal !== undefined || r.dmgMod !== undefined || r.useNaturalDmg !== undefined || r.weaponId || r.talId;
+    const db = hasSplit ? Math.max(0, dmgWeapon + dmgTal + dmgMod) : (Number(r.db) || 0);
+    return {
+      ...r,
+      formula,
+      dmgWeapon,
+      dmgTal,
+      dmgMod,
+      useNaturalDmg,
+      db
+    };
+  }
+
+  function resolveAllSheetRollsLive(item) {
+    const raw = item && item.rolls && typeof item.rolls === "object" ? item.rolls : null;
+    if (!raw) return raw;
+    const out = {};
+    for (const [rid, r] of Object.entries(raw)) {
+      if (!r || typeof r !== "object") continue;
+      out[rid] = resolveSheetRollLive(item, r);
+    }
+    return out;
+  }
+
+  function makeBasicAttackRoll(item) {
+    return {
+      title: "Golpe Básico",
+      combatSkillKey: "desarmado",
+      weaponId: "",
+      talId: "",
+      formula: buildSkillFormula(item, "desarmado"),
+      dmgWeapon: 0,
+      dmgTal: 0,
+      dmgMod: 0,
+      useNaturalDmg: true,
+      db: 0,
+      range: 1,
+      rangeType: "circle",
+      vfx: "slam",
+      vfxDur: 0,
+      costPm: 0,
+      costPe: 0,
+      costDc: 1,
+      costPa: 1
+    };
+  }
+
   function formatSheetRollMeta(r) {
     const parts = [r.formula || "—"];
+    const allowDn = skillAllowsNaturalDmg(r.combatSkillKey);
+    const dbSum = (Number(r.dmgWeapon) || 0) + (Number(r.dmgTal) || 0) + (Number(r.dmgMod) || 0);
+    if (r.useNaturalDmg && allowDn) {
+      parts.push(dbSum > 0 ? `Dano: DN+${dbSum}` : "Dano: DN");
+    } else if (dbSum > 0 || Number(r.db) > 0) {
+      parts.push(`Dano: ${dbSum > 0 ? dbSum : Number(r.db)}`);
+    }
     const rType = ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle";
     const typeNames = { circle: "Circ.", line: "Linha", cone: "Cone", self: "Self", wall: "Wall" };
     if (rType === "self") parts.push("Self");
@@ -1620,8 +1880,18 @@ export function createSheetsController(getContext) {
   function openSheetRollForm(existingId = null, existingRoll = null) {
     if (!rollFormEl) return;
     editingSheetRollId = existingId;
+    const item = selectedId ? items[selectedId] : null;
     if (srTitleEl) srTitleEl.value = existingRoll?.title || "";
-    if (srFormulaEl) srFormulaEl.value = existingRoll?.formula || "2d10";
+    const skillKey = String(existingRoll?.combatSkillKey || "");
+    const allowDn = skillAllowsNaturalDmg(skillKey);
+    const savedWeaponId = String(existingRoll?.weaponId || "");
+    const savedUseDn = allowDn && Boolean(existingRoll?.useNaturalDmg);
+    populateSkillSelect(item, skillKey);
+    populateWeaponSelect(item, savedWeaponId, savedUseDn && !savedWeaponId);
+    populateTalentSelect(item, String(existingRoll?.talId || ""));
+    if (srUseDnEl) srUseDnEl.checked = savedUseDn;
+    if (srDmgModEl) srDmgModEl.value = String(existingRoll?.dmgMod ?? 0);
+    syncRollFormDerived(item);
     if (srRangeEl) srRangeEl.value = String(existingRoll?.range ?? 1);
     if (srRangeTypeEl) srRangeTypeEl.value = ["line", "cone", "self", "wall"].includes(existingRoll?.rangeType) ? existingRoll.rangeType : "circle";
     if (srVfxEl) srVfxEl.value = String(existingRoll?.vfx || "");
@@ -1643,9 +1913,20 @@ export function createSheetsController(getContext) {
     if (!rollsListEl) return;
     rollsListEl.textContent = "";
     const rollsObj = item && item.rolls && typeof item.rolls === "object" ? item.rolls : {};
+    // Garante que toda ficha tenha o roll básico (alcance 1, 0 PM, -1 DC, Dano Natural)
+    if (item && selectedId && !rollsObj.basic_unarmed) {
+      const basicRoll = makeBasicAttackRoll(item);
+      item.rolls = { ...rollsObj, basic_unarmed: basicRoll };
+      rollsObj.basic_unarmed = basicRoll;
+      const { db } = getContext();
+      if (db && canEditSheet(item)) {
+        set(ref(db, getRoomPath(`items/${selectedId}/rolls/basic_unarmed`)), basicRoll).catch(() => {});
+        emitSheetSync(selectedId, item);
+      }
+    }
     const list = Object.entries(rollsObj)
-      .filter(([, r]) => r && r.title && r.formula)
-      .map(([id, r]) => ({ id, ...r }))
+      .filter(([, r]) => r && r.title && (r.formula || r.combatSkillKey))
+      .map(([id, r]) => ({ id, ...resolveSheetRollLive(item, r) }))
       .sort((a, b) => String(a.title).localeCompare(String(b.title), "pt-BR"));
     if (list.length === 0) {
       const empty = document.createElement("span");
@@ -1918,7 +2199,8 @@ export function createSheetsController(getContext) {
   function emitSheetSync(id, item, isInitialLoad = false) {
     const { onSheetSync } = getContext();
     if (typeof onSheetSync === "function" && id && item) {
-      onSheetSync(id, item, computeSheetStats(item), isInitialLoad);
+      const liveItem = { ...item, rolls: resolveAllSheetRollsLive(item) };
+      onSheetSync(id, liveItem, computeSheetStats(item), isInitialLoad);
     }
   }
 
@@ -1940,6 +2222,7 @@ export function createSheetsController(getContext) {
       hidden: false,
       level: 1,
       xp: 0,
+      rolls: { basic_unarmed: makeBasicAttackRoll(null) },
       playerName: authorName || "Jogador",
       size: 0,
       gender: "",
@@ -2214,14 +2497,57 @@ export function createSheetsController(getContext) {
       editingSheetRollId = null;
     });
   }
+  if (srSkillEl) {
+    srSkillEl.addEventListener("change", () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item) return;
+      syncRollFormDerived(item);
+    });
+  }
+  if (srWeaponSrcEl) {
+    srWeaponSrcEl.addEventListener("change", () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item) return;
+      syncRollFormDerived(item);
+    });
+  }
+  if (srTalSrcEl) {
+    srTalSrcEl.addEventListener("change", () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item) return;
+      syncRollFormDerived(item);
+    });
+  }
+  if (srUseDnEl) {
+    srUseDnEl.addEventListener("change", () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item) return;
+      if (!skillAllowsNaturalDmg(srSkillEl?.value)) {
+        srUseDnEl.checked = false;
+      }
+      syncRollFormDerived(item);
+    });
+  }
   if (rollFormEl) {
     rollFormEl.addEventListener("submit", (event) => {
       event.preventDefault();
       const item = selectedId ? items[selectedId] : null;
       if (!item || !canEditSheet(item)) return;
       const title = String(srTitleEl?.value || "").trim().slice(0, 32);
-      const formula = String(srFormulaEl?.value || "").trim().slice(0, 60);
+      const combatSkillKey = String(srSkillEl?.value || "");
+      const formula = buildSkillFormula(item, combatSkillKey);
       if (!title || !formula) return;
+      const allowDn = skillAllowsNaturalDmg(combatSkillKey);
+      const rawWeaponId = String(srWeaponSrcEl?.value || "");
+      const useNaturalDmg = allowDn && (rawWeaponId === "__dn__" || Boolean(srUseDnEl?.checked));
+      const weaponId = rawWeaponId === "__dn__" ? "" : rawWeaponId;
+      const weaponOpt = weaponId ? getSheetWeaponOptions(item).find((x) => x.id === weaponId) : null;
+      const dmgWeapon = weaponOpt ? weaponOpt.dmg : 0;
+      const talId = String(srTalSrcEl?.value || "");
+      const talOpt = talId ? getSheetTalentOptions(item).find((x) => x.id === talId) : null;
+      const dmgTal = talOpt ? talOpt.dmg : 0;
+      const dmgMod = Math.max(-99, Math.min(999, Math.round(Number(srDmgModEl?.value) || 0)));
+      const dbTotal = Math.max(0, dmgWeapon + dmgTal + dmgMod);
       const range = Math.max(0, Math.min(40, Math.round(Number(srRangeEl?.value) || 0)));
       const rangeType = srRangeTypeEl && ["line", "cone", "self", "wall"].includes(srRangeTypeEl.value)
         ? srRangeTypeEl.value
@@ -2232,7 +2558,7 @@ export function createSheetsController(getContext) {
       const costPe = Math.max(0, Math.min(999, Math.round(Number(srPeEl?.value) || 0)));
       const costDc = Math.max(0, Math.min(999, Math.round(Number(srDcEl?.value) || 0)));
       const costPa = Math.max(0, Math.min(10, Math.round(Number(srPaEl?.value) || 0)));
-      const payload = { title, formula, range, rangeType, vfx, vfxDur, costPm, costPe, costDc, costPa };
+      const payload = { title, combatSkillKey, weaponId, talId, formula, dmgWeapon, dmgTal, dmgMod, useNaturalDmg, db: dbTotal, range, rangeType, vfx, vfxDur, costPm, costPe, costDc, costPa };
       const rid = editingSheetRollId || uid("rol");
       const nextRolls = { ...(item.rolls || {}), [rid]: payload };
       item.rolls = nextRolls;
