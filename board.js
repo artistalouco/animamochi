@@ -7,16 +7,71 @@ import {
   onValue,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { createVfxController } from "./vfx.js?v=20261227aw";
-
-const SQRT3 = Math.sqrt(3);
-const COS45 = Math.SQRT1_2;
-const HEX_SIZE = 34;
-const SQUARE_SIZE = 54;
-const ISO_Y_SCALE = 0.5;
-const ELEV_STEP_PX = 10;
-const ELEV_MIN = -10;
-const ELEV_MAX = 20;
+import { createVfxController } from "./vfx.js?v=20261228q";
+import {
+  SQRT3,
+  COS45,
+  HEX_SIZE,
+  SQUARE_SIZE,
+  ISO_Y_SCALE,
+  ELEV_STEP_PX,
+  ELEV_MIN,
+  ELEV_MAX,
+  isValidHexColor,
+  normalizeUrl,
+  formatDistance,
+  clampElevation,
+  offsetToAxial,
+  axialToPixel,
+  pixelToAxial,
+  axialRound,
+  hexDistance,
+  hexLine,
+  traceHexPath,
+  getInitials,
+  isSquareGrid,
+  cellToPlane,
+  planeToCell,
+  cellDistance,
+  cellLine,
+  getMapCells,
+  getMapBounds,
+  getAoeCells,
+  getNeighbors,
+  segOrient,
+  segmentsIntersect,
+  distPointToSegment
+} from "./board-grid.js?v=20261228q";
+import {
+  normalizeTilesetUrl,
+  getTilesetSize,
+  drawAutotileA2Top,
+  generateSeededTerrainData
+} from "./board-terrain.js?v=20261228q";
+import {
+  raySegmentHitDist,
+  buildVisibilityPolygonPlane,
+  isVisionTokenForViewer,
+  isStepBlockedByLosWall
+} from "./board-fog.js?v=20261228q";
+import {
+  findCellPathPure,
+  computePathDistanceMetersPure,
+  computePaForMetersPure,
+  computeReachableCellsPure
+} from "./board-path.js?v=20261228q";
+import {
+  getRangePreviewCellsPure,
+  getRollsArray,
+  formatRollCostsSummary,
+  isSheetLinkedToken
+} from "./board-rolls.js?v=20261228q";
+import {
+  getActiveCombatPure,
+  isTokenUnavailableInCombatPure,
+  getActiveCombatTokenIdPure,
+  decrementMapRollAoesPure
+} from "./board-combat.js?v=20261228q";
 
 export const BOARD_STATUSES = [
   { id: "poison", emoji: "🧪", label: "Veneno" },
@@ -30,126 +85,6 @@ export const BOARD_STATUSES = [
   { id: "bleed", emoji: "🩸", label: "Sangramento" },
   { id: "ghost", emoji: "👻", label: "Invisível" }
 ];
-
-function isValidHexColor(color) {
-  return typeof color === "string" && /^#[0-9a-fA-F]{6}$/.test(color);
-}
-
-function normalizeUrl(raw) {
-  const trimmed = String(raw || "").trim();
-  if (!trimmed) return "";
-  if (trimmed.length > 500) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-      return parsed.href;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function formatDistance(steps, map) {
-  const perHex = Number(map.distPerHex);
-  const unit = String(map.distUnit || "m").trim() || "m";
-  const value = steps * (Number.isFinite(perHex) && perHex > 0 ? perHex : 1);
-  const formatted = Number.isInteger(value) ? String(value) : value.toFixed(1).replace(".", ",");
-  return `${formatted}${unit}`;
-}
-
-function offsetToAxial(col, row, orientation) {
-  if (orientation === "flat-top") {
-    const q = col;
-    const r = row - Math.floor(col / 2);
-    return { q, r };
-  }
-  const q = col - Math.floor(row / 2);
-  const r = row;
-  return { q, r };
-}
-
-function axialToPixel(q, r, size, orientation) {
-  if (orientation === "flat-top") {
-    return {
-      x: size * (1.5 * q),
-      y: size * ((SQRT3 / 2) * q + SQRT3 * r)
-    };
-  }
-  return {
-    x: size * (SQRT3 * q + (SQRT3 / 2) * r),
-    y: size * (1.5 * r)
-  };
-}
-
-function pixelToAxial(x, y, size, orientation) {
-  let fq;
-  let fr;
-  if (orientation === "flat-top") {
-    fq = ((2 / 3) * x) / size;
-    fr = ((-1 / 3) * x + (SQRT3 / 3) * y) / size;
-  } else {
-    fq = ((SQRT3 / 3) * x - (1 / 3) * y) / size;
-    fr = ((2 / 3) * y) / size;
-  }
-  return axialRound(fq, fr);
-}
-
-function axialRound(fq, fr) {
-  const fs = -fq - fr;
-  let rq = Math.round(fq);
-  let rr = Math.round(fr);
-  const rs = Math.round(fs);
-
-  const qDiff = Math.abs(rq - fq);
-  const rDiff = Math.abs(rr - fr);
-  const sDiff = Math.abs(rs - fs);
-
-  if (qDiff > rDiff && qDiff > sDiff) {
-    rq = -rr - rs;
-  } else if (rDiff > sDiff) {
-    rr = -rq - rs;
-  }
-  return { q: rq, r: rr };
-}
-
-function hexDistance(a, b) {
-  const dq = a.q - b.q;
-  const dr = a.r - b.r;
-  return (Math.abs(dq) + Math.abs(dq + dr) + Math.abs(dr)) / 2;
-}
-
-function hexLine(a, b) {
-  const n = hexDistance(a, b);
-  if (n === 0) return [{ q: a.q, r: a.r }];
-  const results = [];
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    const fq = a.q + (b.q - a.q) * t + 1e-6;
-    const fr = a.r + (b.r - a.r) * t + 1e-6;
-    results.push(axialRound(fq, fr));
-  }
-  return results;
-}
-
-function traceHexPath(ctx, cx, cy, size, orientation) {
-  const offset = orientation === "flat-top" ? 0 : Math.PI / 6;
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const angle = (Math.PI / 3) * i + offset;
-    const px = cx + size * Math.cos(angle);
-    const py = cy + size * Math.sin(angle);
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-}
-
-function getInitials(name) {
-  const parts = String(name || "?").trim().split(/\s+/);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return String(parts[0] || "?").slice(0, 2).toUpperCase();
-}
 
 export function createBoardController(getContext) {
   const mapsListEl = document.getElementById("board-maps-list");
@@ -352,23 +287,14 @@ export function createBoardController(getContext) {
   };
 
   function decrementMapRollAoes(map) {
-    if (!map || !map.activeRollAoes || typeof map.activeRollAoes !== "object") return;
-    const next = {};
-    let changed = false;
-    for (const [id, entry] of Object.entries(map.activeRollAoes)) {
-      if (!entry || !Array.isArray(entry.cells)) continue;
-      const r = Math.round(Number(entry.rounds) || 0) - 1;
-      changed = true;
-      if (r > 0) {
-        next[id] = { ...entry, rounds: r };
-      }
-    }
+    if (!map) return;
+    const { changed, next } = decrementMapRollAoesPure(map.activeRollAoes);
     if (!changed) return;
-    map.activeRollAoes = Object.keys(next).length ? next : null;
-    if (maps[map.id]) maps[map.id].activeRollAoes = map.activeRollAoes;
+    map.activeRollAoes = next;
+    if (maps[map.id]) maps[map.id].activeRollAoes = next;
     const { db } = getContext();
     if (db) {
-      set(ref(db, getBoardPath(`maps/${map.id}/activeRollAoes`)), map.activeRollAoes).catch(() => {});
+      set(ref(db, getBoardPath(`maps/${map.id}/activeRollAoes`)), next).catch(() => {});
     }
   }
   const rollErrorEl = document.getElementById("board-roll-error");
@@ -615,48 +541,6 @@ export function createBoardController(getContext) {
     return sub ? `rooms/${roomKey}/board/${sub}` : `rooms/${roomKey}/board`;
   }
 
-  function isSquareGrid(map) {
-    return Boolean(map && map.gridType === "square");
-  }
-
-  function cellToPlane(q, r, map) {
-    if (isSquareGrid(map)) {
-      return { x: q * SQUARE_SIZE, y: r * SQUARE_SIZE };
-    }
-    const orientation = map?.orientation === "flat-top" ? "flat-top" : "pointy-top";
-    return axialToPixel(q, r, HEX_SIZE, orientation);
-  }
-
-  function planeToCell(px, py, map) {
-    if (isSquareGrid(map)) {
-      return { q: Math.round(px / SQUARE_SIZE), r: Math.round(py / SQUARE_SIZE) };
-    }
-    const orientation = map?.orientation === "flat-top" ? "flat-top" : "pointy-top";
-    return pixelToAxial(px, py, HEX_SIZE, orientation);
-  }
-
-  function cellDistance(a, b, map) {
-    if (isSquareGrid(map)) {
-      return Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r));
-    }
-    return hexDistance(a, b);
-  }
-
-  function cellLine(a, b, map) {
-    if (!isSquareGrid(map)) return hexLine(a, b);
-    const n = cellDistance(a, b, map);
-    if (n === 0) return [{ q: a.q, r: a.r }];
-    const results = [];
-    for (let i = 0; i <= n; i++) {
-      const t = i / n;
-      results.push({
-        q: Math.round(a.q + (b.q - a.q) * t),
-        r: Math.round(a.r + (b.r - a.r) * t)
-      });
-    }
-    return results;
-  }
-
   function traceCellPath(cx, cy, sizePad, map) {
     if (isSquareGrid(map)) {
       const half = SQUARE_SIZE / 2 - sizePad;
@@ -667,49 +551,6 @@ export function createBoardController(getContext) {
     }
     const orientation = map?.orientation === "flat-top" ? "flat-top" : "pointy-top";
     traceHexPath(ctx, cx, cy, HEX_SIZE - sizePad, orientation);
-  }
-
-  function getMapCells(map) {
-    const cols = Math.max(4, Math.min(60, Number(map.cols) || 18));
-    const rows = Math.max(4, Math.min(60, Number(map.rows) || 12));
-    const orientation = map.orientation === "flat-top" ? "flat-top" : "pointy-top";
-    const square = isSquareGrid(map);
-    const cells = [];
-    const cellSet = new Set();
-
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const coord = square ? { q: c, r } : offsetToAxial(c, r, orientation);
-        cells.push(coord);
-        cellSet.add(`${coord.q},${coord.r}`);
-      }
-    }
-    return { cells, cellSet, cols, rows, orientation };
-  }
-
-  function getMapBounds(cells, orientation, map) {
-    const pad = isSquareGrid(map) ? SQUARE_SIZE / 2 : HEX_SIZE;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const cell of cells) {
-      const p = cellToPlane(cell.q, cell.r, map);
-      if (p.x - pad < minX) minX = p.x - pad;
-      if (p.x + pad > maxX) maxX = p.x + pad;
-      if (p.y - pad < minY) minY = p.y - pad;
-      if (p.y + pad > maxY) maxY = p.y + pad;
-    }
-    return {
-      minX,
-      maxX,
-      minY,
-      maxY,
-      width: maxX - minX,
-      height: maxY - minY,
-      centerX: (minX + maxX) / 2,
-      centerY: (minY + maxY) / 2
-    };
   }
 
   function scheduleRender() {
@@ -733,31 +574,6 @@ export function createBoardController(getContext) {
       duration: 280
     });
     scheduleRender();
-  }
-
-  function getAoeCells(origin, target, shape, cells, map) {
-    const dist = cellDistance(origin, target, map);
-    if (dist <= 0) return [origin];
-    if (shape === "line") {
-      return cellLine(origin, target, map);
-    }
-    if (shape === "circle") {
-      return cells.filter((c) => cellDistance(origin, c, map) <= dist);
-    }
-    const oPos = cellToPlane(origin.q, origin.r, map);
-    const tPos = cellToPlane(target.q, target.r, map);
-    const dirAngle = Math.atan2(tPos.y - oPos.y, tPos.x - oPos.x);
-    const halfSpread = Math.PI / 6;
-    return cells.filter((c) => {
-      const d = cellDistance(origin, c, map);
-      if (d === 0) return true;
-      if (d > dist) return false;
-      const cPos = cellToPlane(c.q, c.r, map);
-      let diff = Math.atan2(cPos.y - oPos.y, cPos.x - oPos.x) - dirAngle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      return Math.abs(diff) <= halfSpread;
-    });
   }
 
   function loadImage(url) {
@@ -790,36 +606,6 @@ export function createBoardController(getContext) {
       x: (sx - rect.width / 2) / zoom + camX,
       y: (sy - rect.height / 2) / zoom + camY
     };
-  }
-
-  function raySegmentHitDist(ox, oy, dx, dy, x1, y1, x2, y2, maxDist) {
-    const sx = x2 - x1;
-    const sy = y2 - y1;
-    const denom = dx * sy - dy * sx;
-    if (Math.abs(denom) < 1e-8) return null;
-    const qpx = x1 - ox;
-    const qpy = y1 - oy;
-    const t = (qpx * sy - qpy * sx) / denom;
-    const u = (qpx * dy - qpy * dx) / denom;
-    if (t >= 0 && t <= maxDist && u >= 0 && u <= 1) return t;
-    return null;
-  }
-
-  function buildVisibilityPolygonPlane(ox, oy, radiusPlane, walls, rayCount = 96) {
-    const pts = [];
-    for (let i = 0; i < rayCount; i++) {
-      const ang = (i / rayCount) * Math.PI * 2;
-      const dx = Math.cos(ang);
-      const dy = Math.sin(ang);
-      let bestT = radiusPlane;
-      for (const w of walls) {
-        if (!w) continue;
-        const hit = raySegmentHitDist(ox, oy, dx, dy, Number(w.x1), Number(w.y1), Number(w.x2), Number(w.y2), bestT);
-        if (hit !== null && hit < bestT) bestT = hit;
-      }
-      pts.push({ x: ox + dx * bestT, y: oy + dy * bestT });
-    }
-    return pts;
   }
 
   function drawPixelFogLayer(map, cells, isIso, rect, dpr) {
@@ -1091,12 +877,6 @@ export function createBoardController(getContext) {
     };
   }
 
-  function clampElevation(val) {
-    const n = Math.round(Number(val));
-    if (!Number.isFinite(n)) return 0;
-    return Math.max(ELEV_MIN, Math.min(ELEV_MAX, n));
-  }
-
   function getTokenSizeTiles(token) {
     const n = Math.round(Number(token?.sizeTiles));
     if (n >= 1 && n <= 4) return n;
@@ -1324,34 +1104,6 @@ export function createBoardController(getContext) {
     }
   }
 
-  function segOrient(ax, ay, bx, by, cx, cy) {
-    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-  }
-
-  function segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
-    const o1 = segOrient(ax, ay, bx, by, cx, cy);
-    const o2 = segOrient(ax, ay, bx, by, dx, dy);
-    const o3 = segOrient(cx, cy, dx, dy, ax, ay);
-    const o4 = segOrient(cx, cy, dx, dy, bx, by);
-    return (o1 > 0 && o2 < 0 || o1 < 0 && o2 > 0) && (o3 > 0 && o4 < 0 || o3 < 0 && o4 > 0);
-  }
-
-  function distPointToSegment(px, py, x1, y1, x2, y2) {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const lenSq = dx * dx + dy * dy;
-    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
-    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
-    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-  }
-
-  function isVisionTokenForViewer(t, isGm, authorId) {
-    if (!t || Number(t.vision) <= 0) return false;
-    if (isGm) return true;
-    if (t.kind === "player") return true;
-    return Boolean(t.ownerId && t.ownerId === authorId);
-  }
-
   function computeLiveVisibleSet(map, cells) {
     const { isGm, authorId } = getContext();
     const viewers = Object.entries(tokens)
@@ -1445,67 +1197,8 @@ export function createBoardController(getContext) {
     return Boolean(obj[`${q},${r}`]);
   }
 
-  function getNeighbors(q, r, map) {
-    const dirs = isSquareGrid(map)
-      ? [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
-      : [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
-    return dirs.map(([dq, dr]) => ({ q: q + dq, r: r + dr }));
-  }
-
-  function isStepBlockedByLosWall(map, fromCell, toCell) {
-    const walls = map?.losWalls && typeof map.losWalls === "object" ? Object.values(map.losWalls) : [];
-    if (walls.length === 0) return false;
-    const p1 = cellToPlane(fromCell.q, fromCell.r, map);
-    const p2 = cellToPlane(toCell.q, toCell.r, map);
-    for (const w of walls) {
-      if (!w) continue;
-      if (segmentsIntersect(p1.x, p1.y, p2.x, p2.y, Number(w.x1), Number(w.y1), Number(w.x2), Number(w.y2))) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   function findCellPath(origin, target, cellSet, map) {
-    const targetKey = `${target.q},${target.r}`;
-    if (!cellSet.has(targetKey) || isCellBlocked(map, target.q, target.r)) {
-      return null;
-    }
-    const startKey = `${origin.q},${origin.r}`;
-    if (startKey === targetKey) {
-      return [{ q: origin.q, r: origin.r }];
-    }
-
-    const queue = [{ q: origin.q, r: origin.r }];
-    const cameFrom = new Map();
-    cameFrom.set(startKey, null);
-
-    let head = 0;
-    while (head < queue.length) {
-      const current = queue[head++];
-      const curKey = `${current.q},${current.r}`;
-      if (curKey === targetKey) {
-        const path = [];
-        let node = current;
-        while (node) {
-          path.push(node);
-          node = cameFrom.get(`${node.q},${node.r}`);
-        }
-        path.reverse();
-        return path;
-      }
-
-      for (const next of getNeighbors(current.q, current.r, map)) {
-        const nextKey = `${next.q},${next.r}`;
-        if (!cellSet.has(nextKey) || cameFrom.has(nextKey)) continue;
-        if (isCellBlocked(map, next.q, next.r)) continue;
-        if (isStepBlockedByLosWall(map, current, next)) continue;
-        cameFrom.set(nextKey, current);
-        queue.push(next);
-      }
-    }
-
-    return null;
+    return findCellPathPure(origin, target, cellSet, map, isCellBlocked);
   }
 
   function commitBlockedCells(mapId, blockedObj) {
@@ -1562,84 +1255,10 @@ export function createBoardController(getContext) {
     return Number.isFinite(h) ? Math.max(ELEV_MIN, Math.min(ELEV_MAX, h)) : 0;
   }
 
-  function normalizeTilesetUrl(raw) {
-    const trimmed = String(raw || "").trim();
-    if (!trimmed) return "";
-    if (/^\.\/(tiles|chars)\/[A-Za-z0-9._$%!()+-]+$/.test(trimmed)) return trimmed;
-    return normalizeUrl(trimmed) || "";
-  }
-
-  function getTilesetSize(map) {
-    const n = Number(map?.tilesetSize);
-    if (n === 32 || n === 48) return n;
-    return 16;
-  }
-
   function isAutotileA2Active(map) {
     if (useAutotileA2) return true;
     const url = String(map?.tilesetUrl || "");
     return /\/A2\.png$/i.test(url);
-  }
-
-  function pickA2SubTile(a, b, diag, outer, sideA, sideB, inner, center) {
-    if (!a && !b) return outer;
-    if (a && !b) return sideA;
-    if (!a && b) return sideB;
-    if (!diag) return inner;
-    return center;
-  }
-
-  function drawAutotileA2Top(ctx, img, tileSize, blockX, blockY, q, r, h, terrainObj, pCenter) {
-    const halfSrc = tileSize / 2;
-    const halfDst = SQUARE_SIZE / 2;
-    const bx = blockX * 2 * tileSize;
-    const by = blockY * 3 * tileSize;
-
-    const isSame = (dq, dr) => {
-      const nb = terrainObj[`${q + dq},${r + dr}`];
-      if (!nb) return false;
-      const nbTx = Number(nb.tx);
-      const nbTy = Number(nb.ty);
-      if (!Number.isInteger(nbTx) || !Number.isInteger(nbTy)) return false;
-      const nbH = Math.max(ELEV_MIN, Math.min(ELEV_MAX, Math.round(Number(nb.h) || 0)));
-      return nbH === h && Math.floor(nbTx / 2) === blockX && Math.floor(nbTy / 3) === blockY;
-    };
-
-    const N = isSame(0, -1);
-    const S = isSame(0, 1);
-    const W = isSame(-1, 0);
-    const E = isSame(1, 0);
-    const NW = isSame(-1, -1);
-    const NE = isSame(1, -1);
-    const SW = isSame(-1, 1);
-    const SE = isSame(1, 1);
-
-    const quads = [
-      // TL: checks N, W, NW
-      { dx: -halfDst, dy: -halfDst, sub: pickA2SubTile(N, W, NW, [0, 2], [0, 4], [2, 2], [2, 0], [2, 4]) },
-      // TR: checks N, E, NE
-      { dx: 0,        dy: -halfDst, sub: pickA2SubTile(N, E, NE, [3, 2], [3, 4], [1, 2], [3, 0], [1, 4]) },
-      // BL: checks S, W, SW
-      { dx: -halfDst, dy: 0,        sub: pickA2SubTile(S, W, SW, [0, 5], [0, 3], [2, 5], [2, 1], [2, 3]) },
-      // BR: checks S, E, SE
-      { dx: 0,        dy: 0,        sub: pickA2SubTile(S, E, SE, [3, 5], [3, 3], [1, 5], [3, 1], [1, 3]) }
-    ];
-
-    for (const qd of quads) {
-      const sx = bx + qd.sub[0] * halfSrc;
-      const sy = by + qd.sub[1] * halfSrc;
-      ctx.drawImage(
-        img,
-        sx,
-        sy,
-        halfSrc,
-        halfSrc,
-        pCenter.x + qd.dx,
-        pCenter.y + qd.dy,
-        halfDst + 0.35,
-        halfDst + 0.35
-      );
-    }
   }
 
   function renderTilesetPicker() {
@@ -1729,177 +1348,9 @@ export function createBoardController(getContext) {
     }
   }
 
-  function hashSeedString(str) {
-    let h = 2166136261 >>> 0;
-    const s = String(str || "mesarpg");
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return h >>> 0;
-  }
-
-  function mulberry32(seed) {
-    let a = seed >>> 0;
-    return () => {
-      a |= 0;
-      a = (a + 0x6d2b79f5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  function makeValueNoise2D(seed) {
-    const table = new Map();
-    const hash2 = (ix, iy) => {
-      const k = `${ix},${iy}`;
-      if (table.has(k)) return table.get(k);
-      let h = (ix * 374761393 + iy * 668265263 + seed * 1442695041) | 0;
-      h = (h ^ (h >>> 13)) | 0;
-      h = Math.imul(h, 1274126177);
-      const val = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-      table.set(k, val);
-      return val;
-    };
-    const smooth = (t) => t * t * (3 - 2 * t);
-    return (x, y) => {
-      const ix = Math.floor(x);
-      const iy = Math.floor(y);
-      const fx = smooth(x - ix);
-      const fy = smooth(y - iy);
-      const v00 = hash2(ix, iy);
-      const v10 = hash2(ix + 1, iy);
-      const v01 = hash2(ix, iy + 1);
-      const v11 = hash2(ix + 1, iy + 1);
-      const i0 = v00 + (v10 - v00) * fx;
-      const i1 = v01 + (v11 - v01) * fx;
-      return i0 + (i1 - i0) * fy;
-    };
-  }
-
-  function fbm2D(noise, x, y, octaves = 3) {
-    let sum = 0;
-    let amp = 0.5;
-    let freq = 1;
-    let norm = 0;
-    for (let i = 0; i < octaves; i++) {
-      sum += noise(x * freq, y * freq) * amp;
-      norm += amp;
-      amp *= 0.5;
-      freq *= 2;
-    }
-    return sum / norm;
-  }
-
   function generateSeededTerrain(map, seedStr, biome) {
     if (!map) return;
-    const { cells, orientation } = getMapCells(map);
-    const bounds = getMapBounds(cells, orientation, map);
-    const seed = hashSeedString(seedStr);
-    const rand = mulberry32(seed);
-    const nElev = makeValueNoise2D(seed);
-    const nDetail = makeValueNoise2D((seed ^ 0x9e3779b9) >>> 0);
-    const riverAngle = rand() * Math.PI * 2;
-    const riverCos = Math.cos(riverAngle);
-    const riverSin = Math.sin(riverAngle);
-    const riverPhase = rand() * Math.PI * 2;
-
-    const next = {};
-    const cx = bounds.minX + bounds.width / 2;
-    const cy = bounds.minY + bounds.height / 2;
-    const rx = Math.max(1, bounds.width / 2);
-    const ry = Math.max(1, bounds.height / 2);
-
-    for (const cell of cells) {
-      const p = cellToPlane(cell.q, cell.r, map);
-      const nx = (p.x - cx) / rx; // -1..1
-      const ny = (p.y - cy) / ry; // -1..1
-      const radial = Math.min(1.4, Math.hypot(nx, ny));
-      const baseN = fbm2D(nElev, (nx + 1) * 2.1, (ny + 1) * 2.1, 3);
-      const detN = fbm2D(nDetail, (nx + 3) * 4.0, (ny + 3) * 4.0, 2);
-
-      let c = "grass";
-      let h = 0;
-
-      if (biome === "mountain") {
-        const elev = baseN * 1.2 - radial * 0.24 + (detN - 0.5) * 0.22;
-        if (elev < 0.22) {
-          c = "water"; h = -Math.max(2, Math.min(4, Math.round((0.24 - elev) * 18) + 1));
-        } else if (elev < 0.30) {
-          c = "water"; h = -1;
-        } else if (elev < 0.38) {
-          c = "dirt"; h = 0;
-        } else if (elev < 0.52) {
-          c = detN > 0.55 ? "meadow" : "grass"; h = 1 + Math.round((elev - 0.38) * 18);
-        } else if (elev < 0.68) {
-          c = "dirt"; h = 4 + Math.round((elev - 0.52) * 24);
-        } else {
-          c = "stone"; h = Math.min(15, 8 + Math.round((elev - 0.68) * 24));
-        }
-      } else if (biome === "river") {
-        const along = nx * riverCos + ny * riverSin;
-        const across = -nx * riverSin + ny * riverCos;
-        const meander = Math.sin(along * 3.1 + riverPhase) * 0.26 + (detN - 0.5) * 0.22;
-        const distRiver = Math.abs(across - meander);
-        if (distRiver < 0.08) {
-          c = "water"; h = -3;
-        } else if (distRiver < 0.14) {
-          c = "water"; h = -2;
-        } else if (distRiver < 0.19) {
-          c = "water"; h = -1;
-        } else if (distRiver < 0.30) {
-          c = detN > 0.55 ? "sand" : "dirt"; h = 0;
-        } else {
-          const elev = baseN * 0.95 + distRiver * 0.55;
-          if (elev < 0.66) {
-            c = detN > 0.48 ? "meadow" : "grass"; h = 0;
-          } else if (elev < 0.88) {
-            c = "grass"; h = 1 + Math.round((elev - 0.66) * 8);
-          } else {
-            c = detN > 0.5 ? "stone" : "dirt"; h = Math.min(6, 3 + Math.round((elev - 0.88) * 10));
-          }
-        }
-      } else if (biome === "plateau") {
-        const elev = baseN * 1.2 - radial * 0.22;
-        const tier = Math.max(0, Math.min(5, Math.floor(elev * 5.8)));
-        if (tier === 0) {
-          c = "water"; h = -2;
-        } else if (tier === 1) {
-          c = detN > 0.5 ? "dirt" : "grass"; h = 0;
-        } else if (tier === 2) {
-          c = detN > 0.45 ? "meadow" : "grass"; h = 2;
-        } else if (tier === 3) {
-          c = detN > 0.6 ? "stone" : "grass"; h = 4;
-        } else if (tier === 4) {
-          c = detN > 0.4 ? "stone" : "dirt"; h = 7;
-        } else {
-          c = "stone"; h = 10;
-        }
-      } else {
-        // island / vale
-        const falloff = Math.max(0, 1 - radial * radial * 0.85);
-        const elev = baseN * 0.98 * (0.42 + falloff * 0.82) + (detN - 0.5) * 0.14;
-        if (elev < 0.14) {
-          c = "water"; h = -3;
-        } else if (elev < 0.21) {
-          c = "water"; h = -2;
-        } else if (elev < 0.27) {
-          c = "water"; h = -1;
-        } else if (elev < 0.35) {
-          c = "sand"; h = 0;
-        } else if (elev < 0.52) {
-          c = detN > 0.58 ? "meadow" : "grass"; h = Math.round((elev - 0.35) * 8);
-        } else if (elev < 0.68) {
-          c = detN > 0.6 ? "dirt" : "grass"; h = 2 + Math.round((elev - 0.52) * 18);
-        } else {
-          c = "stone"; h = Math.min(11, 5 + Math.round((elev - 0.68) * 20));
-        }
-      }
-
-      next[`${cell.q},${cell.r}`] = { c, h: Math.max(ELEV_MIN, Math.min(ELEV_MAX, h)) };
-    }
-
+    const next = generateSeededTerrainData(map, seedStr, biome);
     pushTerrainUndo(map);
     if (maps[map.id]) maps[map.id].terrain = next;
     commitTerrain(map.id, next);
@@ -2380,80 +1831,7 @@ export function createBoardController(getContext) {
   }
 
   function getRangePreviewCells(origin, range, rangeType, hoverCell, cells, map) {
-    const safeType = ["line", "cone", "self", "wall"].includes(rangeType) ? rangeType : "circle";
-    if (safeType === "self") {
-      return cells.filter((c) => c.q === origin.q && c.r === origin.r);
-    }
-    if (safeType === "circle") {
-      return cells.filter((c) => !isCellBlocked(map, c.q, c.r) && cellDistance(origin, c, map) <= range);
-    }
-    const target = hoverCell || { q: origin.q + 1, r: origin.r };
-    const oP = cellToPlane(origin.q, origin.r, map);
-    const tP = cellToPlane(target.q, target.r, map);
-    let dx = tP.x - oP.x;
-    let dy = tP.y - oP.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 1e-4) {
-      dx = 1;
-      dy = 0;
-    } else {
-      dx /= len;
-      dy /= len;
-    }
-    if (safeType === "wall") {
-      // Linha perpendicular centrada no tile apontado, com largura `range`
-      const halfSpan = Math.max(1, range) / 2;
-      const stepPx = map.gridType === "square" ? SQUARE_SIZE : HEX_SIZE * 1.65;
-      const px = -dy;
-      const py = dx;
-      return cells.filter((c) => {
-        if (isCellBlocked(map, c.q, c.r)) return false;
-        const cP = cellToPlane(c.q, c.r, map);
-        const rx = cP.x - tP.x;
-        const ry = cP.y - tP.y;
-        const alongWall = Math.abs(rx * px + ry * py);
-        const perpWall = Math.abs(rx * dx + ry * dy);
-        return alongWall <= halfSpan * stepPx + 2 && perpWall <= stepPx * 0.6;
-      });
-    }
-    // line ou cone usando getAoeCells existente limitado a `range`
-    const farTarget = {
-      q: origin.q + Math.round((dx * range * (map.gridType === "square" ? 1 : 1))),
-      r: origin.r + Math.round((dy * range * (map.gridType === "square" ? 1 : 1)))
-    };
-    const shapeCells = getAoeCells(origin, hoverCell || farTarget, safeType, cells, map);
-    const limited = shapeCells.filter((c) => !isCellBlocked(map, c.q, c.r) && cellDistance(origin, c, map) <= range);
-    if (!limited.some((c) => c.q === origin.q && c.r === origin.r)) {
-      limited.push({ q: origin.q, r: origin.r });
-    }
-    return limited;
-  }
-
-  function getRollsArray(token) {
-    if (!token || !token.rolls || typeof token.rolls !== "object") return [];
-    return Object.entries(token.rolls)
-      .filter(([, r]) => r && r.title && r.formula)
-      .map(([id, r]) => ({ id, ...r }))
-      .sort((a, b) => String(a.title).localeCompare(String(b.title), "pt-BR"));
-  }
-
-  function formatRollCostsSummary(roll) {
-    const parts = [];
-    if (Number(roll.costPm) > 0) parts.push(`PM -${roll.costPm}`);
-    if (Number(roll.costPe) > 0) parts.push(`PE -${roll.costPe}`);
-    if (Number(roll.costDc) > 0) parts.push(`DC -${roll.costDc}`);
-    const paVal = roll.costPa !== undefined ? Math.max(0, Number(roll.costPa) || 0) : 1;
-    if (paVal > 0) parts.push(`PA -${paVal}`);
-    return parts.join(", ");
-  }
-
-  function isSheetLinkedToken(token) {
-    if (!token) return false;
-    return Boolean(
-      token.sheetId ||
-      (token.templateId && String(token.templateId).startsWith("sh_")) ||
-      (token.id && String(token.id).startsWith("sh_"))
-    );
+    return getRangePreviewCellsPure(origin, range, rangeType, hoverCell, cells, map, isCellBlocked);
   }
 
   function closeRollConfirmModal() {
@@ -2605,30 +1983,15 @@ export function createBoardController(getContext) {
   }
 
   function getActiveCombat(map = getActiveMap()) {
-    if (!map || !map.combat || map.combat.active !== true) return null;
-    const order = Array.isArray(map.combat.order) ? map.combat.order : [];
-    const round = Math.max(1, Math.round(Number(map.combat.round) || 1));
-    const turnIndex = order.length > 0
-      ? Math.max(0, Math.min(order.length - 1, Math.round(Number(map.combat.turnIndex) || 0)))
-      : 0;
-    const skipped = map.combat.skipped && typeof map.combat.skipped === "object" ? map.combat.skipped : {};
-    const pa = map.combat.pa !== undefined && Number.isFinite(Number(map.combat.pa)) ? Math.max(0, Math.round(Number(map.combat.pa))) : 3;
-    return { active: true, round, turnIndex, order, skipped, pa };
+    return getActiveCombatPure(map);
   }
 
   function isTokenUnavailableInCombat(tokenId, combat, map = getActiveMap()) {
-    const t = tokens[tokenId];
-    if (!t || !map || t.onMap === false || t.mapId !== map.id) return true;
-    if (combat && combat.skipped && combat.skipped[tokenId]) return true;
-    if (Array.isArray(t.statuses) && t.statuses.includes("down")) return true;
-    return false;
+    return isTokenUnavailableInCombatPure(tokenId, combat, map, tokens);
   }
 
   function getActiveCombatTokenId(map = getActiveMap()) {
-    const combat = getActiveCombat(map);
-    if (!combat || combat.order.length === 0) return null;
-    const id = combat.order[combat.turnIndex];
-    return tokens[id] ? id : null;
+    return getActiveCombatTokenIdPure(map, tokens);
   }
 
   function focusOnToken(token, map = getActiveMap()) {
@@ -4268,34 +3631,13 @@ export function createBoardController(getContext) {
   }
 
   function computePathDistanceMeters(path, map) {
-    if (!Array.isArray(path) || path.length < 2) return { totalMeters: 0, climbMeters: 0 };
-    const distPer = Math.max(0.01, Number(map?.distPerHex) || 1);
-    let totalMeters = 0;
-    let climbMeters = 0;
-    for (let i = 0; i < path.length - 1; i++) {
-      const hA = getCellTerrainHeight(map, path[i].q, path[i].r);
-      const hB = getCellTerrainHeight(map, path[i + 1].q, path[i + 1].r);
-      const dh = Math.abs(hB - hA);
-      totalMeters += distPer + dh;
-      climbMeters += dh;
-    }
-    return { totalMeters, climbMeters };
+    return computePathDistanceMetersPure(path, map, getCellTerrainHeight);
   }
 
   function computePaForMeters(totalMeters, map) {
-    if (totalMeters <= 0) return 0;
     const { getMyMov } = getContext();
     const baseMov = typeof getMyMov === "function" ? Math.max(0.5, Number(getMyMov()) || 4) : 4;
-    let rem = totalMeters;
-    let usedPa = 0;
-    let combo = playerMoveCombo;
-    while (rem > 0 && usedPa < 12) {
-      const cap = Math.max(0.5, combo ? baseMov * 1.5 : baseMov);
-      rem -= cap;
-      usedPa += 1;
-      combo = true;
-    }
-    return usedPa;
+    return computePaForMetersPure(totalMeters, baseMov, playerMoveCombo);
   }
 
   function computePaForPath(steps, map) {
@@ -4329,40 +3671,11 @@ export function createBoardController(getContext) {
   }
 
   function computeReachableCells(token, map, maxSteps) {
-    const out = new Set();
-    if (!token || !map || maxSteps <= 0) return out;
-    const { cellSet } = getMapCells(map);
-    const distPer = Math.max(0.01, Number(map?.distPerHex) || 1);
-    const maxDist = maxSteps * distPer;
-    const startQ = Number(token.q) || 0;
-    const startR = Number(token.r) || 0;
-    const startKey = `${startQ},${startR}`;
-    const best = new Map([[startKey, 0]]);
-    const queue = [{ q: startQ, r: startR, d: 0 }];
-
-    while (queue.length > 0) {
-      queue.sort((a, b) => a.d - b.d);
-      const cur = queue.shift();
-      const curKey = `${cur.q},${cur.r}`;
-      if (cur.d > (best.get(curKey) ?? Infinity)) continue;
-      const curH = getCellTerrainHeight(map, cur.q, cur.r);
-      for (const n of getNeighbors(cur.q, cur.r, map)) {
-        const key = `${n.q},${n.r}`;
-        if (!cellSet.has(key)) continue;
-        if (isCellBlocked(map, n.q, n.r)) continue;
-        if (isHexOccupied(map.id, n.q, n.r, token.id)) continue;
-        if (isStepBlockedByLosWall(map, cur, n)) continue;
-        const nH = getCellTerrainHeight(map, n.q, n.r);
-        const nextDist = cur.d + distPer + Math.abs(nH - curH);
-        if (nextDist > maxDist + 1e-6) continue;
-        if (nextDist < (best.get(key) ?? Infinity)) {
-          best.set(key, nextDist);
-          out.add(key);
-          queue.push({ q: n.q, r: n.r, d: nextDist });
-        }
-      }
-    }
-    return out;
+    return computeReachableCellsPure(token, map, maxSteps, {
+      isBlockedFn: isCellBlocked,
+      isOccupiedFn: isHexOccupied,
+      getHeightFn: getCellTerrainHeight
+    });
   }
 
   function spendPlayerActionPoint(map, amount = 1) {

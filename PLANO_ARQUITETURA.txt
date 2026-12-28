@@ -1,0 +1,170 @@
+PLANO DE ORGANIZAÇÃO E ARQUITETURA — MESARPG (ANOMALIA)
+Data: 27/12/2026
+
+============================================================
+1. DIAGNÓSTICO ATUAL (TAMANHO DOS ARQUIVOS)
+============================================================
+- board.js            7.192 linhas   (262,1 KB)  [CRÍTICO - monolito]
+- style.css           5.764 linhas    (96,9 KB)  [ALTO - CSS global único]
+- app.js              3.697 linhas   (120,1 KB)  [ALTO - mistura chat/perfil/sala]
+- sheets.js           2.100 linhas    (78,5 KB)  [MÉDIO - cresce com novas regras]
+- index.html          1.206 linhas    (69,8 KB)
+- database.rules.json   245 linhas    (15,0 KB)
+- preview3d.js          425 linhas    (14,8 KB)  [OK - lazy-loaded]
+- logs.js               428 linhas    (14,4 KB)  [OK]
+- whispers.js           353 linhas    (10,9 KB)  [OK]
+- dice.js                98 linhas     (2,8 KB)  [OK]
+- sfx.js                 70 linhas     (1,9 KB)  [OK]
+- config.js               9 linhas     (0,4 KB)  [OK]
+
+Observação: Para o usuário final (PC/internet), ainda é muito leve.
+O risco real é de MANUTENÇÃO e regressões silenciosas.
+
+============================================================
+2. OS 3 RISCOS REAIS AO CRESCER O PROJETO
+============================================================
+1) board.js como monolito
+   Mistura renderização Canvas, câmera orbital, terreno 2.5D, tileset/autotile,
+   Fog of War / LoS, pathfinding, iniciativa, rolls com alcance e Firebase.
+   Fica cada vez mais fácil uma edição afetar outra parte sem perceber
+   (ex.: variável de outro escopo ou clearRangePreview antes do alvo).
+
+2) Duas/três "fontes de verdade" para o mesmo dado
+   Hoje PV/PM/PE/DC existem em:
+   - sheets.js (Ficha)
+   - app.js (Perfil lateral / Jogadores)
+   - board.js (Barras de NPC)
+   Quando entrarem Equipamentos, Armaduras, Talentos, Falhas e Condições
+   automáticas, fórmulas duplicadas vão gerar dessincronia.
+
+3) Falta de contrato claro e checagem automática
+   Diferenças sutis de nome/formato (ex.: token sem .id interno, roomId vs roomKey,
+   costPa ausente na desestruturação) passam silenciosas até testar no navegador.
+
+============================================================
+3. O QUE NÃO PRECISA MUDAR AGORA
+============================================================
+- Zero-build (HTML/CSS/ES Modules puros)
+- GitHub Pages (hospedagem estática gratuita)
+- Firebase Realtime Database (excelente para grupo pequeno de RPG)
+- Não é necessário migrar para React, bundler ou backend pago.
+
+============================================================
+4. ARQUITETURA ALVO (QUANDO FIZER A REFATORAÇÃO)
+============================================================
+A) rules.js  [PRIORIDADE 1 — puro, sem DOM e sem Firebase]
+   Concentrar TODAS as regras do sistema Anomalia:
+   - Atributos básicos e modificadores de Tamanho (-3 a 10+)
+   - Regra de clamping de físicos <= 0 (exceto Reação)
+   - Atributos derivados (PV, PM, PE, RM, GM, RE, PR, MO, DN, RD, DC)
+   - XP / Nível / NV.UP (10 + (N-1)^2 * 10)
+   - Pontos de Criação (PC) e Pontos de Perícia (PP)
+   - Carga (5x FOR) e faixas de penalidade
+   - Condições (estágios e penalidades)
+   - Futuramente: Equipamentos, Armas, Armaduras, Talentos, Falhas, Técnicas
+
+B) Ficha como FONTE ÚNICA da verdade
+   - Todos os dados do personagem/NPC/inimigo vivem na Ficha (rooms/$room/sheets).
+   - O Perfil lateral ("Jogadores") e os Tokens no tabuleiro apenas espelham
+     e disparam alterações pontuais (ex.: dano atual, gasto de PM/PE/PA).
+   - Fichas Main espelham o perfil do jogador (PV, PM, PE, DC, corpo anatômico).
+   - Fichas Sub (ex.: pets/companheiros) não alteram o perfil do jogador.
+
+C) Dividir board.js em módulos menores
+   - board-terrain.js   (terreno 2.5D, cores, tileset RPG Maker, autotile A2, gerador seed)
+   - board-fog.js       (Fog of War em pixels, raycast, paredes LoS)
+   - board-path.js      (pathfinding ponderado com altura, waypoints, animação)
+   - board-combat.js    (Iniciativa, turnos, 3 PA, menu de ação)
+   - board-rolls.js     (rolls do token, submenu, mira com alcance/setas, costPa)
+   - board.js           (orquestração leve, loop de render e eventos)
+
+D) Dividir sheets.js conforme crescer
+   - sheets-schema.js   (defaults, normalização, estruturas de dados)
+   - sheets-ui.js       (renderização e edição do painel)
+   - sheets.js          (sync Firebase, pastas, visibilidade, Main/Sub)
+
+E) Dividir style.css por área
+   - base.css           (variáveis, tema, botões, modais)
+   - chat.css           (chat, mensagens, DM, barra de ferramentas)
+   - board.css          (tabuleiro, controles, iniciativa, terreno, tileset)
+   - sheets.css         (aba Ficha, banco de fichas, grid 4 colunas)
+
+F) Padronizações simples para evitar bugs
+   - Sempre passar objetos com { id, ...data } nas funções de token/ficha.
+   - Sempre validar JSON de database.rules.json antes de publicar.
+   - Sempre checar sintaxe JS (instalar Node.js para rodar "node --check" se possível).
+   - Manter sincronia d:\RpgOnline -> d:\RpgOnline\animamochi (nunca sobrescrever CNAME).
+   - Sempre incrementar ?v=... em index.html e app.js ao editar JS/CSS.
+
+============================================================
+5. ROTEIRO INCREMENTAL RECOMENDADO
+============================================================
+Passo 1: Terminar a estrutura principal da Ficha (o que faltar de regras).
+Passo 2: Extrair rules.js (sem alterar o visual — apenas mover cálculos).
+Passo 3: Separar style.css em 4 arquivos (zero risco lógico).
+Passo 4: Separar board.js um módulo por vez (terreno -> fog -> path -> combate -> rolls),
+         testando cada etapa no navegador antes de seguir.
+Passo 5: Consolidar a Ficha como fonte única para perfil, tokens e combate.
+
+============================================================
+6. REGRA DE OTIMIZAÇÃO — TALENTOS SOBRENATURAIS NO TABULEIRO
+============================================================
+Módulos já separados da Ficha (base pronta):
+- equipment-data.js / equipment.js       (catálogo, Carga, RD, Ȼ, Roll de arma)
+- talents-data.js / talents.js           (Talentos Naturais, Habilidades, 107 Falhas)
+- supernatural-data.js / supernatural.js (56 Talentos Sobrenaturais, 74 Opções Univ.)
+- vfx.js                                 (15 efeitos visuais em Canvas 2D)
+
+Diretriz de performance e manutenção para o tabuleiro (regra 80/20):
+- NÃO criar 56 scripts isolados ou loops contínuos por talento.
+- Toda lógica só executa em 2 momentos: (1) ao ATIVAR um poder e (2) na VIRADA de turno.
+- Criar módulo dedicado (ex.: supernatural-board.js) que conversa com board.js apenas
+  por callbacks, sem inflar ainda mais o monolito.
+- Tráfego de rede mínimo: enviar apenas 1 evento JSON pontual no Firebase (como lastVfx
+  e activeRollAoes já fazem hoje).
+
+Agrupar os talentos automáticos/visuais em 5 BLOCOS REUTILIZÁVEIS:
+1) Alcance & Forma (reaproveitar board.js)
+   - Concentrado, Disperso, Área, Aura + distância calculada pela ESS da Ficha.
+2) Ativação & Custo
+   - Liberação Menor (0 PM) / Liberação Maior (5 PM), PA, Teste DT (10 + Nível) vs GM.
+3) Efeito Numérico Direto
+   - Dano, cura, alteração de recursos (PV/PM/PE/DC) e buffs/debuffs com contador
+     de rodadas no token.
+4) Efeito Espacial no Mapa
+   - AoE temporário (reaproveitar activeRollAoes), empurrão/puxão, teleporte,
+     barreira/parede temporária.
+5) Narrativo / Semi-automático (fallback para poderes subjetivos)
+   - Poderes como Adivinhação, Ilusão, Clarividência e Criação apenas disparam
+     alcance + custo + VFX + rolagem/resumo no chat para o GM resolver.
+
+Meta: automatizar tudo que for visual e mecânico de forma genérica e barata,
+mantendo o site leve e fácil de evoluir sem quebrar regras.
+
+
+============================================================
+7. STATUS DA IMPLEMENTAÇÃO (28/12/2026 — ?v=20261228q)
+============================================================
+[CONCLUÍDO] Regras puras & Schema da Ficha:
+- rules.js           (regras puras Anomalia: Atributos, Tamanho, Derivados, PV/PM/PE/DC,
+                      XP/Nível, PC/PP, Carga, Condições — zero DOM e zero Firebase)
+- sheets-schema.js   (defaults de ficha/pastas e normalizeSheetItem)
+- sheets.js          (reduzido em ~490 linhas + expõe getSheetById / getSheetStatsById / getAllSheets)
+
+[CONCLUÍDO] CSS modularizado em 4 arquivos (carregados em cascata no index.html):
+- base.css           (variáveis, reset, botões, inputs, gate)
+- chat.css           (chat, mensagens, whispers, handouts, perfis, salas)
+- board.css          (tabuleiro, tokens, combate, AoE, Fog of War, modal anatômico)
+- sheets.css         (Ficha, Equipamentos, Talentos, Sobrenaturais, Skill Tree)
+
+[CONCLUÍDO] board.js modularizado + ganhos de performance:
+- board-grid.js      (geometria Hex/Square, AoE + cache LRU em getMapCells/getMapBounds)
+- board-terrain.js   (tileset RPG Maker, Autotile A2, gerador procedural com seed)
+- board-fog.js       (raycast de visibilidade, polígono FoW, paredes LoS)
+- board-path.js      (pathfinding ponderado + min-heap Dijkstra para alcance de movimento)
+- board-rolls.js     (alcance circle/line/cone/self/wall, custos e helpers de rolls)
+- board-combat.js    (helpers puros de Iniciativa, PA e AoEs temporários)
+
+[PRÓXIMO PASSO]
+- Automatização de combate nos tokens e criação de supernatural-board.js
+  consumindo rules.js + sheets.getSheetById() + board-combat.js / board-rolls.js.

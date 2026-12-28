@@ -10,8 +10,8 @@ import {
   computeSupernaturalTotals,
   formatEssRange,
   formatEssDuration
-} from "./supernatural-data.js?v=20261228p";
-import { renderSupernaturalTree } from "./supernatural-tree.js?v=20261228p";
+} from "./supernatural-data.js?v=20261228q";
+import { renderSupernaturalTree } from "./supernatural-tree.js?v=20261228q";
 
 function sUid(prefix = "sup") {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;

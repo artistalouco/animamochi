@@ -7,468 +7,56 @@ import {
   update,
   remove
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261227bg";
-import { createTalentsController } from "./talents.js?v=20261227bg";
-import { computeTalentBonuses } from "./talents-data.js?v=20261227bg";
-import { createSupernaturalController } from "./supernatural.js?v=20261228p";
-import { computeSupernaturalTotals } from "./supernatural-data.js?v=20261228p";
-import { exportSheetJson, exportFolderJson, parseImportJsonText } from "./sheet-io.js?v=20261228c";
-import { createSheetGeneratorModal } from "./sheet-generator.js?v=20261228c";
-import { createPixelIcon } from "./attr-icons.js?v=20261228k";
-import { SKILLS_GUIDE } from "./skills-data.js?v=20261228l";
-import { createSkillIllustrationSvg } from "./skill-svgs.js?v=20261228l";
-
-const DEFAULT_FOLDERS = [
-  { id: "players", name: "Jogadores", parentId: "", order: 0 },
-  { id: "npcs", name: "NPCs", parentId: "", order: 1 },
-  { id: "enemies", name: "Inimigos", parentId: "", order: 2 }
-];
-const DEFAULT_FOLDER_IDS = new Set(DEFAULT_FOLDERS.map((f) => f.id));
-
-const SHEET_TYPES = {
-  player: { label: "PJ", name: "Jogador" },
-  npc: { label: "NPC", name: "NPC" },
-  enemy: { label: "INI", name: "Inimigo" }
-};
-
-const BASE_ATTR_DEFS = [
-  {
-    key: "for",
-    abbr: "FOR",
-    name: "Força",
-    desc: "Capacidade de gerar energia através dos músculos. Define quanto dano ataques corpo-a-corpo causam e auxilia tarefas físicas. Força 0 impede qualquer ação física."
-  },
-  {
-    key: "agi",
-    abbr: "AGI",
-    name: "Agilidade",
-    desc: "Controle sobre o próprio corpo, coordenação motora, destreza e velocidade de resposta. Usada em ataques para medir acerto e tarefas de precisão. Agilidade 0 impede ações que exijam controle muscular."
-  },
-  {
-    key: "res",
-    abbr: "RES",
-    name: "Resistência",
-    desc: "Resistência estrutural do corpo e capacidade de manter o organismo funcionando. Define PV e resistência a venenos/doenças. Resistência 0 significa morte."
-  },
-  {
-    key: "int",
-    abbr: "INT",
-    name: "Inteligência",
-    desc: "Faculdades cognitivas e lógicas, memória e velocidade de raciocínio. Int 0 não é sentiente; Int 1 ou menos não é sapiente."
-  },
-  {
-    key: "car",
-    abbr: "CAR",
-    name: "Carisma",
-    desc: "Estabilidade emocional, empatia e compreensão de sentimentos. Essencial em interações sociais/políticas. Carisma 0 impede compreender ou exibir emoções reais."
-  },
-  {
-    key: "ess",
-    abbr: "ESS",
-    name: "Essência",
-    desc: "Potencial mágico geral (espírito, alma ou poder místico inato). Essência 0 não é considerada uma entidade viva (é um objeto)."
-  },
-  {
-    key: "sin",
-    abbr: "SIN",
-    name: "Sintonia",
-    desc: "Ligação entre corpo, mente e Essência para manipular efeitos anômalos e magias. Sintonia 0 impede consumir PM e manifestar fenômenos anômalos."
-  }
-];
-
-const VITAL_ATTR_DEFS = [
-  {
-    key: "pv",
-    abbr: "PV",
-    name: "Pontos de Vida",
-    formulaLabel: "10+Res×3",
-    desc: "Integridade física e capacidade de permanecer ativo apesar de ferimentos. Nível 1: 10 + (Resistência × 3).",
-    calc: (t) => 10 + t.res * 3,
-    stages: {
-      4: { name: "Saudável", pen: 0 },
-      3: { name: "Ferido", pen: -1 },
-      2: { name: "Grave", pen: -2 },
-      1: { name: "Crítico", pen: -4 },
-      0: { name: "Inconsciente", pen: -4 }
-    }
-  },
-  {
-    key: "pm",
-    abbr: "PM",
-    name: "Pontos de Magia",
-    formulaLabel: "10+Ess×3",
-    desc: "Energia mística (qi, aura, mana) para gerar fenômenos sobrenaturais. Nível 1: 10 + (Essência × 3).",
-    calc: (t) => 10 + t.ess * 3,
-    stages: {
-      4: { name: "Pleno", pen: 0 },
-      3: { name: "Cansado", pen: -1 },
-      2: { name: "Exausto", pen: -2 },
-      1: { name: "Drenado", pen: -4 },
-      0: { name: "Esgotado", pen: -4 }
-    }
-  },
-  {
-    key: "pe",
-    abbr: "PE",
-    name: "Pontos de Estabilidade",
-    formulaLabel: "10+Car×3",
-    desc: "Consistência mental e força de vontade. Nível 1: 10 + (Carisma × 3).",
-    calc: (t) => 10 + t.car * 3,
-    stages: {
-      4: { name: "Estável", pen: 0 },
-      3: { name: "Abalado", pen: -1 },
-      2: { name: "Instável", pen: -2 },
-      1: { name: "Perturbado", pen: -4 },
-      0: { name: "Quebrado", pen: -4 }
-    }
-  }
-];
-
-const DC_ATTR_DEF = {
-  key: "dc",
-  abbr: "DC",
-  name: "Dados de Combate",
-  formulaLabel: "Per+Nv",
-  desc: "Total da perícia de combate marcada (tique em Combate) + Nível do personagem.",
-  calc: (_t, lvl) => lvl
-};
-
-const DERIVED_ATTR_DEFS = [
-  {
-    key: "rm",
-    abbr: "RM",
-    name: "Resistência Mental",
-    formulaLabel: "(Int+Car)/2",
-    desc: "Capacidade de ignorar ameaças à estabilidade mental e emocional. Fórmula: (Inteligência + Carisma) / 2.",
-    calc: (t) => Math.floor((t.int + t.car) / 2)
-  },
-  {
-    key: "gm",
-    abbr: "GM",
-    name: "Guarda Mágica",
-    formulaLabel: "10+Nv+Ess",
-    desc: "Resistência inata a efeitos sobrenaturais. Fórmula: 10 + Nível + Essência (objetos sem Essência: 10 + Nível).",
-    calc: (t, lvl) => 10 + lvl + Math.max(0, t.ess)
-  },
-  {
-    key: "re",
-    abbr: "RE",
-    name: "Reação",
-    formulaLabel: "(Int+Agi)/2",
-    desc: "Velocidade de reação física e cognitiva. Fórmula: (Inteligência + Agilidade) / 2.",
-    calc: (t) => Math.floor((t.int + t.agi) / 2)
-  },
-  {
-    key: "pr",
-    abbr: "PR",
-    name: "Presença",
-    formulaLabel: "(Car+Sin)/2",
-    desc: "Capacidade passiva de causar impressão e se fazer notar. Fórmula: (Carisma + Sintonia) / 2.",
-    calc: (t) => Math.floor((t.car + t.sin) / 2)
-  },
-  {
-    key: "mo",
-    abbr: "MO",
-    name: "Movimento",
-    formulaLabel: "(For+Agi)/2",
-    desc: "Distância de deslocamento em uma única ação. Fórmula: (Força + Agilidade) / 2.",
-    calc: (t) => Math.floor((t.for + t.agi) / 2)
-  },
-  {
-    key: "dn",
-    abbr: "DN",
-    name: "Dano Natural",
-    formulaLabel: "For",
-    desc: "Dano básico causado em ataques armados ou desarmados. Igual ao bônus de Força.",
-    calc: (t) => t.for
-  },
-  {
-    key: "rd",
-    abbr: "RD",
-    name: "Redução de Dano",
-    formulaLabel: "Res",
-    desc: "Resistência natural do corpo a trauma físico. Igual ao bônus de Resistência.",
-    calc: (t) => t.res
-  }
-];
-
-const ALL_DERIVED_KEYS = [
-  ...VITAL_ATTR_DEFS.map((d) => d.key),
-  ...DERIVED_ATTR_DEFS.map((d) => d.key),
-  DC_ATTR_DEF.key
-];
-
-function toInt(val, fallback = 0) {
-  const n = Math.trunc(Number(val));
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function xpForNextLevel(level) {
-  const n = Math.max(1, toInt(level, 1));
-  return 10 + (n - 1) * (n - 1) * 10;
-}
-
-function levelBonusLabel(level) {
-  const n = Math.max(1, toInt(level, 1));
-  if (n <= 1) return "—";
-  return n % 2 === 0 ? "+1 Atributo" : "+6 PP";
-}
-
-function defaultAttrs() {
-  const out = {};
-  for (const def of BASE_ATTR_DEFS) {
-    out[def.key] = { base: 3, mod1: 0, mod2: 0 };
-  }
-  return out;
-}
-
-function defaultDerivedMods() {
-  const out = {};
-  for (const key of ALL_DERIVED_KEYS) {
-    out[key] = 0;
-  }
-  return out;
-}
-
-const PSYCH_GROUPS = [
-  {
-    title: "Ativos",
-    items: [
-      { key: "imp", abbr: "IMP", name: "Imponência", desc: "Capacidade geral de se demonstrar poderoso e assustador." },
-      { key: "sag", abbr: "SAG", name: "Sagacidade", desc: "Quão hábil o personagem é em perceber a personalidade e características de outras pessoas." },
-      { key: "cha", abbr: "CHA", name: "Charme", desc: "Habilidade de atrair e seduzir outras pessoas." }
-    ]
-  },
-  {
-    title: "Passivos",
-    items: [
-      { key: "cor", abbr: "COR", name: "Coragem", desc: "Estabilidade diante de ameaças e agressões; resistência a medo e coerção." },
-      { key: "cal", abbr: "CAL", name: "Calma", desc: "Controle diante de provocações e ofensas." },
-      { key: "est", abbr: "EST", name: "Estima", desc: "Autoimagem e resistência a investidas românticas, sedução e manipulação." }
-    ]
-  }
-];
-
-const ALL_PSYCH_KEYS = PSYCH_GROUPS.flatMap((g) => g.items.map((i) => i.key));
-
-const SKILL_GROUPS = [
-  {
-    cat: "Combate",
-    isCombat: true,
-    items: [
-      { key: "armas_fogo", name: "Armas de Fogo" },
-      { key: "arquearia", name: "Arquearia" },
-      { key: "desarmado", name: "Desarmado" },
-      { key: "armas_brancas", name: "Armas Brancas" }
-    ]
-  },
-  {
-    cat: "Físico & Ação",
-    items: [
-      { key: "atletismo", name: "Atletismo" },
-      { key: "infiltracao", name: "Infiltração" },
-      { key: "veiculos", name: "Veículos" }
-    ]
-  },
-  {
-    cat: "Conhecimento",
-    items: [
-      { key: "biologicas", name: "Biológicas" },
-      { key: "exatas", name: "Exatas" },
-      { key: "humanas", name: "Humanas" },
-      { key: "engenharia", name: "Engenharia" },
-      { key: "informatica", name: "Informática" },
-      { key: "investigacao", name: "Investigação" },
-      { key: "medicina", name: "Medicina" }
-    ]
-  },
-  {
-    cat: "Místico",
-    items: [
-      { key: "ocultismo", name: "Ocultismo" },
-      { key: "magia", name: "Magia" }
-    ]
-  },
-  {
-    cat: "Social & Profissão",
-    items: [
-      { key: "artes_perf", name: "Artes Performáticas" },
-      { key: "politica", name: "Política" },
-      { key: "subterfugio", name: "Subterfúgio" },
-      { key: "profissao", name: "Profissão", hasSub: true }
-    ]
-  }
-];
-
-const ALL_SKILL_KEYS = SKILL_GROUPS.flatMap((g) => g.items.map((i) => i.key));
-
-function defaultPsychAttrs() {
-  const out = {};
-  for (const k of ALL_PSYCH_KEYS) out[k] = 0;
-  return out;
-}
-
-function defaultSkills() {
-  const out = {};
-  for (const k of ALL_SKILL_KEYS) out[k] = { base: 0, mod: 0 };
-  return out;
-}
-
-function defaultCustomSkills() {
-  return [
-    { name: "", base: 0, mod: 0 },
-    { name: "", base: 0, mod: 0 }
-  ];
-}
-
-const STATUS_COND_DEFS = [
-  { key: "atordoamento", name: "Atordoamento" },
-  { key: "cegueira", name: "Cegueira" },
-  { key: "dispersao", name: "Dispersão" },
-  { key: "distorcao", name: "Distorção" },
-  { key: "enjoo", name: "Enjôo" },
-  { key: "exaustao", name: "Exaustão" },
-  { key: "furia", name: "Fúria" },
-  { key: "invisibilidade", name: "Invisibilidade" },
-  { key: "lentidao", name: "Lentidão" },
-  { key: "medo", name: "Medo" },
-  { key: "mudez", name: "Mudez" },
-  { key: "nervosismo", name: "Nervosismo" },
-  { key: "paralisia", name: "Paralisia" },
-  { key: "queda", name: "Queda" },
-  { key: "sangramento", name: "Sangramento" },
-  { key: "sonolencia", name: "Sonolência" },
-  { key: "sufocamento", name: "Sufocamento" },
-  { key: "surdez", name: "Surdez" }
-];
-
-function defaultStatusConditions() {
-  const out = {};
-  for (const c of STATUS_COND_DEFS) out[c.key] = 0;
-  return out;
-}
-
-function defaultControl() {
-  return {
-    pcBase: 10,
-    pcSize: 0,
-    pcTalNat: 0,
-    pcTalSob: 0,
-    pcFalhas: 0,
-    ppExtra: 0,
-    ppHab: 0,
-    ppHabSob: 0,
-    ppTec: 0,
-    limFalha: 0,
-    imunPvBaixo: false
-  };
-}
-
-function defaultLevelRolls() {
-  const out = {};
-  for (let lv = 2; lv <= 12; lv++) {
-    out[lv] = { pv: 0, pm: 0, pe: 0 };
-  }
-  return out;
-}
-
-function getLevelRollSum(item, key, lvl) {
-  let sum = 0;
-  for (let lv = 2; lv <= lvl; lv++) {
-    sum += Math.max(0, toInt(item?.levelRolls?.[lv]?.[key], 0));
-  }
-  return sum;
-}
-
-function defaultConditions() {
-  return { pv: 4, pm: 4, pe: 4 };
-}
-
-function calcConditionStage(cur, max) {
-  const m = Number(max) || 0;
-  if (m <= 0) return 4;
-  const c = Math.max(0, Number(cur) || 0);
-  if (c <= 0) return 0;
-  const pct = c / m;
-  if (pct > 0.75) return 4;
-  if (pct > 0.5) return 3;
-  if (pct > 0.25) return 2;
-  return 1;
-}
-
-function getAttrRow(item, key) {
-  const raw = item?.attrs?.[key];
-  return {
-    base: raw && raw.base !== undefined ? toInt(raw.base, 3) : 3,
-    mod1: raw && raw.mod1 !== undefined ? toInt(raw.mod1, 0) : 0,
-    mod2: raw && raw.mod2 !== undefined ? toInt(raw.mod2, 0) : 0
-  };
-}
-
-function getSizeMods(sizeRaw) {
-  const sz = toInt(sizeRaw, 0);
-  const defesa = sz <= 0 ? 10 + Math.abs(sz) * 5 : 10 - sz;
-  let rangeLabel = "1,4–2m";
-  if (sz > 0) {
-    rangeLabel = `${sz + 1}–${sz + 2}m`;
-  } else if (sz < 0) {
-    const hi = 1.4 / Math.pow(2, Math.abs(sz) - 1);
-    const lo = hi / 2;
-    const fmt = (n) => (n >= 0.1 ? n.toFixed(2).replace(/\.?0+$/, "").replace(".", ",") : n.toFixed(3).replace(".", ","));
-    rangeLabel = `${fmt(lo)}–${fmt(hi)}m`;
-  }
-  return {
-    sz,
-    for: sz * 2,
-    agi: -sz,
-    res: sz,
-    defesa,
-    pcCost: sz * 6,
-    rangeLabel
-  };
-}
-
-function getBaseTotals(item) {
-  const sm = getSizeMods(item?.size);
-  const tb = computeTalentBonuses(item?.talents);
-  const totals = {};
-  for (const def of BASE_ATTR_DEFS) {
-    const r = getAttrRow(item, def.key);
-    const szMod = def.key === "for" ? sm.for : def.key === "agi" ? sm.agi : def.key === "res" ? sm.res : 0;
-    totals[def.key] = r.base + r.mod1 + r.mod2 + szMod + (tb[def.key] || 0);
-  }
-  return totals;
-}
-
-function getClampedTotalsForDerived(rawTotals) {
-  return {
-    ...rawTotals,
-    for: Math.max(0, rawTotals.for),
-    agi: Math.max(0, rawTotals.agi),
-    res: Math.max(0, rawTotals.res)
-  };
-}
-
-function computeSheetStats(item) {
-  const lvl = Math.max(1, toInt(item?.level, 1));
-  const rawTotals = getBaseTotals(item);
-  const effTotals = getClampedTotalsForDerived(rawTotals);
-  const tb = computeTalentBonuses(item?.talents);
-  const pvMax = 10 + effTotals.res * 3 + (lvl > 1 ? (lvl - 1) * effTotals.res + getLevelRollSum(item, "pv", lvl) : 0) + toInt(item?.derivedMods?.pv, 0) + tb.pv;
-  const pmMax = 10 + effTotals.ess * 3 + (lvl > 1 ? (lvl - 1) * effTotals.ess + getLevelRollSum(item, "pm", lvl) : 0) + toInt(item?.derivedMods?.pm, 0) + tb.pm;
-  const peMax = 10 + effTotals.car * 3 + (lvl > 1 ? (lvl - 1) * effTotals.car + getLevelRollSum(item, "pe", lvl) : 0) + toInt(item?.derivedMods?.pe, 0) + tb.pe;
-  const dcKey = item?.dcSkillKey || "";
-  const combatSk = dcKey && item?.skills?.[dcKey] ? toInt(item.skills[dcKey].base, 0) + toInt(item.skills[dcKey].mod, 0) : 0;
-  const dcMax = lvl + combatSk;
-  const mo = Math.floor((effTotals.for + effTotals.agi) / 2) + toInt(item?.derivedMods?.mo, 0) + tb.mo;
-  return {
-    pvMax: Math.max(0, pvMax),
-    pmMax: Math.max(0, pmMax),
-    peMax: Math.max(0, peMax),
-    dcMax: Math.max(0, dcMax),
-    mo: Math.max(0, mo)
-  };
-}
+import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261228q";
+import { createTalentsController } from "./talents.js?v=20261228q";
+import { computeTalentBonuses } from "./talents-data.js?v=20261228q";
+import { createSupernaturalController } from "./supernatural.js?v=20261228q";
+import { computeSupernaturalTotals } from "./supernatural-data.js?v=20261228q";
+import { exportSheetJson, exportFolderJson, parseImportJsonText } from "./sheet-io.js?v=20261228q";
+import { createSheetGeneratorModal } from "./sheet-generator.js?v=20261228q";
+import { createPixelIcon } from "./attr-icons.js?v=20261228q";
+import { SKILLS_GUIDE } from "./skills-data.js?v=20261228q";
+import { createSkillIllustrationSvg } from "./skill-svgs.js?v=20261228q";
+import {
+  BASE_ATTR_DEFS,
+  VITAL_ATTR_DEFS,
+  DC_ATTR_DEF,
+  DERIVED_ATTR_DEFS,
+  ALL_DERIVED_KEYS,
+  PSYCH_GROUPS,
+  ALL_PSYCH_KEYS,
+  SKILL_GROUPS,
+  ALL_SKILL_KEYS,
+  STATUS_COND_DEFS,
+  HEALTH_PART_DEFS,
+  toInt,
+  xpForNextLevel,
+  levelBonusLabel,
+  getLevelRollSum,
+  calcConditionStage,
+  getAttrRow,
+  getSizeMods,
+  getBaseTotals,
+  getClampedTotalsForDerived,
+  computeSheetStats,
+  computeControlCalc,
+  computeCargoState,
+  getNormalizedSkillTotals
+} from "./rules.js?v=20261228q";
+import {
+  DEFAULT_FOLDERS,
+  DEFAULT_FOLDER_IDS,
+  SHEET_TYPES,
+  defaultAttrs,
+  defaultDerivedMods,
+  defaultPsychAttrs,
+  defaultSkills,
+  defaultCustomSkills,
+  defaultStatusConditions,
+  defaultControl,
+  defaultLevelRolls,
+  defaultConditions
+} from "./sheets-schema.js?v=20261228q";
 
 function uid(prefix = "sh") {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -577,14 +165,6 @@ export function createSheetsController(getContext) {
   const shDmgHeavyEl = document.getElementById("sh-dmg-heavy");
   const shDmgExtremeEl = document.getElementById("sh-dmg-extreme");
   const healthPartRefs = new Map();
-  const HEALTH_PART_DEFS = [
-    { key: "head", label: "Cabeça" },
-    { key: "body", label: "Tronco" },
-    { key: "armLeft", label: "Braço Esq." },
-    { key: "armRight", label: "Braço Dir." },
-    { key: "legLeft", label: "Perna Esq." },
-    { key: "legRight", label: "Perna Dir." }
-  ];
   let activeSheetSubtab = "general";
   let editingSheetRollId = null;
 
@@ -630,48 +210,7 @@ export function createSheetsController(getContext) {
   });
 
   function getControlCalc(item, totals, lvl) {
-    const ctrl = { ...defaultControl(), ...(item?.control || {}) };
-    const tb = computeTalentBonuses(item?.talents);
-    const sb = computeSupernaturalTotals(item?.supernatural);
-    const pcBase = Math.max(0, toInt(ctrl.pcBase, 10));
-    const pcFromLvl = Math.max(0, (lvl - 1) * 3);
-    const pcTotal = pcBase + pcFromLvl;
-    let pcAttrs = 0;
-    for (const def of BASE_ATTR_DEFS) {
-      pcAttrs += (getAttrRow(item, def.key).base - 3) * 3;
-    }
-    const pcSizeCost = getSizeMods(item?.size).pcCost;
-    const pcTalNatTotal = tb.talPcCost;
-    const pcTalSobTotal = sb.pcTotal;
-    const pcFalhasTotal = tb.flawsPcGain;
-    const pcRest = pcTotal - pcAttrs - pcSizeCost - pcTalNatTotal - pcTalSobTotal + pcFalhasTotal;
-
-    const intVal = totals.int;
-    let ppFromLevels = 0;
-    for (let lv = 2; lv <= lvl; lv++) {
-      ppFromLevels += 6 + intVal + (lv % 2 === 1 ? 6 : 0);
-    }
-    const xp = Math.max(0, toInt(item?.xp, 0));
-    const ppFromXp = Math.floor(xp / 10);
-    const ppTotal = ppFromLevels + ppFromXp + toInt(ctrl.ppExtra, 0) + tb.pp;
-    let skillRanks = 0;
-    for (const k of ALL_SKILL_KEYS) {
-      skillRanks += Math.max(0, toInt(item?.skills?.[k]?.base, 0));
-    }
-    if (Array.isArray(item?.customSkills)) {
-      for (const cs of item.customSkills) skillRanks += Math.max(0, toInt(cs?.base, 0));
-    }
-    const ppSkills = skillRanks * 3;
-    const ppHabTotal = tb.talPpCost;
-    const ppHabSobTotal = sb.ppTotal;
-    const ppTecTotal = 0;
-    const ppRest = ppTotal - ppSkills - ppHabTotal - ppHabSobTotal - ppTecTotal;
-    return {
-      ctrl, tb, sb, pcTotal, pcFromLvl, pcAttrs, pcSizeCost, pcTalNatTotal, pcTalSobTotal, pcFalhasTotal, pcRest,
-      ppTotal: ppFromLevels + ppFromXp + toInt(ctrl.ppExtra, 0),
-      ppTotalWithTal: ppTotal,
-      ppHabTotal, ppHabSobTotal, ppTecTotal, skillRanks, ppSkills, ppRest, intVal
-    };
+    return computeControlCalc(item, totals, lvl, defaultControl());
   }
 
   function pushSupernaturalContext(sheetId, item) {
@@ -688,24 +227,6 @@ export function createSheetsController(getContext) {
       pcRestBase: cc.pcRest + cc.sb.pcTotal,
       ppRestBase: cc.ppRest + cc.sb.ppTotal
     });
-  }
-
-  function getNormalizedSkillTotals(item) {
-    const out = {};
-    const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-    for (const grp of SKILL_GROUPS) {
-      for (const sk of grp.items) {
-        const row = item?.skills?.[sk.key] || { base: 0, mod: 0 };
-        out[norm(sk.name)] = toInt(row.base, 0) + toInt(row.mod, 0);
-      }
-    }
-    if (Array.isArray(item?.customSkills)) {
-      for (const cs of item.customSkills) {
-        if (!cs?.name) continue;
-        out[norm(cs.name)] = toInt(cs.base, 0) + toInt(cs.mod, 0);
-      }
-    }
-    return out;
   }
 
   function pushTalentsContext(sheetId, item) {
@@ -1938,21 +1459,9 @@ export function createSheetsController(getContext) {
     const eqSum = item?.equipment
       ? computeEquipmentSummary(item.equipment, toInt(item?.size, 0), Math.max(1, toInt(item?.level, 1)))
       : null;
-    const tb = computeTalentBonuses(item?.talents);
-    const str = Math.max(0, totals.for + (eqSum ? eqSum.strBonusCargo : 0) + tb.cargoStr);
-    const cap = str * 5;
-    const mod = Number(item?.cargo?.mod) || 0;
-    const armas = eqSum ? eqSum.armas : (Number(item?.cargo?.armas) || 0);
-    const defesas = eqSum ? eqSum.defesas : (Number(item?.cargo?.defesas) || 0);
-    const outros = eqSum ? eqSum.outros : (Number(item?.cargo?.outros) || 0);
-    const atual = Math.round((mod + armas + defesas + outros) * 100) / 100;
+    const { str, cap, armas, defesas, atual, pen } = computeCargoState(item, totals, eqSum);
     if (eqSum && cargoOutrosInputEl && document.activeElement !== cargoOutrosInputEl) {
       cargoOutrosInputEl.value = String(eqSum.outros);
-    }
-
-    let pen = 0;
-    if (atual > cap) {
-      pen = str > 0 ? Math.floor((atual - cap - 1) / str) + 1 : 99;
     }
 
     if (cargoAtualEl) {
@@ -3041,6 +2550,17 @@ export function createSheetsController(getContext) {
       if (exportSheetBtn) exportSheetBtn.hidden = !isGm;
       renderTree();
       renderEditor();
+    },
+    getSheetById(id) {
+      return id && items[id] ? { id, ...items[id] } : null;
+    },
+    getSheetStatsById(id) {
+      return id && items[id] ? computeSheetStats(items[id]) : null;
+    },
+    getAllSheets() {
+      return Object.entries(items)
+        .filter(([, v]) => Boolean(v))
+        .map(([id, v]) => ({ id, ...v }));
     },
     syncVitalsToSheet,
     syncVitalsForOwner
