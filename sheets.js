@@ -7,9 +7,11 @@ import {
   update,
   remove
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261227bd";
-import { createTalentsController } from "./talents.js?v=20261227bd";
-import { computeTalentBonuses } from "./talents-data.js?v=20261227bd";
+import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261227bg";
+import { createTalentsController } from "./talents.js?v=20261227bg";
+import { computeTalentBonuses } from "./talents-data.js?v=20261227bg";
+import { createSupernaturalController } from "./supernatural.js?v=20261227bn";
+import { computeSupernaturalTotals } from "./supernatural-data.js?v=20261227bn";
 
 const DEFAULT_FOLDERS = [
   { id: "players", name: "Jogadores", parentId: "", order: 0 },
@@ -544,11 +546,33 @@ export function createSheetsController(getContext) {
   const subtabGeneralBtn = document.getElementById("sheet-subtab-general");
   const subtabEquipBtn = document.getElementById("sheet-subtab-equip");
   const subtabTalentsBtn = document.getElementById("sheet-subtab-talents");
+  const subtabSupBtn = document.getElementById("sheet-subtab-sup");
   const generalPanelEl = document.getElementById("sheet-general-panel");
   const equipPanelEl = document.getElementById("sheet-equip-panel");
   const talentsPanelEl = document.getElementById("sheet-talents-panel");
+  const supPanelEl = document.getElementById("sheet-sup-panel");
   let activeSheetSubtab = "general";
   let editingSheetRollId = null;
+
+  const supCtrl = createSupernaturalController({
+    containerEl: supPanelEl,
+    onSave: (sheetId, nextSup) => {
+      const it = sheetId ? items[sheetId] : null;
+      if (!it || !canEditSheet(it)) return;
+      it.supernatural = nextSup;
+      const { db } = getContext();
+      if (db) {
+        update(ref(db, getRoomPath(`items/${sheetId}`)), {
+          supernatural: nextSup,
+          updatedAt: Date.now()
+        }).catch(() => {});
+      }
+      if (selectedId === sheetId) {
+        recalcAllDisplayedTotals(it);
+        pushSupernaturalContext(sheetId, it);
+      }
+    }
+  });
 
   const talentsCtrl = createTalentsController({
     containerEl: talentsPanelEl,
@@ -574,6 +598,7 @@ export function createSheetsController(getContext) {
   function getControlCalc(item, totals, lvl) {
     const ctrl = { ...defaultControl(), ...(item?.control || {}) };
     const tb = computeTalentBonuses(item?.talents);
+    const sb = computeSupernaturalTotals(item?.supernatural);
     const pcBase = Math.max(0, toInt(ctrl.pcBase, 10));
     const pcFromLvl = Math.max(0, (lvl - 1) * 3);
     const pcTotal = pcBase + pcFromLvl;
@@ -582,9 +607,10 @@ export function createSheetsController(getContext) {
       pcAttrs += (getAttrRow(item, def.key).base - 3) * 3;
     }
     const pcSizeCost = getSizeMods(item?.size).pcCost;
-    const pcTalNatTotal = toInt(ctrl.pcTalNat, 0) + tb.talPcCost;
-    const pcFalhasTotal = toInt(ctrl.pcFalhas, 0) + tb.flawsPcGain;
-    const pcRest = pcTotal - pcAttrs - pcSizeCost - pcTalNatTotal - toInt(ctrl.pcTalSob, 0) + pcFalhasTotal;
+    const pcTalNatTotal = tb.talPcCost;
+    const pcTalSobTotal = sb.pcTotal;
+    const pcFalhasTotal = tb.flawsPcGain;
+    const pcRest = pcTotal - pcAttrs - pcSizeCost - pcTalNatTotal - pcTalSobTotal + pcFalhasTotal;
 
     const intVal = totals.int;
     let ppFromLevels = 0;
@@ -594,20 +620,58 @@ export function createSheetsController(getContext) {
     const xp = Math.max(0, toInt(item?.xp, 0));
     const ppFromXp = Math.floor(xp / 10);
     const ppTotal = ppFromLevels + ppFromXp + toInt(ctrl.ppExtra, 0) + tb.pp;
-    let ppSkills = 0;
+    let skillRanks = 0;
     for (const k of ALL_SKILL_KEYS) {
-      ppSkills += toInt(item?.skills?.[k]?.base, 0);
+      skillRanks += Math.max(0, toInt(item?.skills?.[k]?.base, 0));
     }
     if (Array.isArray(item?.customSkills)) {
-      for (const cs of item.customSkills) ppSkills += toInt(cs?.base, 0);
+      for (const cs of item.customSkills) skillRanks += Math.max(0, toInt(cs?.base, 0));
     }
-    const ppRest = ppTotal - ppSkills - tb.talPpCost - toInt(ctrl.ppHab, 0) - toInt(ctrl.ppHabSob, 0) - toInt(ctrl.ppTec, 0);
+    const ppSkills = skillRanks * 3;
+    const ppHabTotal = tb.talPpCost;
+    const ppHabSobTotal = sb.ppTotal;
+    const ppTecTotal = 0;
+    const ppRest = ppTotal - ppSkills - ppHabTotal - ppHabSobTotal - ppTecTotal;
     return {
-      ctrl, tb, pcTotal, pcFromLvl, pcAttrs, pcSizeCost, pcTalNatTotal, pcFalhasTotal, pcRest,
+      ctrl, tb, sb, pcTotal, pcFromLvl, pcAttrs, pcSizeCost, pcTalNatTotal, pcTalSobTotal, pcFalhasTotal, pcRest,
       ppTotal: ppFromLevels + ppFromXp + toInt(ctrl.ppExtra, 0),
       ppTotalWithTal: ppTotal,
-      ppSkills, ppRest, intVal
+      ppHabTotal, ppHabSobTotal, ppTecTotal, skillRanks, ppSkills, ppRest, intVal
     };
+  }
+
+  function pushSupernaturalContext(sheetId, item) {
+    if (!item || activeSheetSubtab !== "sup") return;
+    const totals = getBaseTotals(item);
+    const lvl = Math.max(1, toInt(item.level, 1));
+    const cc = getControlCalc(item, totals, lvl);
+    const { isGm: gmNow } = getContext();
+    supCtrl.setSheet(sheetId, item.supernatural, {
+      editable: canEditSheet(item),
+      isGm: Boolean(gmNow),
+      level: lvl,
+      essTotal: totals.ess,
+      pcRestBase: cc.pcRest + cc.sb.pcTotal,
+      ppRestBase: cc.ppRest + cc.sb.ppTotal
+    });
+  }
+
+  function getNormalizedSkillTotals(item) {
+    const out = {};
+    const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+    for (const grp of SKILL_GROUPS) {
+      for (const sk of grp.items) {
+        const row = item?.skills?.[sk.key] || { base: 0, mod: 0 };
+        out[norm(sk.name)] = toInt(row.base, 0) + toInt(row.mod, 0);
+      }
+    }
+    if (Array.isArray(item?.customSkills)) {
+      for (const cs of item.customSkills) {
+        if (!cs?.name) continue;
+        out[norm(cs.name)] = toInt(cs.base, 0) + toInt(cs.mod, 0);
+      }
+    }
+    return out;
   }
 
   function pushTalentsContext(sheetId, item) {
@@ -622,13 +686,14 @@ export function createSheetsController(getContext) {
       pcTotal: cc.pcTotal,
       pcAttrs: cc.pcAttrs,
       pcSize: cc.pcSizeCost,
-      pcTalSob: toInt(cc.ctrl.pcTalSob, 0),
+      pcTalSob: cc.pcTalSobTotal,
       ppTotal: cc.ppTotal,
       ppSkills: cc.ppSkills,
       ppHab: toInt(cc.ctrl.ppHab, 0),
-      ppHabSob: toInt(cc.ctrl.ppHabSob, 0),
+      ppHabSob: cc.ppHabSobTotal,
       ppTec: toInt(cc.ctrl.ppTec, 0),
-      limFalha: toInt(cc.ctrl.limFalha, 0)
+      limFalha: toInt(cc.ctrl.limFalha, 0),
+      skillTotals: getNormalizedSkillTotals(item)
     });
   }
 
@@ -677,7 +742,7 @@ export function createSheetsController(getContext) {
   });
 
   function setSheetSubtab(tab) {
-    activeSheetSubtab = tab === "equip" ? "equip" : tab === "talents" ? "talents" : "general";
+    activeSheetSubtab = tab === "equip" ? "equip" : tab === "talents" ? "talents" : tab === "sup" ? "sup" : "general";
     if (subtabGeneralBtn) {
       const active = activeSheetSubtab === "general";
       subtabGeneralBtn.classList.toggle("is-active", active);
@@ -693,9 +758,15 @@ export function createSheetsController(getContext) {
       subtabTalentsBtn.classList.toggle("is-active", active);
       subtabTalentsBtn.setAttribute("aria-selected", active ? "true" : "false");
     }
+    if (subtabSupBtn) {
+      const active = activeSheetSubtab === "sup";
+      subtabSupBtn.classList.toggle("is-active", active);
+      subtabSupBtn.setAttribute("aria-selected", active ? "true" : "false");
+    }
     if (generalPanelEl) generalPanelEl.hidden = activeSheetSubtab !== "general";
     if (equipPanelEl) equipPanelEl.hidden = activeSheetSubtab !== "equip";
     if (talentsPanelEl) talentsPanelEl.hidden = activeSheetSubtab !== "talents";
+    if (supPanelEl) supPanelEl.hidden = activeSheetSubtab !== "sup";
     const item = selectedId ? items[selectedId] : null;
     if (activeSheetSubtab === "equip" && item) {
       const totals = getBaseTotals(item);
@@ -709,12 +780,15 @@ export function createSheetsController(getContext) {
       });
     } else if (activeSheetSubtab === "talents" && item) {
       pushTalentsContext(selectedId, item);
+    } else if (activeSheetSubtab === "sup" && item) {
+      pushSupernaturalContext(selectedId, item);
     }
   }
 
   if (subtabGeneralBtn) subtabGeneralBtn.addEventListener("click", () => setSheetSubtab("general"));
   if (subtabEquipBtn) subtabEquipBtn.addEventListener("click", () => setSheetSubtab("equip"));
   if (subtabTalentsBtn) subtabTalentsBtn.addEventListener("click", () => setSheetSubtab("talents"));
+  if (subtabSupBtn) subtabSupBtn.addEventListener("click", () => setSheetSubtab("sup"));
 
   const baseRefs = new Map();
   const derivedRefs = new Map();
@@ -947,6 +1021,8 @@ export function createSheetsController(getContext) {
       });
     } else if (activeSheetSubtab === "talents") {
       pushTalentsContext(selectedId, item);
+    } else if (activeSheetSubtab === "sup") {
+      pushSupernaturalContext(selectedId, item);
     }
   }
 
@@ -1283,7 +1359,7 @@ export function createSheetsController(getContext) {
             const tot = nextSk[sk.key].base + nextSk[sk.key].mod;
             totalEl.textContent = String(tot);
             row.classList.toggle("is-zero", tot === 0);
-            if (grp.isCombat) recalcAllDisplayedTotals(item);
+            recalcAllDisplayedTotals(item);
             queueSave({ skills: nextSk });
           };
           baseInp.addEventListener("input", onSkChange);
@@ -1345,6 +1421,7 @@ export function createSheetsController(getContext) {
           const tot = next[i].base + next[i].mod;
           totalEl.textContent = String(tot);
           row.classList.toggle("is-zero", tot === 0);
+          recalcAllDisplayedTotals(item);
           queueSave({ customSkills: next });
         };
         nameInp.addEventListener("input", onCustChange);
@@ -1586,16 +1663,37 @@ export function createSheetsController(getContext) {
     if (pcTotalEl) pcTotalEl.textContent = String(pcTotal);
     if (pcAttrsEl) pcAttrsEl.textContent = String(pcAttrs);
     if (pcSizeEl) pcSizeEl.textContent = String(pcSizeCost);
-    if (pcTalNatEl) pcTalNatEl.title = tb.talPcCost > 0 ? `Manual: ${toInt(ctrl.pcTalNat, 0)} + Talentos: ${tb.talPcCost}` : "Talentos naturais (PC)";
-    if (pcFalhasEl) pcFalhasEl.title = tb.flawsPcGain > 0 ? `Manual: ${toInt(ctrl.pcFalhas, 0)} + Falhas: ${tb.flawsPcGain}` : "Falhas (+PC)";
+    if (pcTalNatEl) pcTalNatEl.textContent = String(cc.pcTalNatTotal);
+    if (pcTalSobEl) pcTalSobEl.textContent = String(cc.pcTalSobTotal);
+    if (pcFalhasEl) pcFalhasEl.textContent = String(cc.pcFalhasTotal);
+    if (ppHabEl) ppHabEl.textContent = String(cc.ppHabTotal);
+    if (ppHabSobEl) ppHabSobEl.textContent = String(cc.ppHabSobTotal);
+    if (ppTecEl) ppTecEl.textContent = String(cc.ppTecTotal);
+    if (ppLimFalhaEl) ppLimFalhaEl.textContent = String(toInt(ctrl.limFalha, 0));
     if (pcRestEl) {
       pcRestEl.textContent = String(pcRest);
       pcRestEl.classList.toggle("is-ok", pcRest >= 0);
       pcRestEl.classList.toggle("is-over", pcRest < 0);
     }
 
+    const skillCap = lvl + 3;
+    for (const [k, refs] of skillRefs.entries()) {
+      const b = toInt(item?.skills?.[k]?.base, 0);
+      const overCap = b > skillCap;
+      refs.row.classList.toggle("is-over-cap", overCap);
+      refs.row.title = overCap ? `Acima do limite de graduações (máx. Nível + 3 = ${skillCap})` : `Máx. graduações no Nível ${lvl}: ${skillCap} (3 PP cada)`;
+    }
+    for (let i = 0; i < customSkillRefs.length; i++) {
+      const b = toInt(item?.customSkills?.[i]?.base, 0);
+      const overCap = b > skillCap;
+      customSkillRefs[i].row.classList.toggle("is-over-cap", overCap);
+      customSkillRefs[i].row.title = overCap ? `Acima do limite de graduações (máx. Nível + 3 = ${skillCap})` : `Máx. graduações no Nível ${lvl}: ${skillCap} (3 PP cada)`;
+    }
     if (ppTotalEl) ppTotalEl.textContent = String(ppTotalWithTal);
-    if (ppSkillsEl) ppSkillsEl.textContent = String(ppSkills);
+    if (ppSkillsEl) {
+      ppSkillsEl.textContent = String(ppSkills);
+      ppSkillsEl.title = `${cc.skillRanks} graduações × 3 PP = ${ppSkills} PP (máx. Nv+3 = ${skillCap} por perícia)`;
+    }
     if (ppRestEl) {
       ppRestEl.textContent = String(ppRest);
       ppRestEl.classList.toggle("is-ok", ppRest >= 0);
@@ -1771,14 +1869,7 @@ export function createSheetsController(getContext) {
     }
     const ctrl = { ...defaultControl(), ...(item?.control || {}) };
     if (pcBaseEl) { pcBaseEl.value = String(toInt(ctrl.pcBase, 10)); pcBaseEl.disabled = !editable; }
-    if (pcTalNatEl) { if (document.activeElement !== pcTalNatEl) pcTalNatEl.value = String(toInt(ctrl.pcTalNat, 0)); pcTalNatEl.disabled = !editable; }
-    if (pcTalSobEl) { if (document.activeElement !== pcTalSobEl) pcTalSobEl.value = String(toInt(ctrl.pcTalSob, 0)); pcTalSobEl.disabled = !editable; }
-    if (pcFalhasEl) { if (document.activeElement !== pcFalhasEl) pcFalhasEl.value = String(toInt(ctrl.pcFalhas, 0)); pcFalhasEl.disabled = !editable; }
     if (ppExtraEl) { if (document.activeElement !== ppExtraEl) ppExtraEl.value = String(toInt(ctrl.ppExtra, 0)); ppExtraEl.disabled = !editable; }
-    if (ppHabEl) { if (document.activeElement !== ppHabEl) ppHabEl.value = String(toInt(ctrl.ppHab, 0)); ppHabEl.disabled = !editable; }
-    if (ppHabSobEl) { if (document.activeElement !== ppHabSobEl) ppHabSobEl.value = String(toInt(ctrl.ppHabSob, 0)); ppHabSobEl.disabled = !editable; }
-    if (ppTecEl) { if (document.activeElement !== ppTecEl) ppTecEl.value = String(toInt(ctrl.ppTec, 0)); ppTecEl.disabled = !editable; }
-    if (ppLimFalhaEl) { if (document.activeElement !== ppLimFalhaEl) ppLimFalhaEl.value = String(toInt(ctrl.limFalha, 0)); ppLimFalhaEl.disabled = !editable; }
     if (ppImunEl) { ppImunEl.checked = Boolean(ctrl.imunPvBaixo); ppImunEl.disabled = !editable; }
     const curLvl = Math.max(1, toInt(item?.level, 1));
     if (ensureAutoLevelRolls(item, curLvl)) {
@@ -2363,24 +2454,18 @@ export function createSheetsController(getContext) {
   const onControlChange = () => {
     const item = selectedId ? items[selectedId] : null;
     if (!item || !canEditSheet(item)) return;
+    const prevCtrl = { ...defaultControl(), ...(item?.control || {}) };
     const nextCtrl = {
+      ...prevCtrl,
       pcBase: Math.max(0, toInt(pcBaseEl?.value, 10)),
-      pcSize: toInt(pcSizeEl?.value, 0),
-      pcTalNat: toInt(pcTalNatEl?.value, 0),
-      pcTalSob: toInt(pcTalSobEl?.value, 0),
-      pcFalhas: toInt(pcFalhasEl?.value, 0),
       ppExtra: toInt(ppExtraEl?.value, 0),
-      ppHab: toInt(ppHabEl?.value, 0),
-      ppHabSob: toInt(ppHabSobEl?.value, 0),
-      ppTec: toInt(ppTecEl?.value, 0),
-      limFalha: toInt(ppLimFalhaEl?.value, 0),
       imunPvBaixo: Boolean(ppImunEl?.checked)
     };
     item.control = nextCtrl;
     syncControlDisplay(item, getBaseTotals(item), Math.max(1, toInt(item.level, 1)));
     queueSave({ control: nextCtrl });
   };
-  for (const el of [pcBaseEl, pcTalNatEl, pcTalSobEl, pcFalhasEl, ppExtraEl, ppHabEl, ppHabSobEl, ppTecEl, ppLimFalhaEl]) {
+  for (const el of [pcBaseEl, ppExtraEl]) {
     if (el) el.addEventListener(el === pcBaseEl ? "change" : "input", onControlChange);
   }
   if (ppImunEl) ppImunEl.addEventListener("change", onControlChange);

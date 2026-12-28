@@ -1484,3 +1484,1756 @@ export const FLAWS_CATALOG = [
         "desc":  "A personagem é mais suscetível aos efeitos de Magia. Quando quer que tenha que rolar um Teste para resistir a efeitos sobrenaturais, você tem o resultado final desse Teste reduzido em 5."
     }
 ];
+
+export const HABILIDADES_CATALOG = [
+    {
+        "id":  "hab_acelera_o_s_bita",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ACELERAÇÃO SÚBITA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo, Armas Brancas, Desarmado 6",
+        "desc":  "Quando iniciar um Ataque em Movimento, como uma ação componente, você pode consumir um Dado de Combate para contar seu valor de Movimento como a distância percorrida para efeito do bônus de Força e da Penalidade de acerto desse ataque."
+    },
+    {
+        "id":  "hab_acumular_poder",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ACUMULAR PODER",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Magia 6",
+        "desc":  "Quando iniciar a Liberação Maior de uma habilidade sobrenatural, consuma um Dado de Combate e 1 PA adicional. Aumente sua Sintonia e Essência em 1 para efeito desta Ativação desse Talento."
+    },
+    {
+        "id":  "hab_acupress_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ACUPRESSÃO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado 6 ou Medicina 6",
+        "desc":  "Você pode realizar um ataque desarmado focado especial contra o tronco de um oponente. Consuma um Dado de Combate. Em um ataque bem-sucedido, o alvo deve passar em um Teste de Resistência (DT 10 + dano sofrido) ou sofrer Distorção +1 por uma duração equivalente à sua margem de..."
+    },
+    {
+        "id":  "hab_agarr_o_s_bito",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "AGARRÃO SÚBITO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado 6",
+        "desc":  "Quando realizar um ataque desarmado com um membro manipulador e o alvo responder com um bloqueio, você pode consumir um Dado de combate e iniciar um Teste de Força para agarrar a parte do alvo utilizada para bloquear seu ataque. Você sofre uma penalidade de -5 nesse Teste de F..."
+    },
+    {
+        "id":  "hab_ajustar_forma",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "AJUSTAR FORMA",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Desarmado ou Armas Brancas 4",
+        "desc":  "Quando se Rebalancear, você recupera um dado adicional."
+    },
+    {
+        "id":  "hab_alta_estrat_gia",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ALTA ESTRATÉGIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Humanas ou Política 8",
+        "desc":  "No início de uma situação social, determine o papel que cada aliado deve executar para alcançar o objetivo. Quando executando seu papel, cada personagem pode usar metade das suas Graduações sua Perícia de entrada no lugar da própria Perícia."
+    },
+    {
+        "id":  "hab_analista",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ANALISTA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Investigação 4",
+        "desc":  "Durante um combate, selecione um alvo. Você deve então usar uma ação mental e consumir um Dado de Combate. Então, role um Teste de Investigação + Inteligência (DT 10 + Graduações mais altas que o alvo tiver numa Perícia de ataque). Caso passe nesse Teste, você recebe, até o in..."
+    },
+    {
+        "id":  "hab_animar",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ANIMAR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política 4 ou Artes Performáticas 4",
+        "desc":  "Quando um aliado estiver realizando um Teste de Perícia, você pode realizar um Teste da Perícia de Entrada + Carisma. Para cada 5 pontos que você obtiver nesse Teste, o aliado pode somar +1 ao resultado final de seu Teste de Perícia."
+    },
+    {
+        "id":  "hab_arrancada",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ARRANCADA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo 2",
+        "desc":  "Você pode correr sem que para isso tenha que ter se movido em sua ação anterior."
+    },
+    {
+        "id":  "hab_arma_favorita",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ARMA FAVORITA",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Armas brancas 2 ou armas de fogo 2 ou arquearia 2 ou desarmado 2",
+        "desc":  "Selecione um tipo específico de armas (como pistolas pequenas, espadas longas japonesas, ataques desarmados) referente à Perícia usada para se classificar para esse Talento. Você recebe um bônus de +2 quando atacando ou realizando um bloqueio com armas do tipo selecionado."
+    },
+    {
+        "id":  "hab_arqueiro_montado",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ARQUEIRO MONTADO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Atletismo 4 ou Veículos 4 ou Arquearia 4 ou Armas de Fogo 4",
+        "desc":  "Quando você atacar com uma arma de longo alcance de cima de um veículo em movimento, a sua penalidade de acerto é reduzida em 2."
+    },
+    {
+        "id":  "hab_art_fice_da_magia",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ARTÍFICE DA MAGIA",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Magia 6",
+        "desc":  "O ritmo do Teste prolongado necessário para Moldar uma habilidade cai em uma etapa. ÁS 1 [R] Requisito: Atletismo 4 ou Veículos 4 Quando rolar um Teste de Pilotar após ter realizado uma ação enquanto pilota, reduza a penalidade em 1."
+    },
+    {
+        "id":  "hab_assalto_m_vel",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ASSALTO MÓVEL",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo, Armas Brancas, Desarmado 6",
+        "desc":  "Enquanto estiver realizando um movimento, você pode consumir um Dado de Combate e 1 PA para realizar um ataque em movimento ou um ataque voador contra um alvo que entre em seu alcance. Após a resolução desse ataque, você pode prosseguir o seu movimento normalmente. Todo esse m..."
+    },
+    {
+        "id":  "hab_s_na_manga",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ÁS NA MANGA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Subterfúgio 6",
+        "desc":  "Você pode tratar objetos como uma categoria de tamanho menor do que eles são quando tentar esconder eles com Subterfúgio."
+    },
+    {
+        "id":  "hab_ataque_ascendente",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ATAQUE ASCENDENTE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas 8 ou Desarmado 8",
+        "desc":  "Quando realizar um ataque corpo-a-corpo contra um alvo, você pode consumir 1 Dado de Combate e sofrer uma penalidade de -5 em seu acerto. Em troca, se o ataque for bem-sucedido, você joga o alvo para o alto. O alvo sobe um metro para cada 5 pontos de dano físico rolado, sofre ..."
+    },
+    {
+        "id":  "hab_ataque_distante",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ATAQUE DISTANTE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas 8 ou Desarmado 8",
+        "desc":  "Quando realizar um ataque corpo-a-corpo com a Perícia de entrada, consuma um dado de Combate. Você pode aumentar o alcance desse ataque em um número igual às suas graduações nessa Perícia."
+    },
+    {
+        "id":  "hab_ataque_em_cadeia",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ATAQUE EM CADEIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas 6 ou Desarmado 6",
+        "desc":  "Quando atacar um alvo com um ataque corpo-a-corpo, se esse ataque for bem-sucedido, caso sua ação seguinte seja um novo ataque realizado contra esse mesmo alvo, você receberá um bônus de +2 em seu Teste Acerto. Para cada ataque diretamente seguinte que fizer contra esse mesmo ..."
+    },
+    {
+        "id":  "hab_ataque_pr_ximo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ATAQUE PRÓXIMO",
+        "cost":  1,
+        "repeatable":  false,
+        "req":  "Armas brancas 4",
+        "desc":  "Quando usando uma Arma de Alcance 2, você pode escolher atacar um inimigo que esteja dentro de seu ponto cego. Esse ataque, porém, sofre uma Penalidade de -5 em seu Acerto. Esse Talento não altera sua Zona de Controle."
+    },
+    {
+        "id":  "hab_ataque_veloz",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ATAQUE VELOZ",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas 8, Desarmado 8",
+        "desc":  "Quando realizar um ataque corpo-a-corpo, você pode escolher consumir um Dado de Combate e usar esse Talento como uma ação componente. Você pode realizar um número de ataques equivalente à metade das graduações na Perícia de entrada em uma única ação, rolando um único teste de ..."
+    },
+    {
+        "id":  "hab_auto_hipnose",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "AUTO HIPNOSE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes performáticas, Humanas, Ocultismo 8",
+        "desc":  "Quando esse Talento é adquirido, você deve nomear a personalidade e estabelecer um gatilho para a troca (um acessório que vista, um jeito de utilizar o cabelo, etc). Uma vez que o gatilho é ativado, você pode alternar para a nova personalidade, devendo se manter nela por ao me..."
+    },
+    {
+        "id":  "hab_avan_o_s_bito",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "AVANÇO SÚBITO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Atletismo 4",
+        "desc":  "Você recebe um bônus de +3 quando rolar um Teste de Atletismo para se mover na Zona de Controle de inimigos."
+    },
+    {
+        "id":  "hab_bala_jurada",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "BALA JURADA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas de fogo, Arquearia, Ocultismo 10",
+        "desc":  "Você pode criar um projétil especial dedicado a derrubar um alvo. Quando esse projétil é disparado, se ele atingir o alvo, seu ataque será automaticamente contado como um acerto crítico. Você só pode ter um número de balas juradas ao mesmo tempo equivalentes a suas graduações ..."
+    },
+    {
+        "id":  "hab_bal_stica",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "BALÍSTICA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Exatas, Armas de fogo 8",
+        "desc":  "Quando identificar uma arma de fogo usando a Perícia de Entrada, você pode somar um bônus de +1 para cada 5 pontos obtidos no Teste usado para identificar a arma de fogo em seus Testes de Defesa ativa contra armas desse tipo. Esse bônus se mantém por 10 minutos por graduação n..."
+    },
+    {
+        "id":  "hab_bater_e_correr",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "BATER E CORRER",
+        "cost":  1,
+        "repeatable":  false,
+        "req":  "Atletismo 4",
+        "desc":  "Se você atacar um inimigo após ter se aproximado dele nesse mesmo turno, você pode automaticamente executar um passo tático como uma ação livre após o ataque."
+    },
+    {
+        "id":  "hab_bioadapta_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "BIOADAPTAÇÃO",
+        "cost":  5,
+        "repeatable":  false,
+        "req":  "Medicina, Biológicas 6",
+        "desc":  "Com uma hora de esforço, você pode realizar um Teste da Perícia de entrada + Inteligência contra um número máximo de alvos equivalente às suas graduações na Perícia de entrada. Para cada 5 pontos obtidos nesse Teste, você pode aplicar um modificador natural de +1 em um dos Atr..."
+    },
+    {
+        "id":  "hab_blitz",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "BLITZ",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Armas de Fogo, Arquearia, Desarmado 6",
+        "desc":  "Em seu primeiro ataque em qualquer combate, se esse for feito contra um inimigo que ainda não tenha agido, você pode consumir um Dado de Combate e receber um bônus de +5 em seu Teste de Acerto."
+    },
+    {
+        "id":  "hab_bloqueio_agressivo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "BLOQUEIO AGRESSIVO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 4",
+        "desc":  "Quando realizar um bloqueio bem-sucedido contra um ataque inimigo, você pode consumir um Dado de Combate. Então, como uma ação livre, você pode rolar um Teste de Força resistido por um Teste de Força desse mesmo inimigo. Se vencer, você pode empurrar o inimigo para trás um met..."
+    },
+    {
+        "id":  "hab_bloqueio_perfeito",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "BLOQUEIO PERFEITO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 6",
+        "desc":  "Quando você for bem-sucedido em aparar um golpe de um inimigo, esse inimigo perde um Dado de Combate. Esse efeito ocorre antes do seu contra-ataque."
+    },
+    {
+        "id":  "hab_bloquear_avan_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "BLOQUEAR AVANÇO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Atletismo, Armas Brancas, Desarmado 4",
+        "desc":  "Você recebe um bônus de +3 em qualquer Teste que precise fazer para impedir movimento em sua Zona de Controle."
+    },
+    {
+        "id":  "hab_ca_ador_de_javalis",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CAÇADOR DE JAVALIS",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Arquearia, Armas de Fogo 6",
+        "desc":  "Quando um inimigo se aproximar de você com uma Ação de movimento, consuma 2 Dados de Combate e 1 PA. Você pode realizar um ataque com uma arma controlada pela Perícia de entrada contra esse inimigo. Se esse ataque atingir o inimigo e seu dano for maior que o Equilíbrio dele, v..."
+    },
+    {
+        "id":  "hab_can_o_do_poder",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CANÇÃO DO PODER",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes performáticas 6",
+        "desc":  "Você pode consumir 2 PA para realizar uma performance artística e então rolar um Teste de Artes Performáticas + Carisma. Aliados que possam perceber essa performance recebem um bônus de +1 para cada 5 pontos obtidos no Teste em um Teste qualquer que realizarem até o fim de seu..."
+    },
+    {
+        "id":  "hab_cavaleiro",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CAVALEIRO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Atletismo, Veículos, Armas Brancas, Desarmado 4",
+        "desc":  "Sua penalidade de acerto por realizar ataques corpo-a-corpo a partir de um veículo é reduzida em 2."
+    },
+    {
+        "id":  "hab_chuva_de_balas",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CHUVA DE BALAS",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas de fogo 6",
+        "desc":  "Quando você realizar disparos automáticos, reduza a penalidade final em 1."
+    },
+    {
+        "id":  "hab_cirurgia_de_qi",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CIRURGIA DE QI",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado, Ocultismo 8",
+        "desc":  "Por 2 Pontos de Ação, selecione um alvo que possa tocar e faça um Teste da Perícia de entrada + agilidade. Para cada 5 pontos obtidos nesse Teste, você pode reduzir um nível de uma condição atualmente ativa sobre o alvo."
+    },
+    {
+        "id":  "hab_comando",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "COMANDO",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Atletismo 6",
+        "desc":  "Selecione um tipo de ambiente (como selva, desertos, urbano, caatinga, etc). Enquanto nesse tipo de ambiente, você trata todo o terreno como uma etapa acima de seu estado real para efeito de sua movimentação de longa distância."
+    },
+    {
+        "id":  "hab_combate_defensivo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "COMBATE DEFENSIVO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 4",
+        "desc":  "No começo de seu turno, você pode escolher sofrer uma penalidade em seus Teste de Acerto equivalente a, no máximo, metade de suas graduações na Perícia de entrada. Em troca, você recebe um bônus igual à penalidade sofrida em seus Testes de Defesa Ativa. A penalidade de acerto ..."
+    },
+    {
+        "id":  "hab_combate_no_ch_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "COMBATE NO CHÃO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado 4",
+        "desc":  "Você ignora penalidades de Acerto e Defesa ativa da condição Queda."
+    },
+    {
+        "id":  "hab_compreens_o_total",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "COMPREENSÃO TOTAL",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Investigação 8",
+        "desc":  "Consuma 1 PA e role um Teste de Investigação + Inteligência (DT 20). Se bem-sucedido nesse Teste, você pode medir o estado emocional de todas as pessoas em um raio de [Inteligência] metros."
+    },
+    {
+        "id":  "hab_conhecimento_profundo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CONHECIMENTO PROFUNDO",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Biológicas, Exatas, Humanas, Ocultismo 6",
+        "desc":  "Quando usar a aplicação da Perícia de entrada, você pode somar 10 ao resultado final do Teste para efeitos do bônus recebido."
+    },
+    {
+        "id":  "hab_conselheiro",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CONSELHEIRO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Biológicas, Exatas, Humanas, Ocultismo 6",
+        "desc":  "Consuma um Dado de Combate. Você pode usar a aplicação da Perícia de entrada para melhorar um Teste feito por um aliado que te possa perceber."
+    },
+    {
+        "id":  "hab_contra_agarr_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CONTRA-AGARRÃO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Desarmado 2",
+        "desc":  "Você recebe um bônus de +2 em Testes para escapar de um agarramento e para evitar uma derrubada ou arremesso."
+    },
+    {
+        "id":  "hab_cortador_de_balas",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CORTADOR DE BALAS",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Armas Brancas, Desarmado 8",
+        "desc":  "Você recebe um bônus de +10 em Testes de Bloqueio contra armas de longo alcance."
+    },
+    {
+        "id":  "hab_cortador_de_ondas",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CORTADOR DE ONDAS",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 8",
+        "desc":  "Quando for alvo de uma magia cujo alcance seja diferente de toque e da qual você tenha consciência, você pode consumir um Dado de Combate e rolar um Teste de Acerto com a Perícia de entrada. Para cada 5 pontos obtidos nesse teste, você recebe um bônus de +1 em sua Guarda Mágica."
+    },
+    {
+        "id":  "hab_corte_fantasma",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CORTE FANTASMA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Subterfúgio 10",
+        "desc":  "Quando realizar um ataque contra um alvo, você pode consumir um Dado de Combate para ativar esse Talento. Role um Teste da Perícia de entrada + Agilidade contra Investigação + Inteligência do alvo. Se você vencer o Teste resistido, o alvo não perceberá que foi atacado."
+    },
+    {
+        "id":  "hab_corte_rel_mpago",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "CORTE RELÂMPAGO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "armas brancas 4",
+        "desc":  "Ao realizar um ataque com uma arma branca, sendo que sua ação anterior foi sacar essa mesma arma, você aumenta seu acerto em +3. Para cada vez que adquirir este Talento, aumente o bônus de acerto em 1."
+    },
+    {
+        "id":  "hab_dan_a_ilus_ria",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DANÇA ILUSÓRIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes performáticas 6",
+        "desc":  "Quando for alvo de um ataque, você pode realizar uma defesa especial, usando Artes Performáticas + Reação. Essa defesa conta como uma Evasão e, se for bem-sucedida, após a defesa, o atacante sofre atordoamento +1 até o final do próximo turno dele."
+    },
+    {
+        "id":  "hab_defesa_girat_ria",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DEFESA GIRATÓRIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas 6",
+        "desc":  "Se você estiver usando uma arma branca de haste ou corrente, na sua rodada, você pode sacrificar 3 PA e um dado de combate para ativar este Talento. A partir de então, a cada vez que um alvo entrar pela primeira vez no alcance de sua arma, você pode consumir um Dado de Combate..."
+    },
+    {
+        "id":  "hab_dem_nio_das_sombras",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DEMÔNIO DAS SOMBRAS",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Infiltração, Ocultismo 8",
+        "desc":  "Quando você realizar uma Evasão bem-sucedida, você pode consumir um Dado de Combate para ativar esse Talento. Role um Teste da Perícia de entrada + Agilidade, resistido contra Investigação + Inteligência do seu alvo. Se você vencer o Teste resistido, você pode então realizar u..."
+    },
+    {
+        "id":  "hab_desarme_imediato",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DESARME IMEDIATO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado 6",
+        "desc":  "Quando um inimigo declarar um ataque corpo-a-corpo contra você e você for bem-sucedido em aparar o ataque com a perícia de entrada, você pode consumir um Dado de Combate para iniciar um agarramento contra o membro ou arma usado para atacar. Se o agarramento for bem-sucedido, v..."
+    },
+    {
+        "id":  "hab_destruidor_de_dem_nios",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DESTRUIDOR DE DEMÔNIOS",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Arquearia, Desarmado 8",
+        "desc":  "Quando declarar um ataque contra um alvo, você pode consumir dois Dados de Combate para ativar esse Talento como uma ação componente. Esse ataque passa a ignorar magias ativas sobre o alvo cujo nível efetivo seja menor do que suas graduações na Perícia de Entrada e habilidades..."
+    },
+    {
+        "id":  "hab_disc_pulo_de_asclepius",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DISCÍPULO DE ASCLEPIUS",
+        "cost":  5,
+        "repeatable":  false,
+        "req":  "Medicina, Biológicas 12",
+        "desc":  "Com uma hora de esforço, você pode tentar realizar um teste da perícia de entrada em um alvo que tenha morrido a até 1 hora para cada 5 pontos obtidos no Teste. Se bem-sucedido, você traz o alvo de volta à vida. Se o alvo tiver perdido órgãos ou partes do corpo, você deve ser ..."
+    },
+    {
+        "id":  "hab_disparo_zen",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DISPARO ZEN",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Arquearia 8",
+        "desc":  "Durante um ataque com a Perícia de entrada, como uma Ação Componente, consuma um Dado de Combate. Você pode adicionar seu bônus de Resistência Mental à Precisão deste ataque."
+    },
+    {
+        "id":  "hab_distrair",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DISTRAIR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes Performáticas, Humanas 6",
+        "desc":  "Selecione um alvo que possa te perceber e Consuma 1 PA e um Dado de Combate. Então, role um Teste da Perícia de Entrada + Carisma (DT 15 + Perícia de combate mais alta do alvo). Se você passar no Teste, o próximo ataque feito contra ele por alguém que não seja você irá tratar ..."
+    },
+    {
+        "id":  "hab_drible",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DRIBLE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo 6",
+        "desc":  "Quando você realiza uma ação de movimento em que passe pela Zona de controle de ao menos um inimigo, se for bem-sucedido em completar esse movimento, você recupera um dado de combate adicional."
+    },
+    {
+        "id":  "hab_dois_c_us",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "DOIS CÉUS",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas brancas 4",
+        "desc":  "Quando atacar usando manejo duplo com armas de combate corpo-a-corpo, você tem a Penalidade de acerto por manejo duplo reduzida em 1."
+    },
+    {
+        "id":  "hab_eleg_ncia",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ELEGÂNCIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas 4 ou Desarmado 4",
+        "desc":  "Ao rolar um ataque corpo-a-corpo, você pode consumir um Dado de Combate para usar seu bônus de Agilidade no lugar de seu bônus de Força para definir seu dano natural."
+    },
+    {
+        "id":  "hab_embainhar",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "EMBAINHAR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas 6",
+        "desc":  "Uma vez por rodada, no seu turno, você pode tentar embainhar uma arma branca como uma ação livre, sofrendo no Teste desta ação uma penalidade de -5. Se for bem-sucedido, você pode se rebalancear como uma ação livre."
+    },
+    {
+        "id":  "hab_encanto_da_serpente",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ENCANTO DA SERPENTE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política, Artes Performáticas 6",
+        "desc":  "Durante um debate, você pode realizar uma ação de fala com Charme vs Calma. Se for bem-sucedido, cause dano mental e reduza a Resistência Mental do alvo em 1, +1 para cada 5 pontos em sua margem de sucesso."
+    },
+    {
+        "id":  "hab_enfermeiro",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ENFERMEIRO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Medicina 2",
+        "desc":  "Quando rolando  um Teste de Medicina para ajudar um personagem a se recuperar de feridas durante descanso, aumente o resultado final em 3."
+    },
+    {
+        "id":  "hab_erudito_do_arcano",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ERUDITO DO ARCANO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Magia 4 [M]",
+        "desc":  "Selecione um Talento sobrenatural ou uma tradição mágica. Você recebe um bônus de +4 em sua Defesa Mágica contra habilidades do tipo selecionado ou iniciadas na tradição selecionada e em Testes de Magia feitos para identificar habilidades do mesmo tipo. Você pode comprar esse ..."
+    },
+    {
+        "id":  "hab_escudo_pinball",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESCUDO PINBALL",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas 8",
+        "desc":  "Quando estiver usando um escudo, você pode consumir um Dado de Combate e 1 PA para realizar um ataque especial. Você pode Lançar o escudo como se ele tivesse a Ação Especial Lançar. Se o escudo atingir um alvo, como uma ação livre, você pode consumir outro Dado de Combate para..."
+    },
+    {
+        "id":  "hab_esfera_absoluta",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESFERA ABSOLUTA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Investigação 6",
+        "desc":  "Quando quer que algo se aproxime a menos de [Inteligência] metros de você, você percebe essa aproximação, mesmo quando está inconsciente. Alvos ainda podem tentar rolar um Teste resistido de Infiltração + Agilidade contra sua Investigação + Inteligência para se manterem ocultos."
+    },
+    {
+        "id":  "hab_especialista",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESPECIALISTA",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "4 na Perícia selecionada",
+        "desc":  "Selecione uma especialização de uma Perícia. Você recebe um bônus de +2 em Testes dessa especialização."
+    },
+    {
+        "id":  "hab_esquiva_de_emerg_ncia",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESQUIVA DE EMERGÊNCIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo, Armas Brancas, Desarmado 6",
+        "desc":  "Quando você responder a um ataque usando uma Evasão como sua Defesa Ativa, você pode consumir um Dado de Combate adicional para poder se desviar sem precisar se mover."
+    },
+    {
+        "id":  "hab_estilo_escorpi_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESTILO ESCORPIÃO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas ou Desarmado 4",
+        "desc":  "Quando você realizar um ataque corpo-a-corpo contra um inimigo agarrado por uma arma branca, você pode contar o inimigo como flanqueado."
+    },
+    {
+        "id":  "hab_estilo_gar_a",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESTILO GARÇA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 6",
+        "desc":  "Quando realizar um contra-ataque após aparar um ataque, você pode consumir um Dado de Combate para deixar o oponente atordoado +1, +1 para cada 5 pontos de dano sofrido por ele nesse ataque. Esse efeito dura até o começo do próximo turno do alvo."
+    },
+    {
+        "id":  "hab_estilo_louva_deus",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESTILO LOUVA-DEUS",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 6",
+        "desc":  "Quando for bem-sucedido em desarmar um oponente, se sua ação diretamente seguinte for um ataque, você pode consumir um Dado de Combate para considerar esse um ataque em movimento."
+    },
+    {
+        "id":  "hab_estilo_macaco",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESTILO MACACO",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Atletismo, Armas Brancas 6",
+        "desc":  "Quando realizar um ataque voador, você pode consumir um Dado de Combate para, num ataque bem-sucedido, causar queda +1, +1 para cada 5 pontos de dano sofrido."
+    },
+    {
+        "id":  "hab_estilo_raposa",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESTILO RAPOSA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado, Armas Brancas ou Artes performáticas 4",
+        "desc":  "No seu turno, consuma um Dado de Combate e 1 PA e selecione um alvo no seu alcance. Role um Teste da Perícia de entrada + Carisma, resistido por Política + Inteligência ou uma Perícia de ataque + Inteligência. Se você vencer esse Teste, você pode contar o alvo como flanqueado ..."
+    },
+    {
+        "id":  "hab_estilo_serpente",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESTILO SERPENTE",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Desarmado 4",
+        "desc":  "Quando tentar iniciar ou manter um agarramento, você pode consumir um Dado de Combate para tratar o inimigo como se ele fosse uma categoria de tamanho menor do que realmente é."
+    },
+    {
+        "id":  "hab_estilo_tigre",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESTILO TIGRE",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 4",
+        "desc":  "Quando declarar um ataque corpo-a-corpo, você pode consumir um Dado de Combate e sofrer uma penalidade equivalente a até metade de suas graduações na Perícia de entrada em sua próxima defesa ativa. Você recebe, no Teste de Acerto desse Ataque, um bônus equivalente à Penalidade..."
+    },
+    {
+        "id":  "hab_estilo_woo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESTILO WOO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas de fogo 6",
+        "desc":  "Quando realizar um ataque com duas armas de fogo ao mesmo tempo, você tem a penalidade de manejo duplo reduzida em 1."
+    },
+    {
+        "id":  "hab_et_circenses",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ET CIRCENSES",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes Performáticas 6",
+        "desc":  "Durante uma situação social, você pode realizar ativar esta habilidade como uma ação. Faça um Teste Artes Performáticas + Carisma + Charme contra a Dificuldade da situação. Se você for bem-sucedido, a Tensão nesta rodada não pode crescer pelo efeito de ações, exceto por aquela..."
+    },
+    {
+        "id":  "hab_evas_o_ninja",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "EVASÃO NINJA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Infiltração 6",
+        "desc":  "Quando for alvo de um ataque, você pode consumir um Dado de Combate para realizar uma evasão rolando Infiltração + Agilidade. Se a Evasão for bem-sucedida, você pode consumir 1 PA e um Dado de Combate para realizar um contra-ataque contra o atacante, considerando ele como flan..."
+    },
+    {
+        "id":  "hab_ex_rdio",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "EXÓRDIO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Humanas, Política 4",
+        "desc":  "Em seu primeiro turno de fala durante um Debate, o valor da sua Impressão é dobrado."
+    },
+    {
+        "id":  "hab_floreio_art_stico",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "FLOREIO ARTÍSTICO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes performáticas 4",
+        "desc":  "Você pode ativar esta habilidade como uma ação social. Role artes performáticas + carisma + charme. Em um sucesso, aumente a Favorabilidade sobre você em 1, +1 para cada 5 na margem de sucesso, e ganhe Influência."
+    },
+    {
+        "id":  "hab_fluxo_cont_nuo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "FLUXO CONTÍNUO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo 6",
+        "desc":  "Ao fim de cada rodada que passar sem sofrer dano e tendo se deslocado uma distância equivalente, no mínimo, a seu movimento, você recebe um bônus de +1 em seus Testes de Defesa Ativa e Acerto. Esse bônus é cumulativo até um máximo equivalente às suas graduações na Perícia de e..."
+    },
+    {
+        "id":  "hab_foco",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "FOCO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas 4 ou Armas de fogo 4 ou Arquearia 4 ou Desarmado 4",
+        "desc":  "Consuma um PA e um Dado de Combate para se concentrar por um momento, adicionando sua Inteligência ao rolamento de seu próximo ataque ou defesa."
+    },
+    {
+        "id":  "hab_foco_em_combate",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "FOCO EM COMBATE",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Desarmado 2",
+        "desc":  "Selecione uma parte (ou par de partes) do seu corpo. A parte selecionada é contada como um membro dominante."
+    },
+    {
+        "id":  "hab_for_a_bruta",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "FORÇA BRUTA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 4",
+        "desc":  "Ao rolar um ataque corpo-a-corpo, seja esse armado ou desarmado, você pode consumir um Dado de Combate para usar seu bônus de Força no lugar de seu bônus de Agilidade para definir seu Acerto."
+    },
+    {
+        "id":  "hab_gambito",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "GAMBITO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Humanas, Política 6",
+        "desc":  "Você pode ativar este Talento na primeira rodada de uma situação social. Você automaticamente aumenta a Tensão em um número equivalente a até, no máximo, metade das suas graduações na Perícia de entrada. Em troca, escolha um número de personagens envolvidos na Situação Social ..."
+    },
+    {
+        "id":  "hab_g_nio_criador",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "GÊNIO CRIADOR",
+        "cost":  2,
+        "repeatable":  true,
+        "req":  "Engenharia, Exatas 6",
+        "desc":  "Sua habilidade em desenvolver máquinas é sobre-humana. Você trata a Complexidade de qualquer máquina que tente construir como 10% menor do que seu valor total."
+    },
+    {
+        "id":  "hab_gest_o_de_crise",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "GESTÃO DE CRISE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Humanas, Política 4",
+        "desc":  "Quando realizar uma ação social, some metade da Tensão atual ao resultado do seu Teste."
+    },
+    {
+        "id":  "hab_gizmo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "GIZMO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Engenharia, Profissão 8",
+        "desc":  "Como um Teste prolongado (médio), você pode criar um item improvisado de uso único ligado a uma determinada Perícia. Quando esse item é usado, você pode somar um bônus de +1 nesse Teste por cada 10 Complexidade desse item, até um bônus máximo equivalente às suas graduações na ..."
+    },
+    {
+        "id":  "hab_golpe_atordoante",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "GOLPE ATORDOANTE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 4",
+        "desc":  "Consuma um Dado de Combate para ativar esse Talento. Some suas Graduações na Perícia de entrada ao dano deste ataque para efeito de superar o Equilíbrio do oponente."
+    },
+    {
+        "id":  "hab_golpe_da_lua_cheia",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "GOLPE DA LUA CHEIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 6",
+        "desc":  "Quando realizar um ataque corpo-a-corpo, você pode consumir um Dado de Combate e sofrer -5 no Teste de Acerto para, em troca, atingir todos os alvos próximos dentro do alcance de sua arma. Apenas um Teste de acerto deve ser feito com essa ação."
+    },
+    {
+        "id":  "hab_golpe_terremoto",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "GOLPE TERREMOTO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Desarmado 8",
+        "desc":  "Consuma um Dado de Combate. Por 1 PA, você pode realizar um ataque especial contra o chão, fazendo tremer todo o chão num raio alcance de metros equivalente às suas graduações na Perícia de entrada. Role seu dano e o aplique contra o equilíbrio de todos os alvos no alcance, co..."
+    },
+    {
+        "id":  "hab_guarda_costas",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "GUARDA-COSTAS",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo 4 ou Desarmado 4",
+        "desc":  "Quando realizar uma defesa ativa contra um ataque direcionado a um aliado, você não sofre a penalidade de -5 normalmente aplicável."
+    },
+    {
+        "id":  "hab_escapada",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ESCAPADA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Subterfúgio 4",
+        "desc":  "Quando você for agarrado, você pode, por 1 PA, tentar escapar com um Teste de Subterfúgio + Agilidade resistido contra Desarmado + Agilidade do alvo."
+    },
+    {
+        "id":  "hab_her_i_de_a_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "HERÓI DE AÇÃO",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Atletismo 6",
+        "desc":  "Quando realizar um Teste de Atletismo para saltar,reduzir dano de queda ou fazer wallrun, some 10 ao resultado final do seu Teste."
+    },
+    {
+        "id":  "hab_ichisen",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ICHISEN",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 10",
+        "desc":  "Quando realizar um ataque, você pode consumir um Dado de Combate para usar esse Talento como uma Ação Componente. Você sofre uma penalidade de -5 em seu Teste de acerto e, em troca, pode atingir todos os alvos num raio equivalente às suas graduações na Perícia de entrada."
+    },
+    {
+        "id":  "hab_imagem_residual",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "IMAGEM RESIDUAL",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo, Infiltração 8",
+        "desc":  "Durante uma Defesa Ativa em que realizar uma Evasão, você pode consumir um Dado de Combate para ativar este Talento como uma Ação Componente. Se sua defesa ativa for bem-sucedida, você pode automaticamente se mover para qualquer espaço adjacente ao inimigo. Esse movimento igno..."
+    },
+    {
+        "id":  "hab_imitador",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "IMITADOR",
+        "cost":  5,
+        "repeatable":  false,
+        "req":  "Artes performáticas, Subterfúgio 8",
+        "desc":  "Quando vir uma Habilidade sendo usada, você pode tentar consumir 1 PA e rolar um Teste da Perícia de Entrada + Inteligência (DT 15 + graduações exigidas pela Habilidade). Se bem-sucedido nesse Teste, você aprende essa Habilidade temporariamente, podendo usar ela por até 1 minu..."
+    },
+    {
+        "id":  "hab_impacto",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "IMPACTO",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Armas brancas, Arquearia, Desarmado 4",
+        "desc":  "Quando realizar um ataque, você pode consumir um Dado de Combate para aumentar seu Dano Natural em 3. A cada vez que adquirir esse Talento, aumente o Dano extra em 3."
+    },
+    {
+        "id":  "hab_impacto_preciso",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "IMPACTO PRECISO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 6",
+        "desc":  "Quando realizar um ataque corpo-a-corpo focado, você pode consumir um Dado de Combate e sofrer uma penalidade de acerto equivalente a, no máximo, suas graduações na Perícia de entrada. Para cada ponto nessa penalidade, conte o dano rolado pelo ataque como 1 ponto acima do seu ..."
+    },
+    {
+        "id":  "hab_mpeto_de_escudo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ÍMPETO DE ESCUDO",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Armas brancas 4",
+        "desc":  "Quando declarar um ataque com um escudo, você pode consumir um Dado de Combate para ativar esse Talento. Se o ataque for bem-sucedido, você pode rolar um Teste de Força resistido contra Força ou Agilidade do alvo (qualquer dos dois que for mais alto). Se você vencer o Teste Re..."
+    },
+    {
+        "id":  "hab_ind_mito",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "INDÔMITO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 4",
+        "desc":  "No início de cada um de seus turnos, como uma ação livre, você pode consumir um Dado de Combate e rolar um Teste de Resistência Mental. Se for bem-sucedido, você pode ignorar penalidades de PV reduzido até o início de seu próximo turno (DT 10 para etapa 4 e +5 para cada etapa ..."
+    },
+    {
+        "id":  "hab_indu_o_ps_quica",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "INDUÇÃO PSÍQUICA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política 6",
+        "desc":  "Quando um alvo estiver com PE 0, você pode tentar passar em um Teste de Política + Carisma (DT 10 + Graduações do alvo em Política + sua Resistência Mental). Se for bem-sucedido nesse Teste, você pode implantar uma ideia simples, não mais longa que uma única sentença, na mente..."
+    },
+    {
+        "id":  "hab_instinto_de_combate",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "INSTINTO DE COMBATE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 4",
+        "desc":  "Quando for alvo de um Ataque Focado, você recebe um bônus de +5 em sua Defesa Ativa."
+    },
+    {
+        "id":  "hab_investida_agressiva",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "INVESTIDA AGRESSIVA",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Atletismo 4 ou Armas brancas 4 ou Desarmado 4",
+        "desc":  "Quando executar um Ataque em Movimento bem-sucedido, você pode consumir um Dado de Combate e rolar um Teste de Força resistido contra um Teste de Força do alvo. Se você vencer, o alvo será empurrado um metro para trás para cada 5 pontos em que você tiver vencido o Teste de For..."
+    },
+    {
+        "id":  "hab_insuport_vel",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "INSUPORTÁVEL",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política 6",
+        "desc":  "Sempre que executar uma Ação de Fala resistida por um teste de Fala + Calma, você pode desconsiderar a Calma do alvo para efeitos do dano mental causado."
+    },
+    {
+        "id":  "hab_interpela_o_ofensiva",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "INTERPELAÇÃO OFENSIVA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo, Armas Brancas, Desarmado 6",
+        "desc":  "Uma vez por rodada, quando um inimigo tentar se mover na sua Zona de Controle, você pode consumir um Dado de Combate para ativar esse Talento e tentar parar com um ataque feito com uma arma controlada pela perícia de entrada. Esse ataque sofre uma penalidade de -5 em seu Teste..."
+    },
+    {
+        "id":  "hab_l_mina_do_vazio",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LÂMINA DO VAZIO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 12",
+        "desc":  "Quando você realizar um ataque com a Perícia de entrada desse Talento, você pode consumir dois Dados de Combate para ignorar toda a redução de dano física do alvo."
+    },
+    {
+        "id":  "hab_l_mina_da_noite",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LÂMINA DA NOITE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Infiltração 8",
+        "desc":  "Se você realizar um ataque contra um alvo que não tiver te percebido, se o ataque for bem-sucedido, você pode consumir um Dado de Combate para rolar o dano duas vezes e manter o maior resultado."
+    },
+    {
+        "id":  "hab_lan_ador_poderoso",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LANÇADOR PODEROSO",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Atletismo, Desarmado 4",
+        "desc":  "Quando você realizar um lançamento, você pode consumir um Dado de Combate para somar um modificador de +5 em sua Força para efeito da distância máxima e do tamanho do objeto que pode lançar."
+    },
+    {
+        "id":  "hab_lan_amento_m_ltiplo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LANÇAMENTO MÚLTIPLO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado, Atletismo 6",
+        "desc":  "Quando realizar um Lançamento, você pode consumir um Dado de Combate para lançar mais de um objeto de uma única vez contra um único alvo. O número máximo de objetos que você pode lançar é equivalente a metade de suas graduações na Perícia de Entrada e você sofre uma penalidade..."
+    },
+    {
+        "id":  "hab_leitura_din_mica",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LEITURA DINÂMICA",
+        "cost":  1,
+        "repeatable":  false,
+        "req":  "Investigação 2",
+        "desc":  "Você pode realizar Testes prolongados para estudar via livros em uma etapa de tempo abaixo."
+    },
+    {
+        "id":  "hab_levantar_e_seguir",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LEVANTAR E SEGUIR",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Desarmado 2",
+        "desc":  "Você pode negar a condição caído como uma ação livre uma vez por rodada."
+    },
+    {
+        "id":  "hab_l_ngua",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LÍNGUA",
+        "cost":  1,
+        "repeatable":  false,
+        "req":  "",
+        "desc":  "Habilidade Requisito: -- Você é capaz de falar e compreender uma língua além de sua língua nativa. Esse Talento pode ser comprado em três versões: 1 ponto: você é capaz de compreender algumas palavras e frases simples na língua, mas fala pouco. você sofre uma penalidade de -8 ..."
+    },
+    {
+        "id":  "hab_l_ngua_de_faca",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LÍNGUA DE FACA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política 4",
+        "desc":  "Selecione um tipo de Ação de Fala. Você recebe um bônus de +3 em seus Testes de fala quando realiza esse tipo de ação. Esse Talento pode ser adquirido mais de uma vez, cada vez para uma ação diferente."
+    },
+    {
+        "id":  "hab_l_gica_irredut_vel",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "LÓGICA IRREDUTÍVEL",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política, Humanas 6",
+        "desc":  "Quando usando uma prova durante uma ação de fala, você pode usar uma ação de fala adicional para elevar a eficácia da prova em uma etapa."
+    },
+    {
+        "id":  "hab_machine_breaker",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MACHINE BREAKER",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Engenharia 6 ou Investigação 6",
+        "desc":  "Com um simples olhar, você pode identificar detalhes de uma máquina, seu funcionamento e suas falhas. Por 1 PA, você pode rolar um Teste da Perícia de entrada contra uma máquina (DT = 1/100 da Complexidade da máquina). Se bem-sucedido, você pode somar 10 a seu próximo Teste fe..."
+    },
+    {
+        "id":  "hab_maestria_do_oculto",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MAESTRIA DO OCULTO",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Magia 4",
+        "desc":  "Você pode usar suas Liberações menores uma vez mais por rodada."
+    },
+    {
+        "id":  "hab_m_os_firmes",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MÃOS FIRMES",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Armas brancas 4 ou Desarmado 4",
+        "desc":  "Quando tomado como alvo de um desarme, você recebe um bônus de +5 no Teste de Acerto de sua defesa."
+    },
+    {
+        "id":  "hab_martelo_do_rei",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MARTELO DO REI",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas brancas 4",
+        "desc":  "Ao realizar um ataque com uma arma branca que cause dano contundente, você pode consumir um Dado de Combate e aumentar o dano causado em 2 para efeitos de superar o equilíbrio do alvo. A cada vez que adquirir este Talento, aumente o dano extra em 1."
+    },
+    {
+        "id":  "hab_medida_de_emerg_ncia",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MEDIDA DE EMERGÊNCIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Humanas 6 ou Política 6",
+        "desc":  "Em uma situação social, quando um evento de gatilho ocorre devido ao aumento de Tensão, você pode automaticamente realizar uma ação social, mesmo que não seja seu turno."
+    },
+    {
+        "id":  "hab_mentalista",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MENTALISTA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política 6 ou Investigação 6 ou Humanas 6",
+        "desc":  "Ao ativar esse Talento, selecione um alvo que possa observar através de um sentido primário. A partir de então, você pode começar a estudar o alvo, rolando Testes de Investigação + Inteligência (DT 15 + Inteligência do alvo) sobre ele uma vez por minuto por um número máximo de..."
+    },
+    {
+        "id":  "hab_mestre_do_arremesso",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MESTRE DO ARREMESSO",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Desarmado 4",
+        "desc":  "Quando realizar uma derrubada ou arremesso contra um oponente, você pode consumir 1 Dado de Combate para ativar este Talento. Se fizer isso, some metade de suas graduações na Perícia de entrada a seu Tamanho para efeito desse ataque."
+    },
+    {
+        "id":  "hab_mestre_da_cura",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MESTRE DA CURA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Medicina 8 ou Biológicas 8",
+        "desc":  "Seu profundo conhecimento sobre o corpo te permite tratar mesmo das feridas mais terríveis. Você pode restaurar dano pesado ou extremo com os usos da Perícia Medicina."
+    },
+    {
+        "id":  "hab_mestre_do_volante",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MESTRE DO VOLANTE",
+        "cost":  2,
+        "repeatable":  true,
+        "req":  "Veículos 6",
+        "desc":  "Sua capacidade com veículos lhe permite controlar qualquer máquina com maestria. Você pode tratar a Resposta de qualquer veículo como 1 a menos do que seu valor real."
+    },
+    {
+        "id":  "hab_mimese",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MIMESE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes performáticas 8 ou Medicina 8",
+        "desc":  "Controlando seus músculos e movimentos, você consegue alterar sua aparência levemente. Com dez minutos de preparo, você é capaz de ajustar seus músculos e cordas vocais, alterando seu tom de voz e seu semblante. Alvos que tentem lhe reconhecer precisam passar em um Teste resis..."
+    },
+    {
+        "id":  "hab_mira_r_pida",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MIRA RÁPIDA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas de fogo 6 ou Arquearia 6",
+        "desc":  "Uma vez por rodada, no seu turno, você pode mirar como uma ação livre."
+    },
+    {
+        "id":  "hab_monologuista",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MONOLOGUISTA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política 6",
+        "desc":  "Em combate, quando realizar uma ação de fala bem-sucedida contra um alvo, você recebe um bônus cumulativo +2 em seu próximo Teste caso sua ação seguinte seja outra ação de fala."
+    },
+    {
+        "id":  "hab_muralha_incontorn_vel",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "MURALHA INCONTORNÁVEL",
+        "cost":  1,
+        "repeatable":  false,
+        "req":  "Armas brancas 6",
+        "desc":  "Você trata escudos como armas de Alcance 1 para efeitos de Zona de Controle."
+    },
+    {
+        "id":  "hab_olho_do_ca_ador",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "OLHO DO CAÇADOR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Investigação 6",
+        "desc":  "Consuma 1 PA e um Dado de Combate e selecione uma peça de equipamento ou uma parte do corpo de um alvo que você possa observar. Até o início do seu próximo turno, reduza a Redução de Dano da parte selecionada em um número equivalente à suas graduações na Perícia de Entrada."
+    },
+    {
+        "id":  "hab_oportunista",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "OPORTUNISTA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas 6 ou desarmado 6",
+        "desc":  "Quando você conseguir bloquear o movimento de um alvo dentro de sua Zona de Controle, você pode consumir um Dado de Combate e 1 PA para executar um ataque contra esse alvo."
+    },
+    {
+        "id":  "hab_orador",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ORADOR",
+        "cost":  2,
+        "repeatable":  true,
+        "req":  "Artes Performáticas, Humanas, Política 4",
+        "desc":  "Aumente o dano mental causado por suas Ações de Fala em 1."
+    },
+    {
+        "id":  "hab_percep_o_agu_ada",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PERCEPÇÃO AGUÇADA",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Investigação 6",
+        "desc":  "Escolha uma das seguintes Perícias: Armas brancas, armas de fogo, arquearia ou desarmado. Quando realizar um ataque com essa Perícia, sua margem crítica aumenta em 1. Esse Talento pode ser adquirido mais de uma vez, cada vez para uma Perícia diferente."
+    },
+    {
+        "id":  "hab_performance_inspiradora",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PERFORMANCE INSPIRADORA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes performáticas 6",
+        "desc":  "Você pode gastar um minuto realizando uma performance artística e então rolar um Teste de Artes performáticas + Carisma. Alvos que presenciem a sua performance recuperam 2 PE por cada 5 pontos obtidos nesse Teste. Uma vez que um alvo é afetado por esse Talento, ele não pode se..."
+    },
+    {
+        "id":  "hab_palma_vibrat_ria",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PALMA VIBRATÓRIA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado, Medicina 8",
+        "desc":  "Quando realizar um ataque desarmado contra um alvo, você pode consumir um Dado de Combate para ativar esse Talento. O dano do ataque é reduzido pela metade e convertido em Dano Vital."
+    },
+    {
+        "id":  "hab_passo_fantasma",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PASSO FANTASMA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Infiltração 6",
+        "desc":  "Quando você realizar um movimento bem-sucedido iniciado e encerrado dentro da zona de controle de um mesmo inimigo, se você conseguir desenhar uma linha reta entre seu ponto inicial e seu ponto final e essa reta passar pelo inimigo, você pode contar esse inimigo como flanquead..."
+    },
+    {
+        "id":  "hab_passo_defensivo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PASSO DEFENSIVO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo, Desarmado, Armas Brancas 4",
+        "desc":  "Quando um inimigo der um Passo Tático em sua direção, você pode consumir um Dado de Combate e 1 PA para dar um Passo Tático para longe dele."
+    },
+    {
+        "id":  "hab_passo_longo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PASSO LONGO",
+        "cost":  2,
+        "repeatable":  true,
+        "req":  "Atletismo, Desarmado, Armas Brancas 4",
+        "desc":  "Aumente a distância que você pode percorrer com um Passo Tático em 1m."
+    },
+    {
+        "id":  "hab_perseguidor",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PERSEGUIDOR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Atletismo 6",
+        "desc":  "Quando um inimigo adjacente à sua Zona de Controle tentar realizar um movimento que não seja um Passo Tático, você pode consumir um Dado de Combate para realizar um Passo Tático em direção a esse inimigo antes do movimento dele ser iniciado."
+    },
+    {
+        "id":  "hab_p_s_firmes",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PÉS FIRMES",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Armas brancas, desarmado 4",
+        "desc":  "Aumente seu Equilíbrio em 5."
+    },
+    {
+        "id":  "hab_pistoleiro",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PISTOLEIRO",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Armas de Fogo 4",
+        "desc":  "Quando usar uma arma de fogo para atacar um alvo que esteja a uma distância de metros equivalente às suas Graduações em Armas de Fogo, se você consumir um Dado de Combate para melhorar seu acerto, aumente o resultado final do Teste de Acerto em 2. Para cada vez que adquirir es..."
+    },
+    {
+        "id":  "hab_posicionamento_t_tico",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "POSICIONAMENTO TÁTICO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas de fogo, Arquearia, Exatas 8",
+        "desc":  "Quando você for alvo de um ataque com uma arma de longo alcance, você pode consumir um Dado de Combate e rolar sua evasão com a perícia de entrada + Reação. Se sua defesa for bem-sucedida, você pode realizar um ataque contra o atacante."
+    },
+    {
+        "id":  "hab_postura_agressiva",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "POSTURA AGRESSIVA",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas Brancas 4",
+        "desc":  "Quando você escolher aplicar pressão sobre um inimigo, aumente a penalidade causada em 1."
+    },
+    {
+        "id":  "hab_precis_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PRECISÃO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas de Fogo, Arquearia, Exatas 4",
+        "desc":  "Você pode contar a precisão de qualquer arma de longo alcance que usar como 1 a mais do que seu valor real."
+    },
+    {
+        "id":  "hab_prepara_o_perfeita",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PREPARAÇÃO PERFEITA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Humanas, Política 4",
+        "desc":  "Quando usar a ação de Preparar, aumente o resultado final rolado em 10."
+    },
+    {
+        "id":  "hab_presen_a_intimidadora",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PRESENÇA INTIMIDADORA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Política, Artes Performáticas 6",
+        "desc":  "Quando um inimigo te atacar, consuma um Dado de Combate. O Atacante então sofre uma penalidade em seu Teste de Acerto equivalente à diferença entre seu Carisma + Imponência e a Resistência Mental + Coragem dele."
+    },
+    {
+        "id":  "hab_profiling",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PROFILING",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Investigação, Política , Humanas 4",
+        "desc":  "Quando interagindo com um certo indivíduo, você pode tentar um Teste Resistido de Perícia de entrada + Inteligência contra Política + Inteligência. Se vencer, você pode identificar uma informação sobre o alvo (um fato de seu histórico, como sua profissão ou o local onde estudo..."
+    },
+    {
+        "id":  "hab_provocar",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PROVOCAR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "artes performáticas, Desarmado, política 6",
+        "desc":  "Uma vez por rodada, selecione um alvo que possa te perceber. Por 1 PA, você pode realizar uma ação de fala com Sagacidade vs Calma contra o alvo selecionado. Se a ação de fala for bem-sucedida, você não causa dano mental, mas o oponente fica Furioso +1 por uma rodada, +Uma rod..."
+    },
+    {
+        "id":  "hab_punho_mortal",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PUNHO MORTAL",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Desarmado 4",
+        "desc":  "A cada vez que adquirir esse Talento, selecione a Ação Especial de uma arma. Você pode usar essa Ação Especial com seus ataques desarmados."
+    },
+    {
+        "id":  "hab_puxar",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "PUXAR",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas Brancas 4",
+        "desc":  "Quando você estiver com um inimigo agarrado por uma arma branca, some +1 em Testes que você faça para tentar movê-lo"
+    },
+    {
+        "id":  "hab_quebra_terra",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "QUEBRA TERRA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 6",
+        "desc":  "Consuma um Dado de Combate e 1 PA. Você realiza um ataque corpo-a-corpo especial contra um alvo. Você pode comparar o dano desse ataque ao Equilíbrio do alvo mesmo que o alvo seja bem-sucedido numa tentativa de desviar."
+    },
+    {
+        "id":  "hab_quebrador_de_c_digos",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "QUEBRADOR DE CÓDIGOS",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Informática 6",
+        "desc":  "Reduza em uma etapa o tempo entre rolamentos durante um Teste prolongado de informática feito para invadir um sistema."
+    },
+    {
+        "id":  "hab_quebrar_ritmo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "QUEBRAR RITMO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 4",
+        "desc":  "Quando um alvo realizar um ataque corpo-a-corpo contra você e a ação antecedente do atacante também tiver sido um ataque contra você, você pode consumir um Dado de Combate para forçar o oponente a rolar seu Teste de Acerto duas vezes e manter o menor resultado."
+    },
+    {
+        "id":  "hab_recarga_r_pida",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "RECARGA RÁPIDA",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas de fogo 6",
+        "desc":  "Quando realizar uma recarga rápida, some um bônus de +3 ao resultado."
+    },
+    {
+        "id":  "hab_recarga_ousada",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "RECARGA OUSADA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas de fogo 6",
+        "desc":  "Uma vez por rodada, você pode tentar realizar uma recarga rápida, sofrendo no teste dessa uma penalidade de -5. Se a recarga rápida for bem-sucedida, você pode se Rebalancear como uma ação livre."
+    },
+    {
+        "id":  "hab_raz_o_dedutiva",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "RAZÃO DEDUTIVA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Investigação, Exatas 8",
+        "desc":  "Quando estiver observando uma máquina ou um lugar, como uma ação simples, você pode tentar um Teste de Investigação + Inteligência (DT 20). Se for bem-sucedido nesse Teste, você consegue deduzir perfeitamente a estrutura do local (como a disposição dos seus cômodos, o número d..."
+    },
+    {
+        "id":  "hab_reconstitui_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "RECONSTITUIÇÃO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Investigação, Exatas 8",
+        "desc":  "Por 2 PA, você pode analisar um ambiente, buscando pistas para reconstruir fatos ocorridos ali. Faça um Teste de Investigação + Inteligência (DT 20). Se bem-sucedido, você consegue rastrear eventos ocorridos nos últimos dez minutos, mais dez minutos para cada 5 pontos na marge..."
+    },
+    {
+        "id":  "hab_reverter_fluxo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "REVERTER FLUXO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 6",
+        "desc":  "Ao realizar um contra-ataque, você pode consumir um Dado de Combate para somar metade da Força do seu atacante como um modificador físico à sua Força para efeitos do dano causado."
+    },
+    {
+        "id":  "hab_ref_gio_da_raz_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "REFÚGIO DA RAZÃO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes performáticas, Política 6",
+        "desc":  "Em seu turno de fala, role um Teste de fala + Calma (DT 15). Se o seu resultado superar a DT, e para cada 5 a mais além desse valor, some +1 à sua Resistência Mental até o início de seu próximo turno de fala."
+    },
+    {
+        "id":  "hab_rejei_o_de_autoridade",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "REJEIÇÃO DE AUTORIDADE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Magia 8",
+        "desc":  "Quando um inimigo ativar seu Território Especial, se você vencer o Teste de Ativação, o Território Especial será negado para todos os personagens nesta rodada."
+    },
+    {
+        "id":  "hab_reposicionar",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "REPOSICIONAR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado 4",
+        "desc":  "Quando você se Reequilibrar estando agarrado, você recupera todos os Dados de Combate que recuperaria normalmente."
+    },
+    {
+        "id":  "hab_ricochetear",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "RICOCHETEAR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Arqueria, Armas de fogo 8",
+        "desc":  "Quando realizar um disparo com a Perícia de entrada, você pode consumir um Dado de Combate e aceitar sofrer uma penalidade de -5 em seu Teste de acerto para, em troca, ricochetear o disparo contra uma parede ou outra superfície sólida, alterando sua direção."
+    },
+    {
+        "id":  "hab_ritmo_combinado",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "RITMO COMBINADO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 4",
+        "desc":  "Se você escolher atacar um alvo que tenha sido atacado, nessa mesma rodada, por um aliado que também tenha esse Talento, você recebe um bônus de +3 em seu Teste de Acerto. Caso mais de um aliado com esse Talento tenha atacado esse mesmo alvo, cada ataque adicional aumentará o ..."
+    },
+    {
+        "id":  "hab_sakura_fubuki",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "SAKURA FUBUKI",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo, Armas brancas, Desarmado 4",
+        "desc":  "Se você realizar um contra-ataque bem-sucedido após aparar um ataque, você pode consumir um Dado de Combate para contar seu dano como o dobro do valor normal para efeitos de superar o Equilíbrio do oponente."
+    },
+    {
+        "id":  "hab_saque_r_pido",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "SAQUE RÁPIDO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas brancas, armas de fogo 4",
+        "desc":  "Quando rolar um Teste para sacar uma arma da categoria selecionada, você recebe um bônus de +3 no resultado ."
+    },
+    {
+        "id":  "hab_senso_de_ritmo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "SENSO DE RITMO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas Brancas, Atletismo, Desarmado 6",
+        "desc":  "Quando realizar uma Evasão bem-sucedida, você pode automaticamente consumir 1 PA para se Rebalancear."
+    },
+    {
+        "id":  "hab_sobrecarregar",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "SOBRECARREGAR",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Magia 4",
+        "desc":  "Quando ativar uma Habilidade sobrenatural, você pode consumir um Dado de Combate e 1 PM adicional para aumentar o Nível efetivo da habilidade em 1. Para cada vez que adquirir esta Habilidade, aumente o ganho de Nível efetivo e o consumo de PM em 1."
+    },
+    {
+        "id":  "hab_soco_de_uma_polegada",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "SOCO DE UMA POLEGADA",
+        "cost":  2,
+        "repeatable":  false,
+        "req":  "Desarmado 6",
+        "desc":  "Quando realizar um ataque desarmado contra um alvo, você pode consumir um Dado de Combate e sofrer uma penalidade de -5 em seu Teste de acerto. Se o ataque fizer contato, você e o alvo rolam um Teste Resistido de Força. Se você vencer o Teste, o alvo é empurrado para trás um m..."
+    },
+    {
+        "id":  "hab_sem_sombra",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "SEM SOMBRA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Infiltração 6",
+        "desc":  "Quando você falhar em um Teste de Infiltração, você pode escolher deixar para trás uma pequena pista de sua presença, como um boneco ou pegadas, e, em troca, rolar o Teste novamente. Você não pode usar essa habilidade duas vezes em sequência."
+    },
+    {
+        "id":  "hab_star_power",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "STAR POWER",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Artes Performáticas, Política 6",
+        "desc":  "Um número de vezes por debate equivalente a metade de suas graduações na Perícia de entrada, você pode dobrar o dano mental causado."
+    },
+    {
+        "id":  "hab_supera_o",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "SUPERAÇÃO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo, Armas Brancas, Arquearia, Desarmado 4",
+        "desc":  "Por 1 PA, role um Teste da Perícia de entrada + Resistência. Você recebe um modificador físico em seu bônus de Força ou Agilidade equivalente a 1 para cada 5 pontos no resultado desse Teste por uma rodada."
+    },
+    {
+        "id":  "hab_tempestade_de_flechas",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "TEMPESTADE DE FLECHAS",
+        "cost":  5,
+        "repeatable":  false,
+        "req":  "Arquearia 4",
+        "desc":  "Quando realizar um ataque com um arco e flecha, você pode consumir um Dado de Combate para fazer disparos automáticos, contando sua taxa de disparo como metade de suas graduações em Arquearia."
+    },
+    {
+        "id":  "hab_tempestade_s_bita",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "TEMPESTADE SÚBITA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, desarmado 6",
+        "desc":  "Quando você for bem-sucedido em uma defesa ativa feita como parte de um contra-ataque, você pode consumir um Dado de Combate para ativar esse Talento. Seu contra-ataque não causa dano, mas, no lugar disso, deixa o alvo Exausto +1 por uma rodada para cada 5 pontos de dano que e..."
+    },
+    {
+        "id":  "hab_tiro_interceptador",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "TIRO INTERCEPTADOR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas de Fogo, Arquearia, Investigação 10",
+        "desc":  "Quando for alvo de um ataque com armas de fogo, você pode consumir um Dado de Combate para reagir realizando um contra-ataque especial com uma arma de longo alcance que tenha. Role um Teste de Acerto contra o Teste de Acerto do oponente . Se você vencer, você bloqueia o ataque..."
+    },
+    {
+        "id":  "hab_travar_e_deslocar",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "TRAVAR E DESLOCAR",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Desarmado 4",
+        "desc":  "Uma vez que tenha agarrado um membro de um alvo, você pode escolher realizar um ataque para deslocar esse membro. Role Teste resistido de Força + Desarmado contra Força + Desarmado ou Agilidade + Desarmado desse alvo. Se vencer, você pode aplicar seu Dano Natural ao membro e d..."
+    },
+    {
+        "id":  "hab_treinamento_de_escudo",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "TREINAMENTO DE ESCUDO",
+        "cost":  1,
+        "repeatable":  true,
+        "req":  "Armas brancas 4",
+        "desc":  "Reduz em 1 a penalidade de acerto causada por escudos, até uma penalidade mínima de 0."
+    },
+    {
+        "id":  "hab_tuning_r_pido",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "TUNING RÁPIDO",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Veículos, Profissão, Exatas 6",
+        "desc":  "Selecione um veículo em que possa mexer e faça um Teste da Perícia de entrada + Inteligência. Para cada 5 pontos obtidos nesse Teste, você pode adicionar uma melhoria a esse veículo. Essas melhorias se mantêm por apenas uma hora antes de pararem de funcionar. Essa ação toma 15..."
+    },
+    {
+        "id":  "hab_velocista",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "VELOCISTA",
+        "cost":  3,
+        "repeatable":  true,
+        "req":  "Atletismo 4",
+        "desc":  "Seu multiplicador de velocidade em corrida aumenta em 0,5."
+    },
+    {
+        "id":  "hab_virada_r_pida",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "VIRADA RÁPIDA",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Atletismo 6",
+        "desc":  "Você pode contar todo o seu movimento, independentemente de direção, para efeito de seus ataques em movimento."
+    },
+    {
+        "id":  "hab_zona_de_tempestade",
+        "kind":  "habilidade",
+        "cat":  "habilidade",
+        "name":  "ZONA DE TEMPESTADE",
+        "cost":  3,
+        "repeatable":  false,
+        "req":  "Armas brancas, Desarmado 6",
+        "desc":  "Sua Zona de Controle é tratada como Terreno Desfavorável por todos os inimigos."
+    }
+];

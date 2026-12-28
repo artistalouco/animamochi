@@ -8,13 +8,65 @@ import {
   EFFECT_FIELDS,
   NATURAL_TALENTS,
   FLAWS_CATALOG,
+  HABILIDADES_CATALOG,
   computeTalentBonuses,
   formatEffectsSummary
-} from "./talents-data.js?v=20261227bd";
+} from "./talents-data.js?v=20261227bg";
 
-const CAT_LABELS = Object.fromEntries(
-  [...TALENT_CATEGORIES, ...FLAW_CATEGORIES].map((c) => [c.key, c.label])
-);
+function normSkill(s) {
+  return String(s || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Avalia se a ficha atende ao requisito de perícia de uma Habilidade.
+ * Exemplos:
+ * - "Atletismo, Armas Brancas, Desarmado 6" -> qualquer uma >= 6
+ * - "Desarmado 6 ou Medicina 6" -> qualquer par >= nível
+ * - "4 na Perícia selecionada" -> qualquer perícia >= 4
+ */
+function checkSkillRequirement(reqStr, skillTotals) {
+  const raw = String(reqStr || "").replace(/\[[^\]]+\]/g, "").trim();
+  if (!raw || raw === "--" || raw === "-") return { ok: true, raw: "" };
+  const skills = skillTotals || {};
+
+  const selMatch = raw.match(/^(\d+)\s+na\s+per[ií]cia/i);
+  if (selMatch) {
+    const need = Number(selMatch[1]) || 0;
+    const ok = Object.values(skills).some((v) => Number(v) >= need);
+    return { ok, raw };
+  }
+
+  // Divide em alternativas por "ou" ou ","
+  const parts = raw.split(/\s+ou\s+|,/i).map((p) => p.trim()).filter(Boolean);
+  const parsed = parts.map((p) => {
+    const m = p.match(/^(.+?)\s+(\d+)\s*$/);
+    if (m) return { name: normSkill(m[1]), level: Number(m[2]) || 0 };
+    return { name: normSkill(p), level: null };
+  });
+
+  // Se houver um nível só no final ("Atletismo, Armas Brancas, Desarmado 6"), propaga para trás
+  let lastLevel = null;
+  for (let i = parsed.length - 1; i >= 0; i--) {
+    if (parsed[i].level !== null) lastLevel = parsed[i].level;
+    else if (lastLevel !== null) parsed[i].level = lastLevel;
+  }
+
+  const checks = parsed.filter((x) => x.name && x.level !== null);
+  if (checks.length === 0) return { ok: true, raw };
+
+  const ok = checks.some((c) => (Number(skills[c.name]) || 0) >= c.level);
+  return { ok, raw };
+}
+
+const CAT_LABELS = {
+  ...Object.fromEntries([...TALENT_CATEGORIES, ...FLAW_CATEGORIES].map((c) => [c.key, c.label])),
+  habilidade: "Habilidade"
+};
 
 function tUid(prefix = "tal") {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -47,7 +99,8 @@ export function createTalentsController({ containerEl, onSave }) {
     ppHab: 0,
     ppHabSob: 0,
     ppTec: 0,
-    limFalha: 0
+    limFalha: 0,
+    skillTotals: {}
   };
 
   let catalogModal = null;
@@ -72,7 +125,7 @@ export function createTalentsController({ containerEl, onSave }) {
       searchInp.type = "search";
       searchInp.placeholder = "Buscar talento ou falha...";
       const kindSel = el("select", "notes-select");
-      for (const [v, l] of [["talent", "Talentos Naturais"], ["flaw", "Falhas"]]) {
+      for (const [v, l] of [["talent", "Talentos Naturais"], ["habilidade", "Habilidades"], ["flaw", "Falhas"]]) {
         const o = el("option", "", l); o.value = v; kindSel.appendChild(o);
       }
       const catSel = el("select", "notes-select");
@@ -93,10 +146,11 @@ export function createTalentsController({ containerEl, onSave }) {
         const k = kindSel.value;
         catSel.innerHTML = "";
         const allOpt = el("option", "", "Todas categorias"); allOpt.value = "all"; catSel.appendChild(allOpt);
-        const src = k === "flaw" ? FLAW_CATEGORIES : TALENT_CATEGORIES;
+        const src = k === "flaw" ? FLAW_CATEGORIES : k === "habilidade" ? [] : TALENT_CATEGORIES;
         for (const c of src) {
           const o = el("option", "", c.label); o.value = c.key; catSel.appendChild(o);
         }
+        catSel.hidden = k === "habilidade";
       };
       populateCats();
       catalogModal._populateCats = populateCats;
@@ -137,6 +191,10 @@ export function createTalentsController({ containerEl, onSave }) {
 
   function addFromCatalog(def, payWith = "pc", tierIdx = 0) {
     if (!currentCtx.editable) return;
+    if (def.kind === "habilidade") {
+      const reqCheck = checkSkillRequirement(def.req, currentCtx.skillTotals);
+      if (!reqCheck.ok) return;
+    }
     const tier = Array.isArray(def.tiers) && def.tiers[tierIdx] ? def.tiers[tierIdx] : null;
     const entry = {
       id: tUid(def.kind === "flaw" ? "flw" : "tal"),
@@ -149,6 +207,7 @@ export function createTalentsController({ containerEl, onSave }) {
       qty: 1,
       repeatable: Boolean(def.repeatable),
       payWith: def.kind === "flaw" ? "pc" : payWith,
+      req: def.req || "",
       desc: tier ? `${def.desc} ${tier.desc}` : def.desc,
       notes: "",
       tiers: Array.isArray(def.tiers) ? def.tiers : null,
@@ -176,11 +235,11 @@ export function createTalentsController({ containerEl, onSave }) {
     const cat = catSel.value;
     listEl.innerHTML = "";
 
-    const source = kind === "flaw" ? FLAWS_CATALOG : NATURAL_TALENTS;
+    const source = kind === "flaw" ? FLAWS_CATALOG : kind === "habilidade" ? HABILIDADES_CATALOG : NATURAL_TALENTS;
     const filtered = source.filter((item) => {
-      if (cat !== "all" && item.cat !== cat) return false;
+      if (kind !== "habilidade" && cat !== "all" && item.cat !== cat) return false;
       if (!q) return true;
-      return `${item.name} ${item.desc || ""}`.toLowerCase().includes(q);
+      return `${item.name} ${item.req || ""} ${item.desc || ""}`.toLowerCase().includes(q);
     });
 
     if (filtered.length === 0) {
@@ -194,7 +253,15 @@ export function createTalentsController({ containerEl, onSave }) {
       const titleLine = el("div", "eq-name-wrap");
       titleLine.appendChild(el("strong", "", def.name));
       titleLine.appendChild(el("span", `eq-badge ${def.kind === "flaw" ? "eq-badge-err" : ""}`, CAT_LABELS[def.cat] || def.cat));
+      const reqCheck = def.kind === "habilidade"
+        ? checkSkillRequirement(def.req, currentCtx.skillTotals)
+        : { ok: true, raw: "" };
       if (def.repeatable) titleLine.appendChild(el("span", "eq-badge eq-badge-mat", "R"));
+      if (def.req) {
+        const rBadge = el("span", `eq-badge ${reqCheck.ok ? "eq-badge-ok" : "eq-badge-err"}`, `${reqCheck.ok ? "✓" : "✕"} Req: ${def.req}`);
+        rBadge.title = reqCheck.ok ? "Requisito de perícia atendido" : "Perícia da ficha não atinge o requisito";
+        titleLine.appendChild(rBadge);
+      }
       const fx = formatEffectsSummary(def.effects, 1);
       if (fx) titleLine.appendChild(el("span", "eq-badge eq-badge-mag", fx));
       info.appendChild(titleLine);
@@ -223,11 +290,13 @@ export function createTalentsController({ containerEl, onSave }) {
       } else {
         const bPc = el("button", "btn btn-primary sheets-mini-btn", "+ PC");
         bPc.type = "button";
-        bPc.title = "Adquirir usando Pontos de Criação (PC)";
+        bPc.disabled = !reqCheck.ok;
+        bPc.title = reqCheck.ok ? "Adquirir usando Pontos de Criação (PC)" : `Requisito não atendido (${def.req})`;
         bPc.addEventListener("click", () => addFromCatalog(def, "pc", tierSel ? Number(tierSel.value) : 0));
         const bPp = el("button", "btn btn-ghost sheets-mini-btn", "+ PP×2");
         bPp.type = "button";
-        bPp.title = "Adquirir usando Pontos de Perícia (dobro do custo em PC)";
+        bPp.disabled = !reqCheck.ok;
+        bPp.title = reqCheck.ok ? "Adquirir usando Pontos de Perícia (dobro do custo em PC)" : `Requisito não atendido (${def.req})`;
         bPp.addEventListener("click", () => addFromCatalog(def, "pp", tierSel ? Number(tierSel.value) : 0));
         acts.append(bPc, bPp);
       }
@@ -390,7 +459,12 @@ export function createTalentsController({ containerEl, onSave }) {
     }
     card.appendChild(head);
 
-    const list = currentList.filter((x) => x && (kind === "flaw" ? x.kind === "flaw" : x.kind !== "flaw"));
+    const list = currentList.filter((x) => {
+      if (!x) return false;
+      if (kind === "flaw") return x.kind === "flaw";
+      if (kind === "habilidade") return x.kind === "habilidade";
+      return x.kind !== "flaw" && x.kind !== "habilidade";
+    });
     if (list.length === 0) {
       card.appendChild(el("div", "eq-empty", editable ? "Nenhum registro ainda. Use + Catálogo para adicionar." : "Nenhum registro."));
       return card;
@@ -413,6 +487,10 @@ export function createTalentsController({ containerEl, onSave }) {
       const nw = el("div", "eq-name-wrap");
       nw.appendChild(el("span", "eq-item-name", en.name));
       if (en.tierLabel) nw.appendChild(el("span", "eq-badge", en.tierLabel));
+      if (en.req) {
+        const rc = en.kind === "habilidade" ? checkSkillRequirement(en.req, currentCtx.skillTotals) : { ok: true };
+        nw.appendChild(el("span", `eq-badge ${rc.ok ? "eq-badge-ok" : "eq-badge-err"}`, `${rc.ok ? "✓" : "✕"} Req: ${en.req}`));
+      }
       const fx = formatEffectsSummary(en.effects, en.qty || 1);
       if (fx) nw.appendChild(el("span", "eq-badge eq-badge-mag", fx));
       tdName.appendChild(nw);
@@ -504,6 +582,7 @@ export function createTalentsController({ containerEl, onSave }) {
     containerEl.appendChild(top);
 
     containerEl.appendChild(renderSectionCard("TALENTOS NATURAIS", "talent", ctx.editable));
+    containerEl.appendChild(renderSectionCard("HABILIDADES", "habilidade", ctx.editable));
     containerEl.appendChild(renderSectionCard("FALHAS (FÍSICAS, MENTAIS & SOBRENATURAIS)", "flaw", ctx.editable));
   }
 
