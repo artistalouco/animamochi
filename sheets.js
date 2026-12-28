@@ -10,8 +10,13 @@ import {
 import { createEquipmentController, computeEquipmentSummary } from "./equipment.js?v=20261227bg";
 import { createTalentsController } from "./talents.js?v=20261227bg";
 import { computeTalentBonuses } from "./talents-data.js?v=20261227bg";
-import { createSupernaturalController } from "./supernatural.js?v=20261227bn";
-import { computeSupernaturalTotals } from "./supernatural-data.js?v=20261227bn";
+import { createSupernaturalController } from "./supernatural.js?v=20261228p";
+import { computeSupernaturalTotals } from "./supernatural-data.js?v=20261228p";
+import { exportSheetJson, exportFolderJson, parseImportJsonText } from "./sheet-io.js?v=20261228c";
+import { createSheetGeneratorModal } from "./sheet-generator.js?v=20261228c";
+import { createPixelIcon } from "./attr-icons.js?v=20261228k";
+import { SKILLS_GUIDE } from "./skills-data.js?v=20261228l";
+import { createSkillIllustrationSvg } from "./skill-svgs.js?v=20261228l";
 
 const DEFAULT_FOLDERS = [
   { id: "players", name: "Jogadores", parentId: "", order: 0 },
@@ -473,6 +478,10 @@ export function createSheetsController(getContext) {
   const sidebarListEl = document.getElementById("sheets-tree-list");
   const searchInputEl = document.getElementById("sheets-search-input");
   const addFolderBtn = document.getElementById("sheets-add-folder-btn");
+  const genSheetBtn = document.getElementById("sheets-gen-btn");
+  const importSheetBtn = document.getElementById("sheets-import-btn");
+  const importSheetFileEl = document.getElementById("sheets-import-file");
+  const exportSheetBtn = document.getElementById("sheet-export-btn");
   const addSheetBtn = document.getElementById("sheets-add-sheet-btn");
   const emptyEl = document.getElementById("sheet-editor-empty");
   const editorEl = document.getElementById("sheet-editor-panel");
@@ -544,13 +553,38 @@ export function createSheetsController(getContext) {
   const srPaEl = document.getElementById("sr-pa");
   const srCancelBtnEl = document.getElementById("sr-cancel-btn");
   const subtabGeneralBtn = document.getElementById("sheet-subtab-general");
+  const subtabHealthBtn = document.getElementById("sheet-subtab-health");
+  const subtabRollsBtn = document.getElementById("sheet-subtab-rolls");
+  const subtabCtrlBtn = document.getElementById("sheet-subtab-ctrl");
   const subtabEquipBtn = document.getElementById("sheet-subtab-equip");
   const subtabTalentsBtn = document.getElementById("sheet-subtab-talents");
   const subtabSupBtn = document.getElementById("sheet-subtab-sup");
   const generalPanelEl = document.getElementById("sheet-general-panel");
+  const healthPanelEl = document.getElementById("sheet-health-panel");
+  const rollsTabPanelEl = document.getElementById("sheet-rolls-tab-panel");
+  const ctrlTabPanelEl = document.getElementById("sheet-ctrl-tab-panel");
   const equipPanelEl = document.getElementById("sheet-equip-panel");
   const talentsPanelEl = document.getElementById("sheet-talents-panel");
   const supPanelEl = document.getElementById("sheet-sup-panel");
+
+  const healthPartsEl = document.getElementById("sheet-health-parts");
+  const shRdModEl = document.getElementById("sh-rd-mod");
+  const shReqForEl = document.getElementById("sh-req-for");
+  const shEqBaseEl = document.getElementById("sh-eq-base");
+  const shEqModEl = document.getElementById("sh-eq-mod");
+  const shEqTotalEl = document.getElementById("sh-eq-total");
+  const shReachEl = document.getElementById("sh-reach");
+  const shDmgHeavyEl = document.getElementById("sh-dmg-heavy");
+  const shDmgExtremeEl = document.getElementById("sh-dmg-extreme");
+  const healthPartRefs = new Map();
+  const HEALTH_PART_DEFS = [
+    { key: "head", label: "Cabeça" },
+    { key: "body", label: "Tronco" },
+    { key: "armLeft", label: "Braço Esq." },
+    { key: "armRight", label: "Braço Dir." },
+    { key: "legLeft", label: "Perna Esq." },
+    { key: "legRight", label: "Perna Dir." }
+  ];
   let activeSheetSubtab = "general";
   let editingSheetRollId = null;
 
@@ -736,37 +770,30 @@ export function createSheetsController(getContext) {
       emitSheetSync(sheetId, it);
       if (selectedId === sheetId) {
         renderSheetRolls(it, canEditSheet(it));
-        setSheetSubtab("general");
+        setSheetSubtab("rolls");
       }
     }
   });
 
   function setSheetSubtab(tab) {
-    activeSheetSubtab = tab === "equip" ? "equip" : tab === "talents" ? "talents" : tab === "sup" ? "sup" : "general";
-    if (subtabGeneralBtn) {
-      const active = activeSheetSubtab === "general";
-      subtabGeneralBtn.classList.toggle("is-active", active);
-      subtabGeneralBtn.setAttribute("aria-selected", active ? "true" : "false");
+    activeSheetSubtab = ["health", "rolls", "ctrl", "equip", "talents", "sup"].includes(tab) ? tab : "general";
+    const pairs = [
+      ["general", subtabGeneralBtn, generalPanelEl],
+      ["health", subtabHealthBtn, healthPanelEl],
+      ["rolls", subtabRollsBtn, rollsTabPanelEl],
+      ["ctrl", subtabCtrlBtn, ctrlTabPanelEl],
+      ["equip", subtabEquipBtn, equipPanelEl],
+      ["talents", subtabTalentsBtn, talentsPanelEl],
+      ["sup", subtabSupBtn, supPanelEl]
+    ];
+    for (const [key, btn, panel] of pairs) {
+      const active = activeSheetSubtab === key;
+      if (btn) {
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      }
+      if (panel) panel.hidden = !active;
     }
-    if (subtabEquipBtn) {
-      const active = activeSheetSubtab === "equip";
-      subtabEquipBtn.classList.toggle("is-active", active);
-      subtabEquipBtn.setAttribute("aria-selected", active ? "true" : "false");
-    }
-    if (subtabTalentsBtn) {
-      const active = activeSheetSubtab === "talents";
-      subtabTalentsBtn.classList.toggle("is-active", active);
-      subtabTalentsBtn.setAttribute("aria-selected", active ? "true" : "false");
-    }
-    if (subtabSupBtn) {
-      const active = activeSheetSubtab === "sup";
-      subtabSupBtn.classList.toggle("is-active", active);
-      subtabSupBtn.setAttribute("aria-selected", active ? "true" : "false");
-    }
-    if (generalPanelEl) generalPanelEl.hidden = activeSheetSubtab !== "general";
-    if (equipPanelEl) equipPanelEl.hidden = activeSheetSubtab !== "equip";
-    if (talentsPanelEl) talentsPanelEl.hidden = activeSheetSubtab !== "talents";
-    if (supPanelEl) supPanelEl.hidden = activeSheetSubtab !== "sup";
     const item = selectedId ? items[selectedId] : null;
     if (activeSheetSubtab === "equip" && item) {
       const totals = getBaseTotals(item);
@@ -786,6 +813,9 @@ export function createSheetsController(getContext) {
   }
 
   if (subtabGeneralBtn) subtabGeneralBtn.addEventListener("click", () => setSheetSubtab("general"));
+  if (subtabHealthBtn) subtabHealthBtn.addEventListener("click", () => setSheetSubtab("health"));
+  if (subtabRollsBtn) subtabRollsBtn.addEventListener("click", () => setSheetSubtab("rolls"));
+  if (subtabCtrlBtn) subtabCtrlBtn.addEventListener("click", () => setSheetSubtab("ctrl"));
   if (subtabEquipBtn) subtabEquipBtn.addEventListener("click", () => setSheetSubtab("equip"));
   if (subtabTalentsBtn) subtabTalentsBtn.addEventListener("click", () => setSheetSubtab("talents"));
   if (subtabSupBtn) subtabSupBtn.addEventListener("click", () => setSheetSubtab("sup"));
@@ -965,6 +995,9 @@ export function createSheetsController(getContext) {
     if (deleteBtnEl) {
       deleteBtnEl.hidden = !editable;
     }
+    if (exportSheetBtn) {
+      exportSheetBtn.hidden = !isGm;
+    }
 
     if (metaEl) {
       const tInfo = SHEET_TYPES[item.type] || SHEET_TYPES.player;
@@ -1079,6 +1112,8 @@ export function createSheetsController(getContext) {
         help.className = "sheet-attr-help";
         help.textContent = "?";
         help.title = def.desc;
+        const pxIc = createPixelIcon(def.key, `sheet-px-icon px-base px-${def.key}`);
+        if (pxIc) info.appendChild(pxIc);
         info.append(abbr, name, sizeTag, help);
 
         const ctrls = document.createElement("div");
@@ -1139,6 +1174,8 @@ export function createSheetsController(getContext) {
         help.className = "sheet-attr-help";
         help.textContent = "?";
         help.title = def.desc;
+        const pxIcD = createPixelIcon(def.key, `sheet-px-icon px-der px-${def.key}`);
+        if (pxIcD) info.appendChild(pxIcD);
         info.append(abbr, name, formula, help);
 
         const ctrls = document.createElement("div");
@@ -1192,6 +1229,8 @@ export function createSheetsController(getContext) {
         help.className = "sheet-attr-help";
         help.textContent = "?";
         help.title = def.desc;
+        const pxIcV = createPixelIcon(def.key, `sheet-px-icon px-vital px-${def.key}`);
+        if (pxIcV) info.appendChild(pxIcV);
         info.append(abbr, name, formula, help);
 
         const ctrls = document.createElement("div");
@@ -1224,6 +1263,16 @@ export function createSheetsController(getContext) {
         penEl.textContent = "Pen: 0";
         condWrap.append(condSel, penEl);
 
+        const barWrap = document.createElement("div");
+        barWrap.className = `sheet-vital-bar is-${def.key}`;
+        barWrap.title = `${def.name} atual / máximo (espelhado do Jogo/Token)`;
+        const barFill = document.createElement("div");
+        barFill.className = "sheet-vital-bar-fill";
+        const barTxt = document.createElement("span");
+        barTxt.className = "sheet-vital-bar-txt";
+        barTxt.textContent = "0 / 0";
+        barWrap.append(barFill, barTxt);
+
         modInp.addEventListener("input", () => {
           const item = selectedId ? items[selectedId] : null;
           if (!item || !canEditSheet(item)) return;
@@ -1244,9 +1293,9 @@ export function createSheetsController(getContext) {
           queueSave({ conditions: nextConds });
         });
 
-        row.append(info, ctrls, condWrap);
+        row.append(info, ctrls, barWrap, condWrap);
         vitalsListEl.appendChild(row);
-        vitalRefs.set(def.key, { baseRo, modInp, totalEl, condSel, penEl, def });
+        vitalRefs.set(def.key, { baseRo, modInp, totalEl, condSel, penEl, barFill, barTxt, def });
       }
     }
 
@@ -1293,6 +1342,8 @@ export function createSheetsController(getContext) {
           help.className = "sheet-attr-help";
           help.textContent = "?";
           help.title = p.desc;
+          const pxIcP = createPixelIcon(p.key, `sheet-px-icon px-psych px-${p.key}`);
+          if (pxIcP) top.appendChild(pxIcP);
           top.append(abbr, nm, help);
           const inp = makeNumInput(p.name);
           inp.addEventListener("input", () => {
@@ -1339,8 +1390,17 @@ export function createSheetsController(getContext) {
             row.appendChild(tickInp);
           }
           const nm = document.createElement("span");
-          nm.className = "sheet-skill-name";
+          nm.className = "sheet-skill-name sheet-skill-clickable";
           nm.textContent = sk.name;
+          nm.title = `Clique para ver o guia didático de ${sk.name}`;
+          nm.addEventListener("click", () => openSkillInfoModal(sk.key, sk.name));
+          const infoIc = document.createElement("button");
+          infoIc.type = "button";
+          infoIc.className = "sheet-skill-info-btn";
+          infoIc.textContent = "?";
+          infoIc.title = `Como usar ${sk.name}`;
+          infoIc.setAttribute("aria-label", `Informações sobre ${sk.name}`);
+          infoIc.addEventListener("click", (ev) => { ev.stopPropagation(); openSkillInfoModal(sk.key, sk.name); });
           const ctrls = document.createElement("div");
           ctrls.className = "sheet-attr-controls";
           const baseInp = makeNumInput(`${sk.name} Base`);
@@ -1365,7 +1425,7 @@ export function createSheetsController(getContext) {
           baseInp.addEventListener("input", onSkChange);
           modInp.addEventListener("input", onSkChange);
           ctrls.append(baseInp, op, modInp, eq, totalEl);
-          row.append(nm, ctrls);
+          row.append(nm, infoIc, ctrls);
           skillsListEl.appendChild(row);
           skillRefs.set(sk.key, { row, baseInp, modInp, totalEl, tickInp, name: sk.name, isCombat: Boolean(grp.isCombat) });
 
@@ -1572,6 +1632,17 @@ export function createSheetsController(getContext) {
       refs.condSel.className = `sheet-cond-select stage-${st}`;
       refs.penEl.textContent = pen === 0 ? "Pen: 0" : `Pen: ${pen}`;
       refs.penEl.classList.toggle("is-pen", pen < 0);
+      if (refs.barFill && refs.barTxt) {
+        const maxVal = Math.max(0, baseVal + modVal);
+        const cb = item?.currentBars;
+        const curKey = `${key}Cur`;
+        const maxKey = `${key}Max`;
+        const dispMax = cb && Number(cb[maxKey]) > 0 ? Number(cb[maxKey]) : maxVal;
+        const dispCur = cb && cb[curKey] !== undefined ? Number(cb[curKey]) : dispMax;
+        const pct = dispMax > 0 ? Math.max(0, Math.min(100, (dispCur / dispMax) * 100)) : 0;
+        refs.barFill.style.width = `${pct}%`;
+        refs.barTxt.textContent = `${Math.round(dispCur)} / ${Math.round(dispMax)}`;
+      }
     }
     if (dcRef) {
       const dcKey = item?.dcSkillKey || "";
@@ -1595,7 +1666,150 @@ export function createSheetsController(getContext) {
     syncPsychMeta(item);
     syncCargoDisplay(item, effTotals);
     syncControlDisplay(item, rawTotals, lvl);
+    syncHealthDisplay(item, canEditSheet(item));
     refreshZeroDims();
+  }
+
+  function ensureHealthBuilt() {
+    if (!healthPartsEl || healthPartRefs.size > 0) return;
+    healthPartsEl.innerHTML = "";
+    const head = document.createElement("div");
+    head.className = "shp-row shp-head";
+    for (const h of ["Parte", "PV Atual / Máx", "RD Base", "RD Arm.", "RD Total"]) {
+      const s = document.createElement("span");
+      s.textContent = h;
+      head.appendChild(s);
+    }
+    healthPartsEl.appendChild(head);
+
+    for (const def of HEALTH_PART_DEFS) {
+      const row = document.createElement("div");
+      row.className = "shp-row";
+      const lbl = document.createElement("span");
+      lbl.className = "shp-label";
+      lbl.textContent = def.label;
+
+      const pvCell = document.createElement("div");
+      pvCell.className = "shp-pv-cell";
+      const bar = document.createElement("div");
+      bar.className = "sheet-vital-bar is-pv shp-bar";
+      const fill = document.createElement("div");
+      fill.className = "sheet-vital-bar-fill";
+      const txt = document.createElement("span");
+      txt.className = "sheet-vital-bar-txt";
+      bar.append(fill, txt);
+      const pvCurInp = makeNumInput(`${def.label} PV Atual`);
+      const pvMaxInp = makeNumInput(`${def.label} PV Máx`);
+      pvCell.append(pvCurInp, document.createTextNode("/"), pvMaxInp, bar);
+
+      const rdBaseInp = makeNumInput(`${def.label} RD Base`);
+      const rdArmEl = document.createElement("span");
+      rdArmEl.className = "shp-arm";
+      rdArmEl.textContent = "0";
+      const rdTotEl = document.createElement("strong");
+      rdTotEl.className = "shp-tot";
+      rdTotEl.textContent = "0";
+
+      const savePart = () => {
+        const item = selectedId ? items[selectedId] : null;
+        if (!item || !canEditSheet(item)) return;
+        const h = item.health && typeof item.health === "object" ? { ...item.health } : {};
+        const parts = h.parts && typeof h.parts === "object" ? { ...h.parts } : {};
+        parts[def.key] = {
+          pvCur: toInt(pvCurInp.value, 0),
+          pvMax: Math.max(0, toInt(pvMaxInp.value, 0)),
+          rdBase: toInt(rdBaseInp.value, 0)
+        };
+        h.parts = parts;
+        item.health = h;
+        syncHealthDisplay(item, true);
+        queueSave({ health: h });
+      };
+      pvCurInp.addEventListener("input", savePart);
+      pvMaxInp.addEventListener("input", savePart);
+      rdBaseInp.addEventListener("input", savePart);
+
+      row.append(lbl, pvCell, rdBaseInp, rdArmEl, rdTotEl);
+      healthPartsEl.appendChild(row);
+      healthPartRefs.set(def.key, { pvCurInp, pvMaxInp, rdBaseInp, rdArmEl, rdTotEl, fill, txt });
+    }
+
+    const saveHealthMeta = () => {
+      const item = selectedId ? items[selectedId] : null;
+      if (!item || !canEditSheet(item)) return;
+      const h = item.health && typeof item.health === "object" ? { ...item.health } : {};
+      h.rdMod = toInt(shRdModEl?.value, 0);
+      h.eqBase = toInt(shEqBaseEl?.value, 0);
+      h.eqMod = toInt(shEqModEl?.value, 0);
+      h.reach = Math.max(0, toInt(shReachEl?.value, 1));
+      h.dmgHeavy = Math.max(0, toInt(shDmgHeavyEl?.value, 0));
+      h.dmgExtreme = Math.max(0, toInt(shDmgExtremeEl?.value, 0));
+      item.health = h;
+      syncHealthDisplay(item, true);
+      queueSave({ health: h });
+    };
+    for (const inp of [shRdModEl, shEqBaseEl, shEqModEl, shReachEl, shDmgHeavyEl, shDmgExtremeEl]) {
+      if (inp) inp.addEventListener("input", saveHealthMeta);
+    }
+  }
+
+  function syncHealthDisplay(item, editable) {
+    ensureHealthBuilt();
+    const h = item?.health && typeof item.health === "object" ? item.health : {};
+    const parts = h.parts && typeof h.parts === "object" ? h.parts : {};
+    const rdMod = toInt(h.rdMod, 0);
+    const eqSum = item?.equipment
+      ? computeEquipmentSummary(item.equipment, toInt(item?.size, 0), Math.max(1, toInt(item?.level, 1)))
+      : null;
+
+    // Soma RD de armaduras equipadas por parte do corpo
+    const armRdByPart = { head: 0, body: 0, armLeft: 0, armRight: 0, legLeft: 0, legRight: 0 };
+    if (Array.isArray(item?.equipment?.items)) {
+      for (const eq of item.equipment.items) {
+        if (!eq || !eq.equipped || eq.cat !== "armor") continue;
+        if (armRdByPart[eq.location] !== undefined) {
+          armRdByPart[eq.location] += Math.max(0, toInt(eq.rdCur ?? eq.rdMax, 0));
+        }
+      }
+    }
+
+    for (const def of HEALTH_PART_DEFS) {
+      const refs = healthPartRefs.get(def.key);
+      if (!refs) continue;
+      const p = parts[def.key] || { pvCur: 0, pvMax: 0, rdBase: 0 };
+      if (document.activeElement !== refs.pvCurInp) refs.pvCurInp.value = String(toInt(p.pvCur, 0));
+      if (document.activeElement !== refs.pvMaxInp) refs.pvMaxInp.value = String(Math.max(0, toInt(p.pvMax, 0)));
+      if (document.activeElement !== refs.rdBaseInp) refs.rdBaseInp.value = String(toInt(p.rdBase, 0));
+      refs.pvCurInp.disabled = !editable;
+      refs.pvMaxInp.disabled = !editable;
+      refs.rdBaseInp.disabled = !editable;
+      const armRd = armRdByPart[def.key] || 0;
+      refs.rdArmEl.textContent = String(armRd);
+      refs.rdTotEl.textContent = String(toInt(p.rdBase, 0) + armRd + rdMod);
+      const pvMax = Math.max(0, toInt(p.pvMax, 0));
+      const pvCur = toInt(p.pvCur, 0);
+      const pct = pvMax > 0 ? Math.max(0, Math.min(100, (pvCur / pvMax) * 100)) : 0;
+      refs.fill.style.width = `${pct}%`;
+      refs.txt.textContent = pvMax > 0 ? `${pvCur}/${pvMax}` : "—";
+    }
+
+    const eqBase = toInt(h.eqBase, 0);
+    const eqMod = toInt(h.eqMod, 0);
+    if (shRdModEl && document.activeElement !== shRdModEl) shRdModEl.value = String(rdMod);
+    if (shRdModEl) shRdModEl.disabled = !editable;
+    if (shReqForEl) shReqForEl.textContent = String(eqSum ? eqSum.armorReq : 0);
+    if (shEqBaseEl && document.activeElement !== shEqBaseEl) shEqBaseEl.value = String(eqBase);
+    if (shEqBaseEl) shEqBaseEl.disabled = !editable;
+    if (shEqModEl && document.activeElement !== shEqModEl) shEqModEl.value = String(eqMod);
+    if (shEqModEl) shEqModEl.disabled = !editable;
+    if (shEqTotalEl) shEqTotalEl.textContent = String(eqBase + eqMod);
+    const defaultReach = Math.max(1, 1 + Math.max(0, toInt(item?.size, 0)));
+    if (shReachEl && document.activeElement !== shReachEl) shReachEl.value = String(h.reach !== undefined ? toInt(h.reach, defaultReach) : defaultReach);
+    if (shReachEl) shReachEl.disabled = !editable;
+    if (shDmgHeavyEl && document.activeElement !== shDmgHeavyEl) shDmgHeavyEl.value = String(toInt(h.dmgHeavy, 0));
+    if (shDmgHeavyEl) shDmgHeavyEl.disabled = !editable;
+    if (shDmgExtremeEl && document.activeElement !== shDmgExtremeEl) shDmgExtremeEl.value = String(toInt(h.dmgExtreme, 0));
+    if (shDmgExtremeEl) shDmgExtremeEl.disabled = !editable;
   }
 
   function refreshZeroDims() {
@@ -2045,6 +2259,14 @@ export function createSheetsController(getContext) {
             folder.hidden ? "Mostrar pasta aos jogadores" : "Ocultar pasta dos jogadores",
             () => toggleFolderHidden(folder.id)
           )
+        );
+        actions.appendChild(
+          makeIconBtn("⤓", "Exportar pasta como pacote (.json)", () => {
+            const folderSheets = Object.values(items).filter((s) => s && (s.folderId || "players") === folder.id);
+            if (!exportFolderJson(folder.name, folderSheets)) {
+              window.alert("Esta pasta está vazia (nenhuma ficha para exportar).");
+            }
+          })
         );
         if (!DEFAULT_FOLDER_IDS.has(folder.id)) {
           actions.appendChild(
@@ -2525,12 +2747,29 @@ export function createSheetsController(getContext) {
       pm: Number(bars.pmMax) > 0 ? calcConditionStage(bars.pmCur, bars.pmMax) : prev.pm,
       pe: Number(bars.peMax) > 0 ? calcConditionStage(bars.peCur, bars.peMax) : prev.pe
     };
+    const nextBars = {
+      pvCur: Math.round(Number(bars.pvCur) || 0),
+      pvMax: Math.max(0, Math.round(Number(bars.pvMax) || 0)),
+      pmCur: Math.round(Number(bars.pmCur) || 0),
+      pmMax: Math.max(0, Math.round(Number(bars.pmMax) || 0)),
+      peCur: Math.round(Number(bars.peCur) || 0),
+      peMax: Math.max(0, Math.round(Number(bars.peMax) || 0))
+    };
+    const prevB = item.currentBars || {};
+    const barsChanged =
+      prevB.pvCur !== nextBars.pvCur || prevB.pvMax !== nextBars.pvMax ||
+      prevB.pmCur !== nextBars.pmCur || prevB.pmMax !== nextBars.pmMax ||
+      prevB.peCur !== nextBars.peCur || prevB.peMax !== nextBars.peMax;
     const changed = prev.pv !== next.pv || prev.pm !== next.pm || prev.pe !== next.pe;
-    if (changed) {
+    if (changed || barsChanged) {
       item.conditions = next;
+      item.currentBars = nextBars;
       const { db } = getContext();
       if (db) {
-        update(ref(db, getRoomPath(`items/${id}`)), { conditions: next, updatedAt: Date.now() }).catch(() => {});
+        const patch = { updatedAt: Date.now() };
+        if (changed) patch.conditions = next;
+        if (barsChanged) patch.currentBars = nextBars;
+        update(ref(db, getRoomPath(`items/${id}`)), patch).catch(() => {});
       }
     }
     if (selectedId === id) {
@@ -2555,12 +2794,210 @@ export function createSheetsController(getContext) {
     }
   }
 
+  const sheetGenModal = createSheetGeneratorModal({
+    getFolders: () => getAllFolders(),
+    onGenerate: (entry) => {
+      const { db, isGm } = getContext();
+      if (!isGm || !entry) return;
+      const id = uid("sh");
+      items[id] = entry;
+      selectedId = id;
+      if (db) {
+        set(ref(db, getRoomPath(`items/${id}`)), entry).catch(() => {});
+      }
+      emitSheetSync(id, entry);
+      renderTree();
+      renderEditor();
+    }
+  });
+
+  if (genSheetBtn) {
+    genSheetBtn.addEventListener("click", () => {
+      const { isGm } = getContext();
+      if (!isGm) return;
+      sheetGenModal.open();
+    });
+  }
+  if (exportSheetBtn) {
+    exportSheetBtn.addEventListener("click", () => {
+      const { isGm } = getContext();
+      const item = selectedId ? items[selectedId] : null;
+      if (!isGm || !item) return;
+      exportSheetJson(item);
+    });
+  }
+  if (importSheetBtn && importSheetFileEl) {
+    importSheetBtn.addEventListener("click", () => {
+      const { isGm } = getContext();
+      if (!isGm) return;
+      importSheetFileEl.value = "";
+      importSheetFileEl.click();
+    });
+    importSheetFileEl.addEventListener("change", () => {
+      const { isGm, db, authorId, authorName } = getContext();
+      if (!isGm) return;
+      const file = importSheetFileEl.files && importSheetFileEl.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = parseImportJsonText(String(reader.result || ""));
+          let targetFolderId = "";
+          if (parsed.kind === "pack") {
+            const existingF = getAllFolders().find((f) => f.name.toLowerCase() === parsed.folderName.toLowerCase());
+            if (existingF) {
+              targetFolderId = existingF.id;
+            } else {
+              targetFolderId = uid("fld");
+              const fEntry = { name: parsed.folderName, parentId: "", order: 20, hidden: false };
+              folders[targetFolderId] = fEntry;
+              if (db) set(ref(db, getRoomPath(`folders/${targetFolderId}`)), fEntry).catch(() => {});
+            }
+          }
+          let lastId = "";
+          for (const sh of parsed.sheets) {
+            const id = uid("sh");
+            const entry = {
+              ...sh,
+              folderId: targetFolderId || sh.folderId || (sh.type === "player" ? "players" : sh.type === "enemy" ? "enemies" : "npcs"),
+              ownerId: authorId || "",
+              ownerName: authorName || "GM",
+              updatedAt: Date.now()
+            };
+            items[id] = entry;
+            if (db) set(ref(db, getRoomPath(`items/${id}`)), entry).catch(() => {});
+            emitSheetSync(id, entry);
+            lastId = id;
+          }
+          if (lastId) selectedId = lastId;
+          renderTree();
+          renderEditor();
+        } catch (err) {
+          window.alert(`Erro ao importar JSON: ${err?.message || "arquivo inválido."}`);
+        }
+      };
+      reader.readAsText(file, "utf-8");
+    });
+  }
+
+  let skillInfoModalEl = null;
+  function openSkillInfoModal(skillKey, fallbackName) {
+    if (!skillInfoModalEl) {
+      skillInfoModalEl = document.createElement("div");
+      skillInfoModalEl.id = "skill-info-modal";
+      skillInfoModalEl.className = "modal-backdrop";
+      skillInfoModalEl.hidden = true;
+      const card = document.createElement("div");
+      card.className = "modal-card skill-info-card";
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-modal", "true");
+      const head = document.createElement("div");
+      head.className = "modal-header";
+      const h3 = document.createElement("h3");
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button"; closeBtn.className = "btn btn-ghost"; closeBtn.textContent = "Fechar";
+      closeBtn.addEventListener("click", () => { skillInfoModalEl.hidden = true; });
+      head.append(h3, closeBtn);
+      const body = document.createElement("div");
+      body.className = "skill-info-body";
+      card.append(head, body);
+      skillInfoModalEl.appendChild(card);
+      skillInfoModalEl.addEventListener("click", (ev) => {
+        if (ev.target === skillInfoModalEl) skillInfoModalEl.hidden = true;
+      });
+      document.body.appendChild(skillInfoModalEl);
+      skillInfoModalEl._refs = { h3, body };
+    }
+
+    const { h3, body } = skillInfoModalEl._refs;
+    const guide = SKILLS_GUIDE[skillKey];
+    h3.textContent = guide ? guide.name : (fallbackName || "Perícia");
+    body.innerHTML = "";
+
+    if (!guide) {
+      const p = document.createElement("p");
+      p.textContent = "Sem guia cadastrado para esta perícia.";
+      body.appendChild(p);
+      skillInfoModalEl.hidden = false;
+      return;
+    }
+
+    const introWrap = document.createElement("div");
+    introWrap.className = "skill-info-intro";
+    const svgEl = createSkillIllustrationSvg(skillKey);
+    if (svgEl) introWrap.appendChild(svgEl);
+
+    if (Array.isArray(guide.tags) && guide.tags.length > 0) {
+      const tagsRow = document.createElement("div");
+      tagsRow.className = "skill-info-tags";
+      for (const t of guide.tags) {
+        const sp = document.createElement("span");
+        sp.className = "eq-badge eq-badge-mag";
+        sp.textContent = t;
+        tagsRow.appendChild(sp);
+      }
+      introWrap.appendChild(tagsRow);
+    }
+
+    const sumP = document.createElement("p");
+    sumP.className = "skill-info-summary";
+    sumP.textContent = guide.summary;
+    introWrap.appendChild(sumP);
+
+    const ruleTip = document.createElement("div");
+    ruleTip.className = "skill-info-tip";
+    ruleTip.textContent = "Regra geral: 1 graduação = 3 PP (máx. Nível + 3). Sem graduação: -8 no teste (exceto usos básicos). Sem equipamento necessário: -8 (improvisado: -4).";
+    introWrap.appendChild(ruleTip);
+    body.appendChild(introWrap);
+
+    const addGroup = (title, itemsList) => {
+      if (!Array.isArray(itemsList) || itemsList.length === 0) return;
+      const sec = document.createElement("div");
+      sec.className = "skill-info-sec";
+      const st = document.createElement("div");
+      st.className = "skill-info-sec-title";
+      st.textContent = title;
+      sec.appendChild(st);
+      for (const u of itemsList) {
+        const item = document.createElement("div");
+        item.className = "skill-info-item";
+        const top = document.createElement("div");
+        top.className = "skill-info-item-top";
+        const tt = document.createElement("strong");
+        tt.textContent = u.title;
+        const meta = document.createElement("div");
+        meta.className = "skill-info-item-meta";
+        const aChip = document.createElement("span");
+        aChip.className = "sup-mini-chip sup-chip-rng";
+        aChip.textContent = `Atr: ${u.attr}`;
+        const dChip = document.createElement("span");
+        dChip.className = "sup-mini-chip sup-chip-dt";
+        dChip.textContent = u.dt;
+        meta.append(aChip, dChip);
+        top.append(tt, meta);
+        const desc = document.createElement("div");
+        desc.className = "skill-info-item-desc";
+        desc.textContent = u.desc;
+        item.append(top, desc);
+        sec.appendChild(item);
+      }
+      body.appendChild(sec);
+    };
+
+    addGroup("USOS PRÁTICOS", guide.pratica);
+    addGroup("USOS TEÓRICOS", guide.teoria);
+    skillInfoModalEl.hidden = false;
+  }
+
   return {
     connect() {
       if (unsubFolders) { unsubFolders(); unsubFolders = null; }
       if (unsubItems) { unsubItems(); unsubItems = null; }
       const { db, roomId, isGm } = getContext();
       if (addFolderBtn) addFolderBtn.hidden = !isGm;
+      if (genSheetBtn) genSheetBtn.hidden = !isGm;
+      if (importSheetBtn) importSheetBtn.hidden = !isGm;
+      if (exportSheetBtn) exportSheetBtn.hidden = !isGm;
       folders = {};
       items = {};
       selectedId = "";
@@ -2599,6 +3036,9 @@ export function createSheetsController(getContext) {
     refresh() {
       const { isGm } = getContext();
       if (addFolderBtn) addFolderBtn.hidden = !isGm;
+      if (genSheetBtn) genSheetBtn.hidden = !isGm;
+      if (importSheetBtn) importSheetBtn.hidden = !isGm;
+      if (exportSheetBtn) exportSheetBtn.hidden = !isGm;
       renderTree();
       renderEditor();
     },

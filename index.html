@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>MesaRPG — Chat & Dados</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261227bn">
-  <link rel="stylesheet" href="style.css?v=20261227bo">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261228p">
+  <link rel="stylesheet" href="style.css?v=20261228p">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -474,6 +474,9 @@
           <h3>Banco de Fichas</h3>
           <div class="sheets-head-actions">
             <button id="sheets-add-folder-btn" type="button" class="btn btn-ghost sheets-mini-btn" title="Nova pasta" hidden>+ Pasta</button>
+            <button id="sheets-gen-btn" type="button" class="btn btn-ghost sheets-mini-btn" title="Gerar ficha automática (GM)" hidden>⚡ Gerar</button>
+            <button id="sheets-import-btn" type="button" class="btn btn-ghost sheets-mini-btn" title="Importar ficha ou pacote de pasta (.json) (GM)" hidden>Importar</button>
+            <input id="sheets-import-file" type="file" accept=".json,application/json" hidden>
             <button id="sheets-add-sheet-btn" type="button" class="btn btn-primary sheets-mini-btn" title="Criar nova ficha">+ Ficha</button>
           </div>
         </div>
@@ -499,11 +502,15 @@
               <span id="sheet-owner-meta" class="sheet-owner-meta"></span>
               <span id="sheet-save-status" class="sheet-save-status">Salvo</span>
               <button id="sheet-main-btn" type="button" class="btn btn-ghost sheets-mini-btn" title="Definir como ficha principal (espelha no perfil e vira token Player)" hidden>☆ Sub</button>
+              <button id="sheet-export-btn" type="button" class="btn btn-ghost sheets-mini-btn" title="Exportar ficha (.json) (GM)" hidden>Exportar</button>
               <button id="sheet-vis-btn" type="button" class="btn btn-ghost sheets-mini-btn" hidden>👁 Visível</button>
               <button id="sheet-delete-btn" type="button" class="btn btn-ghost sheets-mini-btn sheet-del-btn">Excluir</button>
             </div>
             <div class="sheet-subtabs" role="tablist" aria-label="Abas da ficha">
               <button id="sheet-subtab-general" type="button" class="sheet-subtab-btn is-active" role="tab" aria-selected="true">Geral</button>
+              <button id="sheet-subtab-health" type="button" class="sheet-subtab-btn" role="tab" aria-selected="false">Saúde</button>
+              <button id="sheet-subtab-rolls" type="button" class="sheet-subtab-btn" role="tab" aria-selected="false">Rolls</button>
+              <button id="sheet-subtab-ctrl" type="button" class="sheet-subtab-btn" role="tab" aria-selected="false">Controle</button>
               <button id="sheet-subtab-equip" type="button" class="sheet-subtab-btn" role="tab" aria-selected="false">Equipamentos</button>
               <button id="sheet-subtab-talents" type="button" class="sheet-subtab-btn" role="tab" aria-selected="false">Talentos &amp; Falhas</button>
               <button id="sheet-subtab-sup" type="button" class="sheet-subtab-btn" role="tab" aria-selected="false">Sobrenaturais</button>
@@ -627,8 +634,52 @@
                   <div id="sheet-skills-list" class="sheet-skills-list"></div>
                 </div>
               </section>
+            </div>
+          </div>
 
-              <!-- COLUNA 3: Condições + Extra -->
+          <div id="sheet-health-panel" class="sheet-editor-body sheet-equip-panel" hidden>
+            <div class="sheet-health-grid">
+              <div class="sheet-health-col">
+                <section class="sheet-ctrl-card" aria-label="Pontos de Vida e RD por parte do corpo">
+                  <div class="sheet-base-title">PONTOS DE VIDA &amp; RD POR PARTE</div>
+                  <div id="sheet-health-parts" class="sheet-health-parts"></div>
+                </section>
+                <section class="sheet-ctrl-card" aria-label="Defesa, Equilíbrio e Limiares">
+                  <div class="sheet-base-title">DEFESA, EQUILÍBRIO &amp; LIMIARES</div>
+                  <div class="sheet-health-stats">
+                    <div class="shs-row">
+                      <span>Modificador RD (geral)</span>
+                      <input id="sh-rd-mod" class="scc-inp" type="number" step="1" value="0" inputmode="numeric">
+                    </div>
+                    <div class="shs-row">
+                      <span>Req. Força (armaduras)</span>
+                      <span id="sh-req-for" class="shs-val">0</span>
+                    </div>
+                    <div class="shs-row">
+                      <span>Equilíbrio</span>
+                      <div class="shs-inline">
+                        <input id="sh-eq-base" class="scc-inp" type="number" step="1" value="0" title="Base" inputmode="numeric">
+                        <span class="sheet-attr-op">+</span>
+                        <input id="sh-eq-mod" class="scc-inp" type="number" step="1" value="0" title="Modificador" inputmode="numeric">
+                        <span class="sheet-attr-op">=</span>
+                        <strong id="sh-eq-total" class="shs-val">0</strong>
+                      </div>
+                    </div>
+                    <div class="shs-row">
+                      <span>Alcance (m)</span>
+                      <input id="sh-reach" class="scc-inp" type="number" min="0" step="1" value="1" inputmode="numeric">
+                    </div>
+                    <div class="shs-row">
+                      <span>Dano Pesado</span>
+                      <input id="sh-dmg-heavy" class="scc-inp" type="number" min="0" step="1" value="0" inputmode="numeric">
+                    </div>
+                    <div class="shs-row">
+                      <span>Dano Extremo</span>
+                      <input id="sh-dmg-extreme" class="scc-inp" type="number" min="0" step="1" value="0" inputmode="numeric">
+                    </div>
+                  </div>
+                </section>
+              </div>
               <div class="sheet-col-side">
                 <section class="sheet-ctrl-card sheet-cond-panel" aria-label="Condições">
                   <div class="sheet-base-title">CONDIÇÕES</div>
@@ -639,62 +690,15 @@
                 <section class="sheet-card sheet-extra-panel" aria-label="Extra">
                   <div class="sheet-card-head">
                     <h4>Extra</h4>
-                    <span class="sheet-card-cols">Em breve</span>
+                    <span class="sheet-card-cols">Notas</span>
                   </div>
                   <textarea id="sheet-notes-input" class="sheet-extra-textarea" maxlength="4000" placeholder="Anotações extras..."></textarea>
                 </section>
               </div>
-
-              <!-- COLUNA 4: Controle -->
-              <div class="sheet-col-ctrl">
-                <section class="sheet-ctrl-card" aria-label="Controle">
-                  <div class="sheet-base-title">CONTROLE</div>
-                  <div class="sheet-ctrl-split">
-                    <div class="sheet-ctrl-col">
-                      <div class="scc-title">PC</div>
-                      <div class="scc-row">
-                        <span>BASE</span>
-                        <select id="sheet-pc-base" class="scc-select" aria-label="Etapa de Pontos de Criação">
-                          <option value="10">Criança (10)</option>
-                          <option value="20">Adulto (20)</option>
-                          <option value="30">Gênio (30)</option>
-                          <option value="50">Sobrehum. (50)</option>
-                          <option value="70">Exemplar (70)</option>
-                          <option value="100">Monstruoso (100)</option>
-                          <option value="120">Excelente (120)</option>
-                          <option value="150">Heroico (150)</option>
-                          <option value="200">Transcend. (200)</option>
-                        </select>
-                      </div>
-                      <div class="scc-row" title="Cada nível acima do 1 concede +3 PC"><span>Nível</span><span id="sheet-ctrl-lvl">0</span></div>
-                      <div class="scc-row scc-sub"><span>Total</span><span id="sheet-pc-total">10</span></div>
-                      <div class="scc-row" title="3 PC por ponto acima de 3 (base inicial 3)"><span>Atributos</span><span id="sheet-pc-attrs">0</span></div>
-                      <div class="scc-row" title="Automático: +6 PC por categoria > 0 (Talento), -6 PC por categoria < 0 (Falha)"><span>Tamanho</span><span id="sheet-pc-size">0</span></div>
-                      <div class="scc-row" title="Automático: Talentos Naturais e Habilidades pagos em PC"><span>Tal. nat./Hab.</span><span id="sheet-pc-talnat">0</span></div>
-                      <div class="scc-row" title="Automático: Talentos Sobrenaturais pagos em PC"><span>Tal. sobrenat.</span><span id="sheet-pc-talsob">0</span></div>
-                      <div class="scc-row" title="Automático: PC ganhos com Falhas"><span>Falhas</span><span id="sheet-pc-falhas">0</span></div>
-                      <div class="scc-row scc-strong"><span>Restante</span><span id="sheet-pc-rest">10</span></div>
-                    </div>
-                    <div class="sheet-ctrl-col">
-                      <div class="scc-title">PP</div>
-                      <div class="scc-row scc-sub" title="(Níveis 2+: 6+INT; ímpares 3+: +6 PP) + ⌊XP/10⌋ + Extra + Talentos (+PP)"><span>PP TOTAL</span><span id="sheet-pp-total">0</span></div>
-                      <div class="scc-row"><span>PP Extra</span><input id="sheet-pp-extra" class="scc-inp" type="number" value="0" inputmode="numeric"></div>
-                      <div class="scc-row" title="3 PP por graduação de perícia (máx. Nível + 3)"><span>Perícias</span><span id="sheet-pp-skills">0</span></div>
-                      <div class="scc-row" title="Automático: Talentos Naturais e Habilidades pagos em PP (×2)"><span>Habilidades</span><span id="sheet-pp-hab">0</span></div>
-                      <div class="scc-row" title="Automático: Talentos Sobrenaturais pagos em PP (×2)"><span>Hab. Sobrenat.</span><span id="sheet-pp-habsob">0</span></div>
-                      <div class="scc-row" title="Automático: Técnicas (reservado)"><span>Técnicas</span><span id="sheet-pp-tec">0</span></div>
-                      <div class="scc-row scc-strong"><span>Restante</span><span id="sheet-pp-rest">0</span></div>
-                      <div class="scc-row" title="Automático: limite de falhas"><span>Lim. falhas</span><span id="sheet-pp-limfalha">0</span></div>
-                      <div class="scc-row"><span>Imun. PV baixo</span><input id="sheet-pp-imun" type="checkbox" class="scc-check"></div>
-                    </div>
-                  </div>
-                  <div class="sheet-base-title sheet-lvl-ctrl-title" title="Registre os dados (1d6) rolados em PV, PM e PE ao subir de nível. Os bônus de RES, ESS e CAR são aplicados retroativamente.">CONTROLE DE NÍVEL (1d6)</div>
-                  <div id="sheet-lvl-ctrl-table" class="sheet-lvl-ctrl-table"></div>
-                </section>
-              </div>
             </div>
+          </div>
 
-            <!-- NOVA DIV HORIZONTAL: ROLLS / ATAQUES & HABILIDADES -->
+          <div id="sheet-rolls-tab-panel" class="sheet-editor-body sheet-equip-panel" hidden>
             <section id="sheet-rolls-section" class="sheet-ctrl-card sheet-rolls-section" aria-label="Rolls, Ataques e Habilidades">
               <div class="sheet-base-title sheet-base-title-flex">
                 <span>ROLLS / ATAQUES &amp; HABILIDADES</span>
@@ -740,6 +744,58 @@
               <div id="sheet-rolls-list" class="sheet-rolls-list"></div>
             </section>
           </div>
+
+          <div id="sheet-ctrl-tab-panel" class="sheet-editor-body sheet-equip-panel" hidden>
+            <div class="sheet-ctrl-tab-grid">
+              <section class="sheet-ctrl-card" aria-label="Controle">
+                <div class="sheet-base-title">CONTROLE · PC &amp; PP</div>
+                <div class="sheet-ctrl-split sheet-ctrl-split-lg">
+                  <div class="sheet-ctrl-col">
+                    <div class="scc-title">PC</div>
+                    <div class="scc-row">
+                      <span>BASE</span>
+                      <select id="sheet-pc-base" class="scc-select" aria-label="Etapa de Pontos de Criação">
+                        <option value="10">Criança (10)</option>
+                        <option value="20">Adulto (20)</option>
+                        <option value="30">Gênio (30)</option>
+                        <option value="50">Sobrehum. (50)</option>
+                        <option value="70">Exemplar (70)</option>
+                        <option value="100">Monstruoso (100)</option>
+                        <option value="120">Excelente (120)</option>
+                        <option value="150">Heroico (150)</option>
+                        <option value="200">Transcend. (200)</option>
+                      </select>
+                    </div>
+                    <div class="scc-row" title="Cada nível acima do 1 concede +3 PC"><span>Nível</span><span id="sheet-ctrl-lvl">0</span></div>
+                    <div class="scc-row scc-sub"><span>Total</span><span id="sheet-pc-total">10</span></div>
+                    <div class="scc-row" title="3 PC por ponto acima de 3 (base inicial 3)"><span>Atributos</span><span id="sheet-pc-attrs">0</span></div>
+                    <div class="scc-row" title="Automático: +6 PC por categoria > 0 (Talento), -6 PC por categoria < 0 (Falha)"><span>Tamanho</span><span id="sheet-pc-size">0</span></div>
+                    <div class="scc-row" title="Automático: Talentos Naturais e Habilidades pagos em PC"><span>Tal. nat./Hab.</span><span id="sheet-pc-talnat">0</span></div>
+                    <div class="scc-row" title="Automático: Talentos Sobrenaturais pagos em PC"><span>Tal. sobrenat.</span><span id="sheet-pc-talsob">0</span></div>
+                    <div class="scc-row" title="Automático: PC ganhos com Falhas"><span>Falhas</span><span id="sheet-pc-falhas">0</span></div>
+                    <div class="scc-row scc-strong"><span>Restante</span><span id="sheet-pc-rest">10</span></div>
+                  </div>
+                  <div class="sheet-ctrl-col">
+                    <div class="scc-title">PP</div>
+                    <div class="scc-row scc-sub" title="(Níveis 2+: 6+INT; ímpares 3+: +6 PP) + ⌊XP/10⌋ + Extra + Talentos (+PP)"><span>PP TOTAL</span><span id="sheet-pp-total">0</span></div>
+                    <div class="scc-row"><span>PP Extra</span><input id="sheet-pp-extra" class="scc-inp" type="number" value="0" inputmode="numeric"></div>
+                    <div class="scc-row" title="3 PP por graduação de perícia (máx. Nível + 3)"><span>Perícias</span><span id="sheet-pp-skills">0</span></div>
+                    <div class="scc-row" title="Automático: Talentos Naturais e Habilidades pagos em PP (×2)"><span>Habilidades</span><span id="sheet-pp-hab">0</span></div>
+                    <div class="scc-row" title="Automático: Talentos Sobrenaturais pagos em PP (×2)"><span>Hab. Sobrenat.</span><span id="sheet-pp-habsob">0</span></div>
+                    <div class="scc-row" title="Automático: Técnicas (reservado)"><span>Técnicas</span><span id="sheet-pp-tec">0</span></div>
+                    <div class="scc-row scc-strong"><span>Restante</span><span id="sheet-pp-rest">0</span></div>
+                    <div class="scc-row" title="Automático: limite de falhas"><span>Lim. falhas</span><span id="sheet-pp-limfalha">0</span></div>
+                    <div class="scc-row"><span>Imun. PV baixo</span><input id="sheet-pp-imun" type="checkbox" class="scc-check"></div>
+                  </div>
+                </div>
+              </section>
+              <section class="sheet-ctrl-card" aria-label="Controle de Nível">
+                <div class="sheet-base-title sheet-lvl-ctrl-title" title="Registre os dados (1d6) rolados em PV, PM e PE ao subir de nível. Os bônus de RES, ESS e CAR são aplicados retroativamente.">CONTROLE DE NÍVEL (1d6)</div>
+                <div id="sheet-lvl-ctrl-table" class="sheet-lvl-ctrl-table"></div>
+              </section>
+            </div>
+          </div>
+
           <div id="sheet-equip-panel" class="sheet-editor-body sheet-equip-panel" hidden></div>
           <div id="sheet-talents-panel" class="sheet-editor-body sheet-equip-panel" hidden></div>
           <div id="sheet-sup-panel" class="sheet-editor-body sheet-equip-panel" hidden></div>
@@ -1306,6 +1362,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261227bn"></script>
+  <script type="module" src="app.js?v=20261228p"></script>
 </body>
 </html>

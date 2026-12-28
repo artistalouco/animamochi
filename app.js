@@ -21,7 +21,7 @@ import { createBoardController } from "./board.js?v=20261227be";
 import { createWhispersController } from "./whispers.js?v=20261227be";
 import { createLogsController } from "./logs.js?v=20261227be";
 import { createSfx } from "./sfx.js?v=20261227be";
-import { createSheetsController } from "./sheets.js?v=20261227bn";
+import { createSheetsController } from "./sheets.js?v=20261228p";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";

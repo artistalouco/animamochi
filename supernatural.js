@@ -10,7 +10,8 @@ import {
   computeSupernaturalTotals,
   formatEssRange,
   formatEssDuration
-} from "./supernatural-data.js?v=20261227bn";
+} from "./supernatural-data.js?v=20261228p";
+import { renderSupernaturalTree } from "./supernatural-tree.js?v=20261228p";
 
 function sUid(prefix = "sup") {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -180,6 +181,8 @@ export function createSupernaturalController({ containerEl, onSave }) {
   let currentSheetId = "";
   let currentList = [];
   let expandedIds = new Set();
+  const cardSelectedKey = new Map();
+  const cardJustActivated = new Map();
   let currentCtx = {
     editable: false,
     isGm: false,
@@ -433,30 +436,58 @@ export function createSupernaturalController({ containerEl, onSave }) {
       recAfter.className = `sup-receipt-after ${after < 0 ? "is-err" : "is-ok"}`;
     };
 
-    // Sub-abas internas do Montador
-    let activeTab = initialTab === "data" ? "data" : "options";
+    // Sub-abas internas do Montador: Árvore (Skill Tree) | Lista | Dados & Textos
+    let activeTab = initialTab === "data" ? "data" : initialTab === "list" ? "list" : "tree";
+    let treeSelectedKey = null;
+    let treeJustActivatedKey = null;
+    const origOptKeys = new Set((Array.isArray(entry.options) ? entry.options : []).map((o) => o && o.key).filter(Boolean));
+    let saveBtnRef = null;
+    const refreshSaveBtnState = () => {
+      if (!saveBtnRef) return;
+      const addedCount = draft.options.filter((o) => o && o.key && !origOptKeys.has(o.key)).length;
+      const draftKeySet = new Set(draft.options.map((o) => o && o.key).filter(Boolean));
+      const removedCount = Array.from(origOptKeys).filter((k) => !draftKeySet.has(k)).length;
+      const hasChanges = addedCount > 0 || removedCount > 0;
+      saveBtnRef.classList.toggle("is-pending", hasChanges);
+      if (addedCount > 0) {
+        saveBtnRef.textContent = addedCount === 1 ? "Salvar Alterações (+1 nova)" : `Salvar Alterações (+${addedCount} novas)`;
+      } else if (removedCount > 0) {
+        saveBtnRef.textContent = `Salvar Alterações (−${removedCount})`;
+      } else {
+        saveBtnRef.textContent = "Salvar Alterações";
+      }
+    };
+
     const tabBar = el("div", "sup-ed-tabs");
-    const tabOptBtn = el("button", `sheet-subtab-btn${activeTab === "options" ? " is-active" : ""}`, "Opções & Modificadores");
+    const tabTreeBtn = el("button", `sheet-subtab-btn${activeTab === "tree" ? " is-active" : ""}`, "✦ Árvore");
+    tabTreeBtn.type = "button";
+    const tabOptBtn = el("button", `sheet-subtab-btn${activeTab === "list" ? " is-active" : ""}`, "Lista");
     tabOptBtn.type = "button";
     const tabDataBtn = el("button", `sheet-subtab-btn${activeTab === "data" ? " is-active" : ""}`, "Dados & Textos");
     tabDataBtn.type = "button";
-    tabBar.append(tabOptBtn, tabDataBtn);
+    tabBar.append(tabTreeBtn, tabOptBtn, tabDataBtn);
     body.appendChild(tabBar);
 
+    const treePane = el("div", "sup-ed-pane");
     const optPane = el("div", "sup-ed-pane");
     const dataPane = el("div", "sup-ed-pane");
-    optPane.hidden = activeTab !== "options";
+    treePane.hidden = activeTab !== "tree";
+    optPane.hidden = activeTab !== "list";
     dataPane.hidden = activeTab !== "data";
-    body.append(optPane, dataPane);
+    body.append(treePane, optPane, dataPane);
 
     const switchEdTab = (t) => {
       activeTab = t;
-      tabOptBtn.classList.toggle("is-active", t === "options");
+      tabTreeBtn.classList.toggle("is-active", t === "tree");
+      tabOptBtn.classList.toggle("is-active", t === "list");
       tabDataBtn.classList.toggle("is-active", t === "data");
-      optPane.hidden = t !== "options";
+      treePane.hidden = t !== "tree";
+      optPane.hidden = t !== "list";
       dataPane.hidden = t !== "data";
+      if (t === "tree") renderTreeView();
     };
-    tabOptBtn.addEventListener("click", () => switchEdTab("options"));
+    tabTreeBtn.addEventListener("click", () => switchEdTab("tree"));
+    tabOptBtn.addEventListener("click", () => switchEdTab("list"));
     tabDataBtn.addEventListener("click", () => switchEdTab("data"));
 
     // ===== ABA: DADOS & TEXTOS =====
@@ -588,8 +619,64 @@ export function createSupernaturalController({ containerEl, onSave }) {
       for (const u of list) univGrid.appendChild(buildOptionCard(u));
     };
 
+    const renderTreeView = () => {
+      const c = calcSupernaturalCost(draft.cost, draft.options);
+      const isPp = draft.kind !== "propriedade" && draft.payWith === "pp";
+      const costLabel = isPp ? `${c.finalCost * 2} PP` : `${c.finalCost} PC`;
+      renderSupernaturalTree({
+        mountEl: treePane,
+        talentName: draft.name || entry.name,
+        talentSeed: entry.refId || entry.id || entry.name,
+        finalCostLabel: costLabel,
+        level: currentCtx.level,
+        specOptions: refDef && Array.isArray(refDef.options) ? refDef.options : [],
+        activeOptions: draft.options,
+        selectedKey: treeSelectedKey,
+        justActivatedKey: treeJustActivatedKey,
+        onSelectNode: (opt) => {
+          treeSelectedKey = opt.key;
+          treeJustActivatedKey = null;
+          renderTreeView();
+        },
+        onToggleActivate: (opt) => {
+          const i = draft.options.findIndex((o) => o.key === opt.key);
+          if (i >= 0) {
+            draft.options.splice(i, 1);
+            treeJustActivatedKey = null;
+          } else {
+            draft.options.push({ ...opt, level: 1 });
+            treeSelectedKey = opt.key;
+            treeJustActivatedKey = opt.key;
+            window.setTimeout(() => {
+              if (treeJustActivatedKey === opt.key) treeJustActivatedKey = null;
+            }, 2100);
+          }
+          renderOptPane();
+          renderTreeView();
+        },
+        onChangeLevel: (key, delta) => {
+          const obj = draft.options.find((o) => o.key === key);
+          if (!obj) return;
+          obj.level = Math.max(1, toInt(obj.level, 1) + delta);
+          renderOptPane();
+          renderTreeView();
+        },
+        onChangeCost: (key, nextCost) => {
+          const obj = draft.options.find((o) => o.key === key);
+          if (!obj) return;
+          obj.cost = nextCost;
+          updateReceipt();
+        },
+        onOpenUnivList: () => {
+          switchEdTab("list");
+          window.setTimeout(() => uSearchInp.focus(), 40);
+        }
+      });
+    };
+
     const renderOptPane = () => {
       updateReceipt();
+      refreshSaveBtnState();
       specWrap.innerHTML = "";
       if (refDef && Array.isArray(refDef.options) && refDef.options.length > 0) {
         specWrap.appendChild(el("div", "sup-opt-sec-title", `OPÇÕES DE ${refDef.name}`));
@@ -602,9 +689,10 @@ export function createSupernaturalController({ containerEl, onSave }) {
 
     optPane.append(specWrap, univWrap);
     renderOptPane();
+    if (activeTab === "tree") renderTreeView();
 
-    // Rodapé de salvar/excluir
-    const actions = el("div", "modal-actions eq-ed-actions");
+    // Rodapé fixo de salvar/excluir
+    const actions = el("div", "modal-actions eq-ed-actions sup-ed-actions");
     const delBtn = el("button", "btn btn-ghost ctx-danger", "Excluir Poder");
     delBtn.type = "button";
     delBtn.addEventListener("click", () => {
@@ -615,9 +703,14 @@ export function createSupernaturalController({ containerEl, onSave }) {
     });
     const saveBtn = el("button", "btn btn-primary", "Salvar Alterações");
     saveBtn.type = "button";
+    saveBtnRef = saveBtn;
+    refreshSaveBtnState();
     saveBtn.addEventListener("click", () => {
       const idx = currentList.findIndex((x) => x.id === editingId);
       if (idx >= 0) {
+        const addedKeys = draft.options
+          .map((o) => o && o.key)
+          .filter((k) => k && !origOptKeys.has(k));
         currentList[idx] = {
           ...currentList[idx],
           name: nameInp.value.trim().slice(0, 48) || entry.name,
@@ -630,7 +723,19 @@ export function createSupernaturalController({ containerEl, onSave }) {
           majorDesc: majDescInp.value.trim().slice(0, 800),
           options: draft.options
         };
+        expandedIds.add(editingId);
+        if (addedKeys.length > 0) {
+          const animSet = new Set(addedKeys);
+          const targetId = editingId;
+          cardJustActivated.set(targetId, animSet);
+          cardSelectedKey.set(targetId, addedKeys[addedKeys.length - 1]);
+          window.setTimeout(() => {
+            if (cardJustActivated.get(targetId) === animSet) cardJustActivated.delete(targetId);
+          }, 2300);
+        }
+        editorModal.hidden = true;
         commit();
+        return;
       }
       editorModal.hidden = true;
     });
@@ -706,40 +811,80 @@ export function createSupernaturalController({ containerEl, onSave }) {
 
     if (isExp) {
       const body = el("div", "sup-card-body");
-      const relGrid = el("div", "sup-rel-grid");
+      const cardGrid = el("div", "sup-card-tree-notes-grid");
 
-      const buildSpecBlock = (specs) => {
-        const list = el("div", "sup-spec-list");
-        for (const sp of specs) {
-          const line = el("div", "sup-spec-line");
-          line.appendChild(el("span", "sup-spec-lbl", `${sp.label}:`));
-          line.appendChild(el("span", `sup-mini-chip ${sp.cls}`, sp.val));
-          list.appendChild(line);
-        }
-        return list;
-      };
-
+      // Área principal: Árvore interativa diretamente no card (com MAIOR, MENOR isolado e Opções)
+      const treeMount = el("div", "sup-card-tree-mount");
+      const refDef = SUPERNATURAL_TALENTS.find((t) => t.id === en.refId);
       const minSpecs = parseMetaSpecs(en.minorMeta, en.minorDesc, currentCtx.essTotal, currentCtx.level, false);
-      const minBox = el("div", "sup-rel-box");
-      minBox.appendChild(el("div", "sup-rel-title", "LIBERAÇÃO MENOR · 0 PM"));
-      minBox.appendChild(buildSpecBlock(minSpecs));
-      minBox.appendChild(el("div", "sup-rel-desc", en.minorDesc || "Sem descrição."));
+      const activeKey = cardSelectedKey.get(en.id) || "__major__";
 
-      const majBox = el("div", "sup-rel-box is-major");
-      majBox.appendChild(el("div", "sup-rel-title", `LIBERAÇÃO MAIOR · 5 PM · DT ${10 + currentCtx.level}`));
-      majBox.appendChild(buildSpecBlock(majSpecs));
-      majBox.appendChild(el("div", "sup-rel-desc", en.majorDesc || "Sem descrição."));
+      const redrawCardTree = () => {
+        const curCalc = calcSupernaturalCost(en.cost, en.options);
+        const curCostLabel = en.payWith === "pp" ? `${curCalc.finalCost * 2} PP` : `${curCalc.finalCost} PC`;
+        renderSupernaturalTree({
+          mountEl: treeMount,
+          talentName: en.name,
+          talentSeed: en.refId || en.id || en.name,
+          finalCostLabel: curCostLabel,
+          level: currentCtx.level,
+          majorInfo: { specs: majSpecs, desc: en.majorDesc || "Sem descrição." },
+          minorInfo: { specs: minSpecs, desc: en.minorDesc || "Sem descrição." },
+          specOptions: refDef && Array.isArray(refDef.options) ? refDef.options : [],
+          activeOptions: Array.isArray(en.options) ? en.options : [],
+          selectedKey: cardSelectedKey.get(en.id) || "__major__",
+          justActivatedKeys: cardJustActivated.get(en.id) || null,
+          onSelectNode: (opt) => {
+            cardSelectedKey.set(en.id, opt.key);
+            cardJustActivated.delete(en.id);
+            redrawCardTree();
+          },
+          onToggleActivate: currentCtx.editable ? (opt) => {
+            if (!Array.isArray(en.options)) en.options = [];
+            const i = en.options.findIndex((o) => o.key === opt.key);
+            if (i >= 0) {
+              en.options.splice(i, 1);
+              cardJustActivated.delete(en.id);
+            } else {
+              en.options.push({ ...opt, level: 1 });
+              const animSet = new Set([opt.key]);
+              cardSelectedKey.set(en.id, opt.key);
+              cardJustActivated.set(en.id, animSet);
+              window.setTimeout(() => {
+                if (cardJustActivated.get(en.id) === animSet) cardJustActivated.delete(en.id);
+              }, 2300);
+            }
+            if (typeof onSave === "function" && currentSheetId) onSave(currentSheetId, currentList);
+            redrawCardTree();
+          } : null,
+          onChangeLevel: currentCtx.editable ? (key, delta) => {
+            const obj = (en.options || []).find((o) => o.key === key);
+            if (!obj) return;
+            obj.level = Math.max(1, toInt(obj.level, 1) + delta);
+            if (typeof onSave === "function" && currentSheetId) onSave(currentSheetId, currentList);
+            redrawCardTree();
+          } : null,
+          onChangeCost: currentCtx.editable ? (key, nextCost) => {
+            const obj = (en.options || []).find((o) => o.key === key);
+            if (!obj) return;
+            obj.cost = nextCost;
+            commit();
+          } : null,
+          onOpenUnivList: currentCtx.editable ? () => openEditor(en, "list") : null
+        });
+      };
+      if (!cardSelectedKey.has(en.id)) cardSelectedKey.set(en.id, activeKey);
+      redrawCardTree();
 
-      // 3ª coluna: Resumo no topo + Bloco de Notas (folha branca) embaixo
+      // Lateral direita: Resumo no topo + Bloco de Notas (folha branca) embaixo
       const sideCol = el("div", "sup-side-col");
       const summaryBox = el("div", "sup-summary-box");
       summaryBox.appendChild(el("div", "sup-rel-title", "RESUMO"));
       summaryBox.appendChild(el("div", "sup-breakdown", `Custo: ${calc.breakdown}${en.payWith === "pp" ? ` (pago em PP: ${calc.finalCost * 2} PP)` : ""}`));
       sideCol.appendChild(summaryBox);
 
-      const initialRich = en.richNotes || (en.notes ? "" : "");
       sideCol.appendChild(
-        buildRichNotesWidget(initialRich, currentCtx.editable, (cleanHtml) => {
+        buildRichNotesWidget(en.richNotes || "", currentCtx.editable, (cleanHtml) => {
           en.richNotes = cleanHtml;
           if (typeof onSave === "function" && currentSheetId) {
             onSave(currentSheetId, currentList);
@@ -747,8 +892,8 @@ export function createSupernaturalController({ containerEl, onSave }) {
         })
       );
 
-      relGrid.append(minBox, majBox, sideCol);
-      body.appendChild(relGrid);
+      cardGrid.append(treeMount, sideCol);
+      body.appendChild(cardGrid);
       card.appendChild(body);
     }
 
