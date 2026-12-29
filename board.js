@@ -108,6 +108,18 @@ export function createBoardController(getContext) {
   const preview3dBtn = document.getElementById("board-3d-btn");
   const preview3dOverlayEl = document.getElementById("board-3d-overlay");
   const terrainBtn = document.getElementById("board-terrain-btn");
+  const trapsBtn = document.getElementById("board-traps-btn");
+  const trapsPanelEl = document.getElementById("board-traps-panel");
+  const trapCloseBtn = document.getElementById("trap-panel-close-btn");
+  const trapTypeEl = document.getElementById("trap-type");
+  const trapDtWrapEl = document.getElementById("trap-dt-wrap");
+  const trapDtEl = document.getElementById("trap-dt");
+  const trapValEl = document.getElementById("trap-val");
+  const trapUsesEl = document.getElementById("trap-uses");
+  const trapPlaceBtn = document.getElementById("trap-place-btn");
+  const trapCancelPlaceBtn = document.getElementById("trap-cancel-place-btn");
+  const trapPlaceHintEl = document.getElementById("trap-place-hint");
+  const trapListEl = document.getElementById("trap-list");
   const terrainBarEl = document.getElementById("board-terrain-bar");
   const terrainHDecBtn = document.getElementById("terrain-h-dec");
   const terrainHValEl = document.getElementById("terrain-h-val");
@@ -514,6 +526,11 @@ export function createBoardController(getContext) {
   };
 
   let isTerrainMode = false;
+  let isTrapsMode = false;
+  let trapPlaceStep = null; // null | "cell" | "origin"
+  let pendingTrapCell = null;
+  let pendingTrapMove = null;
+  let trapBarEl = null;
   let terrainColor = "grass";
   let terrainHeight = 0;
   let isPaintingTerrain = false;
@@ -3720,6 +3737,70 @@ export function createBoardController(getContext) {
       return yOff;
     };
 
+    // Traps / Gatilhos de Tile (ocultos visíveis só pro GM; revelados visíveis para todos)
+    if (map.triggers && typeof map.triggers === "object") {
+      const { isGm: isGmRender } = getContext();
+      for (const [, tr] of Object.entries(map.triggers)) {
+        if (!tr || !tr.cell) continue;
+        if (!isGmRender && !tr.revealed) continue;
+        const cq = Number(tr.cell.q) || 0;
+        const cr = Number(tr.cell.r) || 0;
+        if (!cellSet.has(`${cq},${cr}`)) continue;
+        const isHeal = tr.type === "heal";
+        const isArrow = tr.type === "arrow_trap";
+        const fillCol = isHeal
+          ? "rgba(72, 214, 134, 0.30)"
+          : isArrow
+            ? "rgba(245, 162, 66, 0.30)"
+            : "rgba(232, 86, 72, 0.30)";
+        const strokeCol = isHeal ? "#7ce89d" : isArrow ? "#f7be45" : "#ff8575";
+        drawElevatedTilePoly(cq, cr, fillCol, strokeCol, tr.revealed ? 1.8 : 1.2);
+        const cp = cellToPlane(cq, cr, map);
+        const cw = planeToWorld(cp.x, cp.y, map);
+        const isI = isIsoMode(map);
+        const effT = isI ? getEffectiveCamAngles(map).tilt : 1;
+        const eP = isI ? Math.sqrt(Math.max(0, 1 - effT * effT)) / Math.sqrt(0.75) : 0;
+        const cH = isI ? getCellTerrainHeight(map, cq, cr) : 0;
+        const cy = cw.y - cH * ELEV_STEP_PX * eP;
+        if (isArrow && tr.origin) {
+          const oq = Number(tr.origin.q) || 0;
+          const or = Number(tr.origin.r) || 0;
+          const op = cellToPlane(oq, or, map);
+          const ow = planeToWorld(op.x, op.y, map);
+          const oH = isI ? getCellTerrainHeight(map, oq, or) : 0;
+          const oy = ow.y - oH * ELEV_STEP_PX * eP;
+          ctx.save();
+          ctx.strokeStyle = "rgba(247, 190, 69, 0.85)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(ow.x, oy);
+          ctx.lineTo(cw.x, cy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "#f7be45";
+          ctx.beginPath();
+          ctx.arc(ow.x, oy, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.font = "700 13px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(isHeal ? "💚" : isArrow ? "🏹" : "⚠", cw.x, cy);
+        if (!tr.revealed && isGmRender) {
+          ctx.font = "700 8px ui-monospace, monospace";
+          ctx.fillStyle = "rgba(255, 240, 210, 0.85)";
+          ctx.fillText("OCULTO", cw.x, cy + 12);
+        }
+        ctx.restore();
+      }
+      if (isTrapsMode && trapPlaceStep === "origin" && pendingTrapCell) {
+        drawElevatedTilePoly(pendingTrapCell.q, pendingTrapCell.r, "rgba(247, 190, 69, 0.42)", "#ffe28a", 2.4);
+      }
+    }
+
     // Zona de Controle dos inimigos (1m ao redor) exibida antes de mover / Passo Tático
     if (playerMoveTokenId && enemyZocCells.size > 0) {
       for (const key of enemyZocCells) {
@@ -5121,6 +5202,14 @@ export function createBoardController(getContext) {
       terrainBtn.hidden = !isGm || !map;
       terrainBtn.classList.toggle("is-active", isTerrainMode && isGm && Boolean(map));
     }
+    if (trapsBtn) {
+      trapsBtn.hidden = !isGm || !map;
+      trapsBtn.classList.toggle("is-active", isTrapsMode && isGm && Boolean(map));
+    }
+    if (trapsPanelEl) {
+      trapsPanelEl.hidden = !isTrapsMode || !isGm || !map;
+      if (!trapsPanelEl.hidden) renderTrapList();
+    }
     if (terrainBarEl) terrainBarEl.hidden = !isTerrainMode || !isGm || !map;
     if (terrainGenBarEl && (!isTerrainMode || !isGm || !map)) {
       terrainGenBarEl.hidden = true;
@@ -5985,12 +6074,148 @@ export function createBoardController(getContext) {
     });
   }
 
+  function syncTrapFormUi() {
+    const tType = trapTypeEl ? trapTypeEl.value : "arrow_trap";
+    if (trapDtWrapEl) trapDtWrapEl.hidden = tType === "heal";
+    if (trapCancelPlaceBtn) trapCancelPlaceBtn.hidden = !trapPlaceStep;
+    if (trapPlaceBtn) trapPlaceBtn.hidden = Boolean(trapPlaceStep);
+    if (trapPlaceHintEl) {
+      if (trapPlaceStep === "cell") {
+        trapPlaceHintEl.hidden = false;
+        trapPlaceHintEl.textContent = "Clique no tile gatilho no mapa (onde o token vai pisar).";
+      } else if (trapPlaceStep === "origin") {
+        trapPlaceHintEl.hidden = false;
+        trapPlaceHintEl.textContent = "Agora clique no tile da parede (origem de onde a flecha voa).";
+      } else {
+        trapPlaceHintEl.hidden = true;
+      }
+    }
+  }
+
+  function saveMapTriggers(map, nextTriggers) {
+    if (!map || !map.id) return;
+    map.triggers = nextTriggers;
+    if (maps[map.id]) maps[map.id].triggers = nextTriggers;
+    const { db } = getContext();
+    if (db) {
+      const payload = nextTriggers && Object.keys(nextTriggers).length > 0 ? nextTriggers : null;
+      set(ref(db, getBoardPath(`maps/${map.id}/triggers`)), payload).catch(() => {});
+    }
+    renderTrapList();
+    scheduleRender();
+  }
+
+  function renderTrapList() {
+    if (!trapListEl) return;
+    trapListEl.textContent = "";
+    const map = getActiveMap();
+    const trObj = map && map.triggers && typeof map.triggers === "object" ? map.triggers : {};
+    const entries = Object.entries(trObj).filter(([, tr]) => tr && tr.cell);
+    if (entries.length === 0) {
+      const empty = document.createElement("span");
+      empty.className = "btp-empty";
+      empty.textContent = "Nenhuma trap neste mapa.";
+      trapListEl.appendChild(empty);
+      return;
+    }
+    for (const [tid, tr] of entries) {
+      const row = document.createElement("div");
+      row.className = "btp-item";
+      const main = document.createElement("div");
+      main.className = "btp-item-main";
+      const ttl = document.createElement("span");
+      ttl.className = "btp-item-title";
+      const ico = tr.type === "heal" ? "💚 Cura" : tr.type === "arrow_trap" ? "🏹 Flecha" : "⚠ Dano";
+      ttl.textContent = `${ico} · ${tr.type === "heal" ? "+" : "-"}${Number(tr.value) || 0} PV`;
+      const meta = document.createElement("span");
+      meta.className = "btp-item-meta";
+      const usesTxt = tr.uses === "infinite" ? "∞" : `${Number(tr.usesLeft) || 1}/${Number(tr.uses) || 1}`;
+      const visTxt = tr.revealed ? "Visível" : "Oculto";
+      const dtTxt = tr.type === "heal" ? "Sem teste" : `DT ${Number(tr.dt) || 15}`;
+      meta.textContent = `(${tr.cell.q},${tr.cell.r}) · ${dtTxt} · ${usesTxt} · ${visTxt}`;
+      main.append(ttl, meta);
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-ghost sheets-mini-btn ctx-danger";
+      delBtn.textContent = "×";
+      delBtn.title = "Remover trap";
+      delBtn.addEventListener("click", () => {
+        const next = { ...(map.triggers || {}) };
+        delete next[tid];
+        saveMapTriggers(map, next);
+      });
+      row.append(main, delBtn);
+      trapListEl.appendChild(row);
+    }
+  }
+
+  if (trapsBtn) {
+    trapsBtn.addEventListener("click", () => {
+      const map = getActiveMap();
+      if (!map) return;
+      isTrapsMode = !isTrapsMode;
+      trapPlaceStep = null;
+      pendingTrapCell = null;
+      if (isTrapsMode) {
+        isTerrainMode = false;
+        isEditingTiles = false;
+        isRulerMode = false;
+        isAoeMode = false;
+        isFogPaintMode = false;
+        isLosWallMode = false;
+        isCameraMode = false;
+        editTilesBtn.classList.remove("is-active");
+        rulerBtn.classList.remove("is-active");
+        aoeBtn.classList.remove("is-active");
+        aoeBar.hidden = true;
+        clearPlayerMoveMode();
+      }
+      canvas.style.cursor = "default";
+      syncTrapFormUi();
+      syncFogControls();
+      syncModeBanner();
+      scheduleRender();
+    });
+  }
+  if (trapCloseBtn) {
+    trapCloseBtn.addEventListener("click", () => {
+      isTrapsMode = false;
+      trapPlaceStep = null;
+      pendingTrapCell = null;
+      syncTrapFormUi();
+      syncFogControls();
+      scheduleRender();
+    });
+  }
+  if (trapTypeEl) trapTypeEl.addEventListener("change", syncTrapFormUi);
+  if (trapPlaceBtn) {
+    trapPlaceBtn.addEventListener("click", () => {
+      trapPlaceStep = "cell";
+      pendingTrapCell = null;
+      canvas.style.cursor = "crosshair";
+      syncTrapFormUi();
+      scheduleRender();
+    });
+  }
+  if (trapCancelPlaceBtn) {
+    trapCancelPlaceBtn.addEventListener("click", () => {
+      trapPlaceStep = null;
+      pendingTrapCell = null;
+      canvas.style.cursor = "default";
+      syncTrapFormUi();
+      scheduleRender();
+    });
+  }
+
   if (terrainBtn) {
     terrainBtn.addEventListener("click", () => {
       const map = getActiveMap();
       if (!map) return;
       isTerrainMode = !isTerrainMode;
       if (isTerrainMode) {
+        isTrapsMode = false;
+        trapPlaceStep = null;
+        pendingTrapCell = null;
         isEditingTiles = false;
         isRulerMode = false;
         isAoeMode = false;
@@ -6392,6 +6617,79 @@ export function createBoardController(getContext) {
         panOriginY = camY;
         canvas.style.cursor = "grabbing";
         canvas.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
+
+    if (isTrapsMode && trapPlaceStep) {
+      const { isGm } = getContext();
+      if (isGm && event.button === 0) {
+        const { cellSet } = getMapCells(map);
+        const cell = pickCellAtWorld(world.x, world.y, map);
+        const key = `${cell.q},${cell.r}`;
+        if (cellSet.has(key)) {
+          const tType = trapTypeEl ? trapTypeEl.value : "arrow_trap";
+          const dt = Math.max(1, Number(trapDtEl?.value) || 15);
+          const value = Math.max(1, Math.min(999, Math.round(Number(trapValEl?.value) || 8)));
+          const usesRaw = trapUsesEl ? trapUsesEl.value : "1";
+          const uses = usesRaw === "infinite" ? "infinite" : Math.max(1, Number(usesRaw) || 1);
+          if (trapPlaceStep === "cell") {
+            if (findTrapAtCell(map, cell.q, cell.r)) {
+              if (trapPlaceHintEl) {
+                trapPlaceHintEl.hidden = false;
+                trapPlaceHintEl.textContent = "Já existe uma trap neste tile! Remova-a antes de colocar outra.";
+              }
+              return;
+            }
+            if (tType === "arrow_trap") {
+              pendingTrapCell = { q: cell.q, r: cell.r };
+              trapPlaceStep = "origin";
+              syncTrapFormUi();
+              scheduleRender();
+              return;
+            }
+            const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+            const next = { ...(map.triggers || {}) };
+            next[tid] = {
+              id: tid,
+              scope: "tile",
+              type: tType,
+              cell: { q: cell.q, r: cell.r },
+              dt,
+              value,
+              uses,
+              usesLeft: uses === "infinite" ? -1 : uses,
+              revealed: false
+            };
+            saveMapTriggers(map, next);
+            trapPlaceStep = null;
+            canvas.style.cursor = "default";
+            syncTrapFormUi();
+            return;
+          }
+          if (trapPlaceStep === "origin" && pendingTrapCell) {
+            const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+            const next = { ...(map.triggers || {}) };
+            next[tid] = {
+              id: tid,
+              scope: "tile",
+              type: "arrow_trap",
+              cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+              origin: { q: cell.q, r: cell.r },
+              dt,
+              value,
+              uses,
+              usesLeft: uses === "infinite" ? -1 : uses,
+              revealed: false
+            };
+            saveMapTriggers(map, next);
+            pendingTrapCell = null;
+            trapPlaceStep = null;
+            canvas.style.cursor = "default";
+            syncTrapFormUi();
+            return;
+          }
+        }
       }
       return;
     }
@@ -6938,6 +7236,79 @@ export function createBoardController(getContext) {
         panOriginY = camY;
         canvas.style.cursor = "grabbing";
         canvas.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
+
+    if (isTrapsMode && trapPlaceStep) {
+      const { isGm } = getContext();
+      if (isGm && event.button === 0) {
+        const { cellSet } = getMapCells(map);
+        const cell = pickCellAtWorld(world.x, world.y, map);
+        const key = `${cell.q},${cell.r}`;
+        if (cellSet.has(key)) {
+          const tType = trapTypeEl ? trapTypeEl.value : "arrow_trap";
+          const dt = Math.max(1, Number(trapDtEl?.value) || 15);
+          const value = Math.max(1, Math.min(999, Math.round(Number(trapValEl?.value) || 8)));
+          const usesRaw = trapUsesEl ? trapUsesEl.value : "1";
+          const uses = usesRaw === "infinite" ? "infinite" : Math.max(1, Number(usesRaw) || 1);
+          if (trapPlaceStep === "cell") {
+            if (findTrapAtCell(map, cell.q, cell.r)) {
+              if (trapPlaceHintEl) {
+                trapPlaceHintEl.hidden = false;
+                trapPlaceHintEl.textContent = "Já existe uma trap neste tile! Remova-a antes de colocar outra.";
+              }
+              return;
+            }
+            if (tType === "arrow_trap") {
+              pendingTrapCell = { q: cell.q, r: cell.r };
+              trapPlaceStep = "origin";
+              syncTrapFormUi();
+              scheduleRender();
+              return;
+            }
+            const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+            const next = { ...(map.triggers || {}) };
+            next[tid] = {
+              id: tid,
+              scope: "tile",
+              type: tType,
+              cell: { q: cell.q, r: cell.r },
+              dt,
+              value,
+              uses,
+              usesLeft: uses === "infinite" ? -1 : uses,
+              revealed: false
+            };
+            saveMapTriggers(map, next);
+            trapPlaceStep = null;
+            canvas.style.cursor = "default";
+            syncTrapFormUi();
+            return;
+          }
+          if (trapPlaceStep === "origin" && pendingTrapCell) {
+            const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+            const next = { ...(map.triggers || {}) };
+            next[tid] = {
+              id: tid,
+              scope: "tile",
+              type: "arrow_trap",
+              cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+              origin: { q: cell.q, r: cell.r },
+              dt,
+              value,
+              uses,
+              usesLeft: uses === "infinite" ? -1 : uses,
+              revealed: false
+            };
+            saveMapTriggers(map, next);
+            pendingTrapCell = null;
+            trapPlaceStep = null;
+            canvas.style.cursor = "default";
+            syncTrapFormUi();
+            return;
+          }
+        }
       }
       return;
     }
@@ -7517,6 +7888,28 @@ export function createBoardController(getContext) {
                 return;
               }
 
+              const trapHit = findFirstTrapOnPath(walkPath, map);
+              if (trapHit) {
+                const { trapId, trap, index: tIdx } = trapHit;
+                const tCell = walkPath[tIdx];
+                const remPath = walkPath.slice(tIdx);
+                startTokenWalk(movingId, walkPath.slice(0, tIdx + 1));
+                applyTokenMoveWithLayer(movingId, movingTok, map, tCell.q, tCell.r, paAfterMove);
+                if (enforcePa) spendPlayerActionPoint(map, paCost);
+                pendingTrapMove = {
+                  tokenId: movingId,
+                  map,
+                  finalQ: cell.q,
+                  finalR: cell.r,
+                  paAfterMove,
+                  remainingPath: remPath
+                };
+                const pausedTok = { id: movingId, ...movingTok, q: tCell.q, r: tCell.r };
+                window.setTimeout(() => executeTrapTrigger(trapId, trap, pausedTok, map), 260);
+                render();
+                return;
+              }
+
               startTokenWalk(movingId, walkPath);
               applyTokenMoveWithLayer(movingId, movingTok, map, cell.q, cell.r, paAfterMove);
               if (enforcePa) {
@@ -7596,6 +7989,21 @@ export function createBoardController(getContext) {
             }
             const pausedMover = { id: mvId, ...mvTok, q: Number(mvTok.q) || 0, r: Number(mvTok.r) || 0 };
             window.setTimeout(() => openOpportunityQueue(leftEnemies, pausedMover, map), 260);
+            render();
+            return;
+          }
+          const blueTrapHit = findTrapAtCell(map, cell.q, cell.r);
+          if (blueTrapHit) {
+            const { trapId, trap } = blueTrapHit;
+            applyTokenMoveWithLayer(mvId, mvTok, map, cell.q, cell.r, paAfterBlueMove);
+            if (wasTactical) {
+              tacticalUsedRoundByToken.set(mvId, Number(combat?.round) || 1);
+            } else {
+              spendPlayerActionPoint(map);
+              playerMoveCombo = true;
+            }
+            const pausedTok = { id: mvId, ...mvTok, q: cell.q, r: cell.r };
+            window.setTimeout(() => executeTrapTrigger(trapId, trap, pausedTok, map), 240);
             render();
             return;
           }
@@ -8449,6 +8857,234 @@ export function createBoardController(getContext) {
       renderTokensList();
       scheduleRender();
     }
+  }
+
+  function findTrapAtCell(map, q, r) {
+    if (!map || !map.triggers || typeof map.triggers !== "object") return null;
+    for (const [trapId, tr] of Object.entries(map.triggers)) {
+      if (!tr || !tr.cell) continue;
+      if (Number(tr.cell.q) === Number(q) && Number(tr.cell.r) === Number(r)) {
+        if (tr.uses === "infinite" || Number(tr.usesLeft) > 0) {
+          return { trapId, trap: tr };
+        }
+      }
+    }
+    return null;
+  }
+
+  function findFirstTrapOnPath(walkPath, map) {
+    if (!Array.isArray(walkPath) || walkPath.length < 2) return null;
+    for (let i = 1; i < walkPath.length; i++) {
+      const hit = findTrapAtCell(map, walkPath[i].q, walkPath[i].r);
+      if (hit) return { ...hit, index: i };
+    }
+    return null;
+  }
+
+  function ensureTrapBar() {
+    if (trapBarEl) return trapBarEl;
+    const host = canvas?.parentElement || document.body;
+    const el = document.createElement("div");
+    el.id = "trap-test-bar";
+    el.hidden = true;
+    el.style.cssText = [
+      "position:fixed",
+      "top:76px",
+      "left:50%",
+      "transform:translateX(-50%)",
+      "z-index:2620",
+      "display:flex",
+      "flex-direction:column",
+      "gap:6px",
+      "min-width:250px",
+      "max-width:92vw",
+      "padding:10px 14px",
+      "background:linear-gradient(180deg,#2a1f16 0%,#1a130e 100%)",
+      "border:1px solid #f0a448",
+      "border-radius:8px",
+      "box-shadow:0 8px 28px rgba(0,0,0,0.62)",
+      "color:#f7ece0",
+      "font-size:12px"
+    ].join(";");
+    host.appendChild(el);
+    trapBarEl = el;
+    return el;
+  }
+
+  function resumePendingTrapMove(targetDied = false) {
+    if (!pendingTrapMove) return;
+    const mv = pendingTrapMove;
+    pendingTrapMove = null;
+    if (targetDied) return;
+    const tok = tokens[mv.tokenId];
+    if (!tok || (Array.isArray(tok.statuses) && tok.statuses.includes("down"))) return;
+    if (mv.finalQ === Number(tok.q) && mv.finalR === Number(tok.r)) return;
+    if (Array.isArray(mv.remainingPath) && mv.remainingPath.length >= 2) {
+      startTokenWalk(mv.tokenId, mv.remainingPath);
+    }
+    applyTokenMoveWithLayer(mv.tokenId, tok, mv.map, mv.finalQ, mv.finalR, mv.paAfterMove);
+    scheduleRender();
+  }
+
+  function consumeOrRevealTrap(map, trapId, trap) {
+    if (!map || !trapId || !trap) return;
+    const next = { ...(map.triggers || {}) };
+    if (trap.uses === "infinite") {
+      next[trapId] = { ...trap, revealed: true };
+    } else {
+      const rem = Math.max(0, (Number(trap.usesLeft) || 1) - 1);
+      if (rem <= 0) delete next[trapId];
+      else next[trapId] = { ...trap, usesLeft: rem, revealed: true };
+    }
+    saveMapTriggers(map, next);
+  }
+
+  function executeTrapTrigger(trapId, trap, targetTok, map) {
+    if (!trap || !targetTok || !map) {
+      resumePendingTrapMove(false);
+      return;
+    }
+    const { onCombatLog, onExecuteTokenRoll, getSheetById, getSheetStatsById } = getContext();
+    const livePtWorld = (q, rr, elev = 0) => {
+      const lm = getActiveMap() || map;
+      const isI = isIsoMode(lm);
+      const effT = isI ? getEffectiveCamAngles(lm).tilt : 1;
+      const eP = isI ? Math.sqrt(Math.max(0, 1 - effT * effT)) / Math.sqrt(0.75) : 0;
+      const p = cellToPlane(Number(q) || 0, Number(rr) || 0, lm);
+      const w = planeToWorld(p.x, p.y, lm);
+      const th = getCellTerrainHeight(lm, Number(q) || 0, Number(rr) || 0);
+      const el = isI ? clampElevation(elev) + th : 0;
+      return { x: w.x, y: w.y - el * ELEV_STEP_PX * eP - (isI ? 14 : 0) };
+    };
+    const val = Math.max(1, Math.round(Number(trap.value) || 8));
+    consumeOrRevealTrap(map, trapId, trap);
+
+    if (trap.type === "heal") {
+      const tPos = livePtWorld(targetTok.q, targetTok.r, targetTok.elevation);
+      vfx.spawn("heal", tPos, tPos);
+      const tokRef = tokens[targetTok.id];
+      if (tokRef) {
+        const bars = getNpcBars(tokRef);
+        if (bars.pvMax > 0) {
+          const nextPv = Math.min(bars.pvMax, bars.pvCur + val);
+          const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+          tokRef.bars = nextBars;
+          saveTokenPatch(targetTok.id, { bars: nextBars });
+        }
+      }
+      triggerTokenPopup(targetTok.id, `+${val} PV`, "#7ce89d", 2200);
+      if (typeof onCombatLog === "function") {
+        onCombatLog(`💚 ${targetTok.name || "Token"} pisou em um gatilho de Cura (+${val} PV)!`);
+      }
+      window.setTimeout(() => resumePendingTrapMove(false), 850);
+      return;
+    }
+
+    const isArrow = trap.type === "arrow_trap" && trap.origin;
+    if (isArrow) {
+      const oq = Number(trap.origin.q) || 0;
+      const or = Number(trap.origin.r) || 0;
+      const tq = Number(targetTok.q) || 0;
+      const tr = Number(targetTok.r) || 0;
+      const te = targetTok.elevation;
+      vfx.spawn("shot", livePtWorld(oq, or, te), livePtWorld(tq, tr, te), {
+        freezeAt: 0.48,
+        getFrom: () => livePtWorld(oq, or, te),
+        getTo: () => livePtWorld(tq, tr, te)
+      });
+    }
+
+    const sh = targetTok.sheetId && typeof getSheetById === "function" ? getSheetById(targetTok.sheetId) : null;
+    const invRow = sh?.skills?.investigacao;
+    const invBonus = invRow ? Math.max(0, (Number(invRow.base) || 0) + (Number(invRow.mod) || 0)) : 0;
+    const formula = invBonus > 0 ? `2d10+${invBonus}` : "2d10";
+    const dt = Math.max(1, Number(trap.dt) || 15);
+    const tStats = targetTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(targetTok.sheetId) : null;
+    const rd = tStats ? Math.max(0, Number(tStats.rd) || 0) : 0;
+
+    const bar = ensureTrapBar();
+    bar.textContent = "";
+    const ttl = document.createElement("strong");
+    ttl.style.cssText = "color:#f7be45;font-size:13px;";
+    ttl.textContent = isArrow ? "🏹 FLECHA NA PAREDE!" : "⚠ ARMADILHA ATIVADA!";
+    const sub = document.createElement("div");
+    sub.style.cssText = "color:#d9cbbd;font-size:11px;";
+    sub.textContent = `${targetTok.name || "Token"} — Investigação (${formula}) vs DT ${dt} · Dano ${val} (RD ${rd})`;
+    const rollBtn = document.createElement("button");
+    rollBtn.type = "button";
+    rollBtn.className = "btn btn-primary sheets-mini-btn";
+    rollBtn.textContent = `Rolar Investigação (${formula})`;
+    rollBtn.addEventListener("click", () => {
+      bar.hidden = true;
+      const runVerdict = (total) => {
+        const success = Number(total) >= dt;
+        window.setTimeout(() => {
+          vfx.releaseAll();
+          scheduleRender();
+          window.setTimeout(() => {
+            if (success) {
+              if (isArrow) {
+                triggerTokenDodge(targetTok.id, { q: trap.origin.q, r: trap.origin.r }, targetTok, 520);
+              }
+              triggerTokenPopup(targetTok.id, isArrow ? "DESVIOU!" : "EVITOU!", "#7ce89d", 2400);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`✅ ${targetTok.name || "Token"} [Investigação ${total} vs DT ${dt}] → SUCESSO! Evitou a armadilha!`);
+              }
+              window.setTimeout(() => resumePendingTrapMove(false), 550);
+            } else {
+              const effDmg = Math.max(0, val - rd);
+              let died = false;
+              const tokRef = tokens[targetTok.id];
+              if (effDmg > 0 && tokRef) {
+                const bars = getNpcBars(tokRef);
+                const patch = {};
+                if (bars.pvMax > 0) {
+                  const nextPv = Math.max(0, bars.pvCur - effDmg);
+                  const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+                  tokRef.bars = nextBars;
+                  patch.bars = nextBars;
+                  if (nextPv <= 0) {
+                    died = true;
+                    const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+                    if (!curSt.includes("down")) {
+                      curSt.push("down");
+                      tokRef.statuses = curSt;
+                      patch.statuses = curSt;
+                    }
+                  }
+                }
+                if (Object.keys(patch).length > 0) saveTokenPatch(targetTok.id, patch);
+              }
+              triggerTokenShake([targetTok.id], died ? 650 : 480);
+              triggerTokenPopup(targetTok.id, died ? `-${effDmg} PV · CAÍDO` : `-${effDmg} PV`, died ? "#ff5252" : "#ff8585", died ? 3400 : 2600);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`❌ ${targetTok.name || "Token"} [Investigação ${total} vs DT ${dt}] → FALHOU! Dano ${val} − Redução de Dano ${rd} = ${effDmg} PV${died ? " · CAÍDO (X)" : ""}`);
+              }
+              window.setTimeout(() => resumePendingTrapMove(died), 650);
+            }
+          }, 260);
+        }, 1100);
+      };
+      if (typeof onExecuteTokenRoll === "function") {
+        const p = onExecuteTokenRoll({
+          tokenName: targetTok.name,
+          title: isArrow ? `Investigação (Flecha · DT ${dt})` : `Investigação (Armadilha · DT ${dt})`,
+          formula
+        });
+        if (p && typeof p.then === "function") {
+          p.then((res) => {
+            const total = typeof res === "number" ? res : Number(res?.total);
+            runVerdict(Number.isFinite(total) ? total : 0);
+          }).catch(() => runVerdict(0));
+        } else {
+          runVerdict(0);
+        }
+      } else {
+        runVerdict(0);
+      }
+    });
+    bar.append(ttl, sub, rollBtn);
+    bar.hidden = false;
   }
 
   // ===== Ataque de Oportunidade (quando um token sai de 1m com Move normal) =====

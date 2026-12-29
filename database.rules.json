@@ -130,6 +130,9 @@
               "activeRollAoes": {
                 ".write": true
               },
+              "triggers": {
+                ".write": true
+              },
               "tilesetUrl": {
                 ".write": true,
                 ".validate": "newData.isString() && newData.val().length <= 500 && (newData.val() === '' || newData.val().matches(/^https?:\\/\\//) || newData.val().matches(/^\\.\\/(tiles|chars)\\/[A-Za-z0-9._$%!()+-]+$/))"

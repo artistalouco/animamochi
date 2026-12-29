@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261228v">
   <link rel="stylesheet" href="base.css?v=20261228v">
   <link rel="stylesheet" href="chat.css?v=20261228v">
-  <link rel="stylesheet" href="board.css?v=20261230i">
+  <link rel="stylesheet" href="board.css?v=20261231d">
   <link rel="stylesheet" href="sheets.css?v=20261230x">
 </head>
 <body>
@@ -297,11 +297,54 @@
               <span class="board-placeholder-sub">Aguardando o Mestre criar ou selecionar um mapa.</span>
             </div>
             <div id="board-floors-bar" class="board-floors-bar" hidden></div>
+            <aside id="board-traps-panel" class="board-traps-panel" hidden>
+              <div class="btp-head">
+                <strong>EDITAR TRAPS</strong>
+                <button id="trap-panel-close-btn" type="button" class="combat-icon-btn" title="Fechar painel de traps">×</button>
+              </div>
+              <div class="btp-form">
+                <label class="btp-lbl">Tipo
+                  <select id="trap-type">
+                    <option value="arrow_trap">🏹 Flecha na Parede</option>
+                    <option value="damage">⚠ Dano Direto</option>
+                    <option value="heal">💚 Cura (sem teste)</option>
+                  </select>
+                </label>
+                <div class="btp-row">
+                  <label id="trap-dt-wrap" class="btp-lbl">DT (Invest.)
+                    <select id="trap-dt">
+                      <option value="10">Fácil (10)</option>
+                      <option value="15" selected>Média (15)</option>
+                      <option value="20">Difícil (20)</option>
+                    </select>
+                  </label>
+                  <label class="btp-lbl">PV
+                    <input id="trap-val" type="number" min="1" max="999" value="8">
+                  </label>
+                </div>
+                <label class="btp-lbl">Duração / Usos
+                  <select id="trap-uses">
+                    <option value="1">Instantânea (1 uso)</option>
+                    <option value="2">Dois usos (2×)</option>
+                    <option value="3">Três usos (3×)</option>
+                    <option value="infinite">Infinita (∞)</option>
+                  </select>
+                </label>
+                <div class="btp-actions">
+                  <button id="trap-place-btn" type="button" class="btn btn-primary sheets-mini-btn">+ Colocar Trap</button>
+                  <button id="trap-cancel-place-btn" type="button" class="btn btn-ghost sheets-mini-btn" hidden>Cancelar</button>
+                </div>
+                <div id="trap-place-hint" class="btp-hint" hidden></div>
+              </div>
+              <div class="btp-list-head">TRAPS NO MAPA</div>
+              <div id="trap-list" class="btp-list"></div>
+            </aside>
             <div class="board-top-controls">
               <button id="board-combat-open-btn" type="button" class="board-ruler-btn" title="Gerar ou editar iniciativa do combate" hidden>Iniciativa</button>
               <button id="board-camera-btn" type="button" class="board-ruler-btn" title="Modo câmera: rotacionar e inclinar o mapa (botão dir. gira, esq. move)" hidden>Câmera</button>
               <button id="board-3d-btn" type="button" class="board-ruler-btn" title="Visualização 3D WebGL (Three.js) — somente leitura">3D</button>
               <button id="board-terrain-btn" type="button" class="board-ruler-btn" title="Editar terreno 2.5D (cores e altura)" hidden>Terreno</button>
+              <button id="board-traps-btn" type="button" class="board-ruler-btn" title="Editar armadilhas e gatilhos de tile (apenas GM)" hidden>Editar Traps</button>
               <button id="board-aoe-btn" type="button" class="board-ruler-btn" title="Desenhar área de efeito (Círculo, Cone ou Linha)">AoE</button>
               <button id="board-ruler-btn" type="button" class="board-ruler-btn" title="Medir distância do ponto A ao B arrastando">Régua</button>
             </div>
@@ -1442,6 +1485,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261231c"></script>
+  <script type="module" src="app.js?v=20261231e"></script>
 </body>
 </html>
