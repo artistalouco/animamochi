@@ -254,6 +254,7 @@ export function createBoardController(getContext) {
 
   const vfx = createVfxController();
   const tokenShakes = new Map();
+  const tokenDodges = new Map();
   let lastSeenVfxId = "";
 
   function triggerTokenShake(ids, dur = 460) {
@@ -266,19 +267,55 @@ export function createBoardController(getContext) {
     scheduleRender();
   }
 
-  function getTokenShakeOffset(tokenId) {
-    if (!tokenId || !tokenShakes.has(tokenId)) return { dx: 0, dy: 0 };
-    const st = tokenShakes.get(tokenId);
-    const p = (performance.now() - st.start) / st.dur;
-    if (p >= 1) {
-      tokenShakes.delete(tokenId);
-      return { dx: 0, dy: 0 };
+  function triggerTokenDodge(tokenId, fromTok = null, targetTok = null, dur = 520) {
+    if (!tokenId) return;
+    let vx = 1;
+    let vy = 0;
+    const map = getActiveMap();
+    if (map && fromTok && targetTok) {
+      const fP = cellToPlane(Number(fromTok.q) || 0, Number(fromTok.r) || 0, map);
+      const tP = cellToPlane(Number(targetTok.q) || 0, Number(targetTok.r) || 0, map);
+      const fW = planeToWorld(fP.x, fP.y, map);
+      const tW = planeToWorld(tP.x, tP.y, map);
+      const dx = tW.x - fW.x;
+      const dy = tW.y - fW.y;
+      const len = Math.hypot(dx, dy);
+      if (len > 1) {
+        vx = -dy / len;
+        vy = dx / len;
+      }
     }
-    const amp = 6.5 * (1 - p);
-    return {
-      dx: Math.sin(p * Math.PI * 10) * amp,
-      dy: Math.cos(p * Math.PI * 14) * amp * 0.35
-    };
+    tokenDodges.set(tokenId, { start: performance.now(), dur, vx, vy });
+    scheduleRender();
+  }
+
+  function getTokenShakeOffset(tokenId) {
+    let dx = 0;
+    let dy = 0;
+    const now = performance.now();
+    if (tokenId && tokenShakes.has(tokenId)) {
+      const st = tokenShakes.get(tokenId);
+      const p = (now - st.start) / st.dur;
+      if (p >= 1) {
+        tokenShakes.delete(tokenId);
+      } else {
+        const amp = 6.5 * (1 - p);
+        dx += Math.sin(p * Math.PI * 10) * amp;
+        dy += Math.cos(p * Math.PI * 14) * amp * 0.35;
+      }
+    }
+    if (tokenId && tokenDodges.has(tokenId)) {
+      const dg = tokenDodges.get(tokenId);
+      const p = (now - dg.start) / dg.dur;
+      if (p >= 1) {
+        tokenDodges.delete(tokenId);
+      } else {
+        const shift = Math.sin(p * Math.PI) * 18;
+        dx += dg.vx * shift;
+        dy += dg.vy * shift;
+      }
+    }
+    return { dx, dy };
   }
 
   const tokenFalls = new Map();
@@ -563,6 +600,9 @@ export function createBoardController(getContext) {
 
   let playerMoveTokenId = null;
   let playerMoveReachable = new Set();
+  let playerMoveIsTactical = false;
+  let enemyZocCells = new Set();
+  const tacticalUsedRoundByToken = new Map();
   let playerPaRemaining = 3;
   let playerPaLocked = false;
   let playerMoveCombo = false;
@@ -640,7 +680,7 @@ export function createBoardController(getContext) {
     requestAnimationFrame(() => {
       rafPending = false;
       render();
-      if (tilePulses.length > 0 || tokenFalls.size > 0 || tokenShakes.size > 0 || tokenPopups.size > 0) {
+      if (tilePulses.length > 0 || tokenFalls.size > 0 || tokenShakes.size > 0 || tokenDodges.size > 0 || tokenPopups.size > 0) {
         scheduleRender();
       }
     });
@@ -3680,12 +3720,25 @@ export function createBoardController(getContext) {
       return yOff;
     };
 
-    // Alcance de Movimento (azul) desenhado acima dos blocos de terreno e respeitando altura
+    // Zona de Controle dos inimigos (1m ao redor) exibida antes de mover / Passo Tático
+    if (playerMoveTokenId && enemyZocCells.size > 0) {
+      for (const key of enemyZocCells) {
+        if (!cellSet.has(key)) continue;
+        const [qs, rs] = key.split(",");
+        drawElevatedTilePoly(Number(qs) || 0, Number(rs) || 0, "rgba(224, 82, 82, 0.22)", "rgba(244, 112, 112, 0.78)", 1.5);
+      }
+    }
+
+    // Alcance de Movimento (azul normal / verde-água no Passo Tático) acima dos blocos de terreno
     if (playerMoveTokenId && playerMoveReachable.size > 0) {
       for (const key of playerMoveReachable) {
         if (!cellSet.has(key)) continue;
         const [qs, rs] = key.split(",");
-        drawElevatedTilePoly(Number(qs) || 0, Number(rs) || 0, "rgba(72, 148, 240, 0.36)", "rgba(140, 196, 255, 0.9)", 1.5);
+        if (playerMoveIsTactical) {
+          drawElevatedTilePoly(Number(qs) || 0, Number(rs) || 0, "rgba(62, 204, 170, 0.36)", "rgba(128, 240, 212, 0.92)", 1.8);
+        } else {
+          drawElevatedTilePoly(Number(qs) || 0, Number(rs) || 0, "rgba(72, 148, 240, 0.36)", "rgba(140, 196, 255, 0.9)", 1.5);
+        }
       }
     }
 
@@ -4116,7 +4169,7 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
-    if (tokenWalkAnims.size > 0 || tokenShakes.size > 0) {
+    if (tokenWalkAnims.size > 0 || tokenShakes.size > 0 || tokenDodges.size > 0) {
       scheduleRender();
     }
 
@@ -4589,9 +4642,45 @@ export function createBoardController(getContext) {
     if (actionMenuEl) actionMenuEl.hidden = true;
   }
 
+  function isTokenEnemyOf(tokA, tokB) {
+    if (!tokA || !tokB || tokA === tokB) return false;
+    if (tokA.id && tokB.id && String(tokA.id) === String(tokB.id)) return false;
+    if (Array.isArray(tokB.statuses) && tokB.statuses.includes("down")) return false;
+    const mA = tokA.mapId || activeMapId;
+    const mB = tokB.mapId || activeMapId;
+    if (mA && mB && mA !== mB) return false;
+    if (tokA.kind === "player") return tokB.kind === "npc";
+    if (tokB.kind === "player") return true;
+    return tokA.kind === "npc" && tokB.kind === "npc";
+  }
+
+  function computeEnemyZocInfo(moverTok, map) {
+    const zocCells = new Set();
+    const adjacentEnemies = [];
+    if (!moverTok || !map) return { cells: zocCells, adjacentEnemies };
+    const { cells: mapCells } = getMapCells(map);
+    const moverPos = { q: Number(moverTok.q) || 0, r: Number(moverTok.r) || 0 };
+    const allTokens = getVisibleMapTokens();
+    for (const t of allTokens) {
+      if (!isTokenEnemyOf(moverTok, t)) continue;
+      const ePos = { q: Number(t.q) || 0, r: Number(t.r) || 0 };
+      if (cellDistance(moverPos, ePos, map) <= 1) {
+        adjacentEnemies.push(t);
+      }
+      for (const c of mapCells) {
+        if (cellDistance(ePos, c, map) <= 1) {
+          zocCells.add(`${c.q},${c.r}`);
+        }
+      }
+    }
+    return { cells: zocCells, adjacentEnemies };
+  }
+
   function clearPlayerMoveMode() {
     playerMoveTokenId = null;
     playerMoveReachable = new Set();
+    playerMoveIsTactical = false;
+    enemyZocCells = new Set();
     pathModeTokenId = null;
     pathWaypoints = [];
     pathPreview = [];
@@ -4732,12 +4821,46 @@ export function createBoardController(getContext) {
         return;
       }
       playerMoveTokenId = token.id;
+      playerMoveIsTactical = false;
+      enemyZocCells = computeEnemyZocInfo(token, map).cells;
       pathModeTokenId = token.id;
       pathWaypoints = [];
       pathPreview = [];
       pathHoverCell = null;
       playerMoveReachable = computeReachableCells(token, map, maxSteps);
       clearRangePreview();
+      scheduleRender();
+    });
+
+    const curRound = Number(combat.round) || 1;
+    const tacticalUsed = tacticalUsedRoundByToken.get(token.id) === curRound;
+    const tacticalBtn = document.createElement("button");
+    tacticalBtn.type = "button";
+    tacticalBtn.className = "action-menu-btn";
+    tacticalBtn.textContent = tacticalUsed ? "Passo Tático (Usado)" : "Passo Tático (Livre)";
+    tacticalBtn.title = tacticalUsed
+      ? "Já usado nesta rodada (limite: 1× por rodada)"
+      : "Ação livre (0 PA, 1× por rodada): anda 1m ignorando Zona de Controle (não recupera DC)";
+    tacticalBtn.disabled = playerPaLocked || tacticalUsed;
+    tacticalBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeActionMenu();
+      const distPer = Math.max(0.01, Number(map.distPerHex) || 1);
+      const maxSteps = Math.max(1, Math.floor(1 / distPer));
+      playerMoveTokenId = token.id;
+      playerMoveIsTactical = true;
+      const zocInfo = computeEnemyZocInfo(token, map);
+      enemyZocCells = zocInfo.cells;
+      pathModeTokenId = null;
+      pathWaypoints = [];
+      pathPreview = [];
+      pathHoverCell = null;
+      playerMoveReachable = computeReachableCells(token, map, maxSteps);
+      clearRangePreview();
+      rangeClearBtn.hidden = false;
+      rangeClearBtn.textContent = zocInfo.cells.size > 0
+        ? "Passo Tático (Livre · 0 PA · 1m) · Zona de Controle em vermelho · Cancelar"
+        : "Passo Tático (Livre · 0 PA · 1m) · Sem inimigos próximos · Cancelar";
       scheduleRender();
     });
 
@@ -4849,7 +4972,7 @@ export function createBoardController(getContext) {
     manobrasBtn.disabled = true;
     manobrasBtn.title = "Manobras de combate (em breve)";
 
-    actionMenuEl.append(moveBtn, rollBtn, manobrasBtn, endBtn);
+    actionMenuEl.append(moveBtn, tacticalBtn, rollBtn, manobrasBtn, endBtn);
     actionMenuEl.hidden = false;
 
     const rect = actionMenuEl.getBoundingClientRect();
@@ -7327,13 +7450,37 @@ export function createBoardController(getContext) {
             const availPa = combat ? getMyTurnPa(combat) : 3;
             if (!enforcePa || paCost <= availPa) {
               const walkPath = [...pathPreview];
-              startTokenWalk(movingId, walkPath);
+              const movingTokWithId = { id: movingId, ...movingTok };
+              const startAdjEnemies = enforcePa && !playerMoveIsTactical
+                ? computeEnemyZocInfo(movingTokWithId, map).adjacentEnemies.filter((e) => String(e.id) !== String(movingId))
+                : [];
+              const wasTactical = playerMoveIsTactical;
               const paAfterMove = enforcePa ? Math.max(0, availPa - paCost) : null;
               clearPlayerMoveMode();
-              applyTokenMoveWithLayer(movingId, movingTok, map, cell.q, cell.r, paAfterMove);
-              if (enforcePa) {
-                playerMoveCombo = true;
+
+              const leftEnemies = (enforcePa && !wasTactical)
+                ? startAdjEnemies.filter((e) => cellDistance({ q: cell.q, r: cell.r }, { q: Number(e.q) || 0, r: Number(e.r) || 0 }, map) > 1)
+                : [];
+
+              if (leftEnemies.length > 0) {
+                // Pausa o token no último tile ainda a 1m do inimigo para receber a Oportunidade primeiro
+                let pauseIdx = 0;
+                for (let i = 0; i < walkPath.length; i++) {
+                  const pt = walkPath[i];
+                  if (leftEnemies.some((e) => cellDistance(pt, { q: Number(e.q) || 0, r: Number(e.r) || 0 }, map) <= 1)) {
+                    pauseIdx = i;
+                  } else {
+                    break;
+                  }
+                }
+                const pauseCell = walkPath[pauseIdx] || { q: Number(movingTok.q) || 0, r: Number(movingTok.r) || 0 };
+                const remainingPath = walkPath.slice(pauseIdx);
+                if (pauseIdx > 0) {
+                  startTokenWalk(movingId, walkPath.slice(0, pauseIdx + 1));
+                  applyTokenMoveWithLayer(movingId, movingTok, map, pauseCell.q, pauseCell.r, paAfterMove);
+                }
                 spendPlayerActionPoint(map, paCost);
+                playerMoveCombo = true;
                 if (movingTok && movingTok.kind === "npc") {
                   const nb = getNpcBars(movingTok);
                   if (nb.dcMax > 0 && nb.dcCur < nb.dcMax) {
@@ -7347,6 +7494,51 @@ export function createBoardController(getContext) {
                 } else if (!isGm) {
                   const { recoverMyDcOnMove } = getContext();
                   if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+                }
+                pendingOppMove = {
+                  tokenId: movingId,
+                  map,
+                  finalQ: cell.q,
+                  finalR: cell.r,
+                  paAfterMove,
+                  remainingPath
+                };
+                const eNames = leftEnemies.map((e) => e.name || "inimigo").join(", ");
+                for (const le of leftEnemies) {
+                  triggerTokenPopup(le.id, "Oportunidade!", "#f5b841", 2400);
+                }
+                const { onCombatLog } = getContext();
+                if (typeof onCombatLog === "function") {
+                  onCombatLog(`⚡ ${movingTok.name || "Token"} parou a 1m — ${eNames} ganhou Ataque de Oportunidade!`);
+                }
+                const pausedMover = { id: movingId, ...movingTok, q: pauseCell.q, r: pauseCell.r };
+                window.setTimeout(() => openOpportunityQueue(leftEnemies, pausedMover, map), 260);
+                render();
+                return;
+              }
+
+              startTokenWalk(movingId, walkPath);
+              applyTokenMoveWithLayer(movingId, movingTok, map, cell.q, cell.r, paAfterMove);
+              if (enforcePa) {
+                spendPlayerActionPoint(map, paCost);
+                if (!wasTactical) {
+                  playerMoveCombo = true;
+                  if (movingTok && movingTok.kind === "npc") {
+                    const nb = getNpcBars(movingTok);
+                    if (nb.dcMax > 0 && nb.dcCur < nb.dcMax) {
+                      const rec = Math.ceil(nb.dcMax / 2);
+                      const nextDc = Math.min(nb.dcMax, nb.dcCur + rec);
+                      const nextBars = { ...(movingTok.bars || {}), dcCur: nextDc, dcMax: nb.dcMax };
+                      movingTok.bars = nextBars;
+                      saveTokenPatch(movingId, { bars: nextBars });
+                      triggerTokenPopup(movingId, `+${nextDc - nb.dcCur} DC`, "#e6b94c", 1400);
+                    }
+                  } else if (!isGm) {
+                    const { recoverMyDcOnMove } = getContext();
+                    if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+                  }
+                } else {
+                  triggerTokenPopup(movingId, "Passo Tático", "#4dd4b0", 1400);
                 }
               }
               render();
@@ -7365,19 +7557,65 @@ export function createBoardController(getContext) {
         const key = `${cell.q},${cell.r}`;
         if (playerMoveReachable.has(key) && tokens[playerMoveTokenId]) {
           const mvId = playerMoveTokenId;
-          const paAfterBlueMove = combat ? Math.max(0, getMyTurnPa(combat) - 1) : null;
+          const mvTok = tokens[mvId];
+          const wasTactical = playerMoveIsTactical;
+          const mvTokWithId = { id: mvId, ...mvTok };
+          const startAdjEnemies = !wasTactical
+            ? computeEnemyZocInfo(mvTokWithId, map).adjacentEnemies.filter((e) => String(e.id) !== String(mvId))
+            : [];
+          const curPa = combat ? getMyTurnPa(combat) : null;
+          const paAfterBlueMove = wasTactical ? curPa : (combat ? Math.max(0, curPa - 1) : null);
           clearPlayerMoveMode();
-          applyTokenMoveWithLayer(mvId, tokens[mvId], map, cell.q, cell.r, paAfterBlueMove);
-          playerMoveCombo = true;
-          spendPlayerActionPoint(map);
-          if (!isGm) {
-            const { recoverMyDcOnMove } = getContext();
-            if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+          rangeClearBtn.hidden = true;
+          const leftEnemies = !wasTactical
+            ? startAdjEnemies.filter((e) => cellDistance({ q: cell.q, r: cell.r }, { q: Number(e.q) || 0, r: Number(e.r) || 0 }, map) > 1)
+            : [];
+          if (leftEnemies.length > 0) {
+            // Pausa o token no tile inicial (1m do inimigo) para receber a Oportunidade primeiro
+            spendPlayerActionPoint(map);
+            playerMoveCombo = true;
+            if (!isGm) {
+              const { recoverMyDcOnMove } = getContext();
+              if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+            }
+            pendingOppMove = {
+              tokenId: mvId,
+              map,
+              finalQ: cell.q,
+              finalR: cell.r,
+              paAfterMove: paAfterBlueMove,
+              remainingPath: [{ q: Number(mvTok.q) || 0, r: Number(mvTok.r) || 0 }, { q: cell.q, r: cell.r }]
+            };
+            const eNames = leftEnemies.map((e) => e.name || "inimigo").join(", ");
+            for (const le of leftEnemies) {
+              triggerTokenPopup(le.id, "Oportunidade!", "#f5b841", 2400);
+            }
+            const { onCombatLog } = getContext();
+            if (typeof onCombatLog === "function") {
+              onCombatLog(`⚡ ${mvTok?.name || "Token"} parou a 1m — ${eNames} ganhou Ataque de Oportunidade!`);
+            }
+            const pausedMover = { id: mvId, ...mvTok, q: Number(mvTok.q) || 0, r: Number(mvTok.r) || 0 };
+            window.setTimeout(() => openOpportunityQueue(leftEnemies, pausedMover, map), 260);
+            render();
+            return;
+          }
+          applyTokenMoveWithLayer(mvId, mvTok, map, cell.q, cell.r, paAfterBlueMove);
+          if (wasTactical) {
+            tacticalUsedRoundByToken.set(mvId, Number(combat?.round) || 1);
+            triggerTokenPopup(mvId, "Passo Tático (0 PA)", "#4dd4b0", 1400);
+          } else {
+            spendPlayerActionPoint(map);
+            playerMoveCombo = true;
+            if (!isGm) {
+              const { recoverMyDcOnMove } = getContext();
+              if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
+            }
           }
           render();
           return;
         }
         clearPlayerMoveMode();
+        rangeClearBtn.hidden = true;
       }
 
       const token = event.button === 0 ? findTokenAtWorld(world.x, world.y, orientation, map) : null;
@@ -8213,6 +8451,178 @@ export function createBoardController(getContext) {
     }
   }
 
+  // ===== Ataque de Oportunidade (quando um token sai de 1m com Move normal) =====
+  let oppQueue = [];
+  let oppBarEl = null;
+  let pendingOppMove = null;
+
+  function resumePendingOppMove(targetDied = false) {
+    if (!pendingOppMove) return;
+    if (oppQueue.length > 0 && !targetDied) return;
+    const mv = pendingOppMove;
+    pendingOppMove = null;
+    if (targetDied) return;
+    const tok = tokens[mv.tokenId];
+    if (!tok || (Array.isArray(tok.statuses) && tok.statuses.includes("down"))) return;
+    if (Array.isArray(mv.remainingPath) && mv.remainingPath.length >= 2) {
+      startTokenWalk(mv.tokenId, mv.remainingPath);
+    } else {
+      startTokenWalk(mv.tokenId, [{ q: Number(tok.q) || 0, r: Number(tok.r) || 0 }, { q: mv.finalQ, r: mv.finalR }]);
+    }
+    applyTokenMoveWithLayer(mv.tokenId, tok, mv.map, mv.finalQ, mv.finalR, mv.paAfterMove);
+    scheduleRender();
+  }
+
+  function ensureOppBar() {
+    if (oppBarEl) return oppBarEl;
+    const host = canvas?.parentElement || document.body;
+    const el = document.createElement("div");
+    el.id = "opp-prompt-bar";
+    el.hidden = true;
+    el.style.cssText = [
+      "position:fixed",
+      "top:76px",
+      "left:50%",
+      "transform:translateX(-50%)",
+      "z-index:2600",
+      "display:flex",
+      "flex-direction:column",
+      "gap:6px",
+      "min-width:260px",
+      "max-width:92vw",
+      "padding:10px 14px",
+      "background:linear-gradient(180deg,#2a1f16 0%,#1a130e 100%)",
+      "border:1px solid #e6a944",
+      "border-radius:8px",
+      "box-shadow:0 8px 28px rgba(0,0,0,0.6)",
+      "color:#f7ece0",
+      "font-size:12px"
+    ].join(";");
+    host.appendChild(el);
+    oppBarEl = el;
+    return el;
+  }
+
+  function closeOppBar() {
+    if (oppBarEl) oppBarEl.hidden = true;
+  }
+
+  function openOpportunityQueue(enemies, moverTok, map) {
+    if (!Array.isArray(enemies) || enemies.length === 0 || !moverTok) return;
+    const filtered = enemies.filter((e) => e && String(e.id) !== String(moverTok.id));
+    if (filtered.length === 0) return;
+    oppQueue = filtered.map((e) => ({ enemyTok: e, moverTok, map }));
+    showNextOpportunity();
+  }
+
+  function showNextOpportunity() {
+    if (oppQueue.length === 0) {
+      closeOppBar();
+      return;
+    }
+    const { enemyTok, moverTok, map } = oppQueue.shift();
+    const liveEnemy = tokens[enemyTok.id] ? { id: enemyTok.id, ...tokens[enemyTok.id] } : enemyTok;
+    const liveMover = tokens[moverTok.id] ? { id: moverTok.id, ...tokens[moverTok.id] } : moverTok;
+    if (!liveEnemy || !liveMover) {
+      showNextOpportunity();
+      return;
+    }
+
+    const bar = ensureOppBar();
+    bar.textContent = "";
+
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;";
+    const title = document.createElement("strong");
+    title.style.cssText = "color:#f7be45;font-size:13px;letter-spacing:0.03em;";
+    title.textContent = "⚡ ATAQUE DE OPORTUNIDADE";
+    const skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    skipBtn.className = "btn btn-ghost sheets-mini-btn";
+    skipBtn.textContent = "× Pular";
+    skipBtn.addEventListener("click", () => {
+      closeOppBar();
+      if (oppQueue.length > 0) window.setTimeout(() => showNextOpportunity(), 120);
+      else resumePendingOppMove(false);
+    });
+    head.append(title, skipBtn);
+
+    const sub = document.createElement("div");
+    sub.style.cssText = "color:#d9cbbd;font-size:11px;";
+    sub.textContent = `${liveEnemy.name || "Inimigo"} pode realizar um Acerto livre (0 PA) contra ${liveMover.name || "alvo"}.`;
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;";
+
+    const savedRolls = getRollsArray(liveEnemy);
+    const oppRolls = savedRolls.length > 0
+      ? savedRolls
+      : [{ title: "Golpe Básico", formula: "2d10", useNaturalDmg: true, combatSkillKey: "desarmado", vfx: "slam", costDc: 1, costPa: 0 }];
+
+    for (const r of oppRolls) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-primary sheets-mini-btn";
+      btn.textContent = `${r.title} · ${r.formula}`;
+      btn.addEventListener("click", () => {
+        closeOppBar();
+        const { onExecuteTokenRoll } = getContext();
+        const livePtWorld = (q, rr, elev = 0) => {
+          const lm = getActiveMap() || map;
+          const isI = isIsoMode(lm);
+          const effT = isI ? getEffectiveCamAngles(lm).tilt : 1;
+          const eP = isI ? Math.sqrt(Math.max(0, 1 - effT * effT)) / Math.sqrt(0.75) : 0;
+          const p = cellToPlane(Number(q) || 0, Number(rr) || 0, lm);
+          const w = planeToWorld(p.x, p.y, lm);
+          const th = getCellTerrainHeight(lm, Number(q) || 0, Number(rr) || 0);
+          const el = isI ? clampElevation(elev) + th : 0;
+          return { x: w.x, y: w.y - el * ELEV_STEP_PX * eP - (isI ? 14 : 0) };
+        };
+        const fq = liveEnemy.q; const fr = liveEnemy.r; const fe = liveEnemy.elevation;
+        const tq = liveMover.q; const tr = liveMover.r; const te = liveMover.elevation;
+        if (r.vfx) {
+          vfx.spawn(r.vfx, livePtWorld(fq, fr, fe), livePtWorld(tq, tr, te), {
+            freezeAt: 0.48,
+            getFrom: () => livePtWorld(fq, fr, fe),
+            getTo: () => livePtWorld(tq, tr, te)
+          });
+        }
+        // Oportunidade gasta 1 DC se o atacante tiver pool de DC (não gasta PA)
+        const eRef = tokens[liveEnemy.id];
+        if (eRef && eRef.kind === "npc") {
+          const nb = getNpcBars(eRef);
+          if (nb.dcMax > 0 && nb.dcCur > 0) {
+            const nextBars = { ...(eRef.bars || {}), dcCur: Math.max(0, nb.dcCur - 1), dcMax: nb.dcMax };
+            eRef.bars = nextBars;
+            saveTokenPatch(liveEnemy.id, { bars: nextBars });
+            triggerTokenPopup(liveEnemy.id, "-1 DC", "#e6b94c", 1400);
+          }
+        }
+        if (typeof onExecuteTokenRoll === "function") {
+          const rollPromise = onExecuteTokenRoll({
+            tokenName: liveEnemy.name,
+            title: `[Oportunidade] ${r.title} → ${liveMover.name}`,
+            formula: r.formula
+          });
+          if (rollPromise && typeof rollPromise.then === "function") {
+            rollPromise.then((res) => {
+              const acVal = typeof res === "number" ? res : Number(res?.total);
+              if (Number.isFinite(acVal)) {
+                window.setTimeout(() => {
+                  openDefenseQueue(liveEnemy, [liveMover], r, acVal);
+                }, 550);
+              }
+            }).catch(() => {});
+          }
+        }
+      });
+      actions.appendChild(btn);
+    }
+
+    bar.append(head, sub, actions);
+    bar.hidden = false;
+  }
+
   // ===== Loop de Defesa (Acerto → Defesa → MS / DE → PV / DC / X) =====
   const defensePromptBar = document.getElementById("defense-prompt-bar");
   const defensePromptYesBtn = document.getElementById("defense-prompt-yes-btn");
@@ -8432,6 +8842,10 @@ export function createBoardController(getContext) {
       }
       if (defenseQueue.length > 0) {
         window.setTimeout(() => showNextDefensePrompt(), 900);
+      } else if (oppQueue.length > 0 && !died) {
+        window.setTimeout(() => showNextOpportunity(), 900);
+      } else if (pendingOppMove && String(pendingOppMove.tokenId) === String(targetTok.id)) {
+        window.setTimeout(() => resumePendingOppMove(died), 550);
       }
     }, 260);
   }
@@ -8545,10 +8959,17 @@ export function createBoardController(getContext) {
               triggerTokenShake([targetTok.id], died ? 650 : 480);
               triggerTokenPopup(targetTok.id, died ? `-${dmg.de} PV · CAÍDO` : `-${dmg.de} PV`, died ? "#ff5252" : "#ff8585", died ? 3600 : 3000);
             } else {
+              if (actDef.key === "dodge" && success) {
+                triggerTokenDodge(targetTok.id, attackerTok, targetTok, 520);
+              }
               triggerTokenPopup(targetTok.id, defWordMap[actDef.key] || "DEFENDEU!", "#7ce89d", 3000);
             }
             if (defenseQueue.length > 0) {
               window.setTimeout(() => showNextDefensePrompt(), 900);
+            } else if (oppQueue.length > 0 && !died) {
+              window.setTimeout(() => showNextOpportunity(), 900);
+            } else if (pendingOppMove && String(pendingOppMove.tokenId) === String(targetTok.id)) {
+              window.setTimeout(() => resumePendingOppMove(died), 550);
             }
           }, 260);
         }, 1100);

@@ -148,6 +148,7 @@ export function createSheetsController(getContext) {
   const srPeEl = document.getElementById("sr-pe");
   const srDcEl = document.getElementById("sr-dc");
   const srPaEl = document.getElementById("sr-pa");
+  const srDescEl = document.getElementById("sr-desc");
   const srCancelBtnEl = document.getElementById("sr-cancel-btn");
   const subtabGeneralBtn = document.getElementById("sheet-subtab-general");
   const subtabHealthBtn = document.getElementById("sheet-subtab-health");
@@ -1900,6 +1901,7 @@ export function createSheetsController(getContext) {
     if (srPeEl) srPeEl.value = String(existingRoll?.costPe ?? 0);
     if (srDcEl) srDcEl.value = String(existingRoll?.costDc ?? 1);
     if (srPaEl) srPaEl.value = String(existingRoll?.costPa ?? 1);
+    if (srDescEl) srDescEl.value = String(existingRoll?.desc || "");
     rollFormEl.hidden = false;
     if (srTitleEl) srTitleEl.focus();
   }
@@ -1938,21 +1940,19 @@ export function createSheetsController(getContext) {
       return;
     }
     for (const r of list) {
-      const chip = document.createElement("div");
-      chip.className = "sheet-roll-chip";
-      const main = document.createElement("div");
-      main.className = "sheet-roll-chip-main";
-      const title = document.createElement("span");
-      title.className = "sheet-roll-chip-title";
+      const card = document.createElement("article");
+      card.className = "sheet-roll-card";
+
+      // 1) Cabeçalho: Nome grande + ações
+      const head = document.createElement("div");
+      head.className = "src-head";
+      const title = document.createElement("h4");
+      title.className = "src-title";
       title.textContent = r.title;
-      const meta = document.createElement("span");
-      meta.className = "sheet-roll-chip-meta";
-      meta.textContent = formatSheetRollMeta(r);
-      main.append(title, meta);
-      chip.appendChild(main);
+      head.appendChild(title);
       if (editable) {
         const acts = document.createElement("div");
-        acts.className = "sheet-roll-chip-acts";
+        acts.className = "src-acts";
         const editBtn = document.createElement("button");
         editBtn.type = "button";
         editBtn.className = "btn btn-ghost sheets-mini-btn";
@@ -1978,9 +1978,123 @@ export function createSheetsController(getContext) {
           renderSheetRolls(cur, canEditSheet(cur));
         });
         acts.append(editBtn, delBtn);
-        chip.appendChild(acts);
+        head.appendChild(acts);
       }
-      rollsListEl.appendChild(chip);
+      card.appendChild(head);
+
+      // 2) Acerto grande com bônus em outra cor
+      const hitBlock = document.createElement("div");
+      hitBlock.className = "src-hit";
+      const hitLbl = document.createElement("div");
+      hitLbl.className = "src-label";
+      const skillOpt = COMBAT_SKILL_OPTIONS.find((x) => x.key === r.combatSkillKey);
+      hitLbl.textContent = skillOpt ? `ACERTO · ${skillOpt.label}` : "ACERTO";
+      const formulaLine = document.createElement("div");
+      formulaLine.className = "src-formula";
+      const fStr = String(r.formula || "2d10").trim();
+      const fMatch = fStr.match(/^([^+-]+?)([+-].+)$/);
+      const diceSpan = document.createElement("span");
+      diceSpan.className = "src-dice";
+      diceSpan.textContent = fMatch ? fMatch[1].trim() : fStr;
+      formulaLine.appendChild(diceSpan);
+      if (fMatch) {
+        const bonusSpan = document.createElement("span");
+        bonusSpan.className = "src-bonus";
+        bonusSpan.textContent = fMatch[2].trim();
+        formulaLine.appendChild(bonusSpan);
+      }
+      hitBlock.append(hitLbl, formulaLine);
+      card.appendChild(hitBlock);
+
+      // 3) Danos e bônus de danos
+      const dmgBlock = document.createElement("div");
+      dmgBlock.className = "src-dmg";
+      const dmgLbl = document.createElement("div");
+      dmgLbl.className = "src-label";
+      dmgLbl.textContent = "DANO BASE";
+      const dmgRow = document.createElement("div");
+      dmgRow.className = "src-dmg-row";
+      const allowDn = skillAllowsNaturalDmg(r.combatSkillKey);
+      const dnLive = allowDn && r.useNaturalDmg ? Math.max(0, Number(computeSheetStats(item).dn) || 0) : 0;
+      const dmgW = Math.max(0, Number(r.dmgWeapon) || 0);
+      const dmgT = Math.max(0, Number(r.dmgTal) || 0);
+      const dmgM = Number(r.dmgMod) || 0;
+      const totalDmg = (r.dmgWeapon !== undefined || r.dmgTal !== undefined || r.dmgMod !== undefined || r.useNaturalDmg)
+        ? Math.max(0, dnLive + dmgW + dmgT + dmgM)
+        : Math.max(0, Number(r.db) || 0);
+      const dmgTotalEl = document.createElement("span");
+      dmgTotalEl.className = "src-dmg-total";
+      dmgTotalEl.textContent = String(totalDmg);
+      dmgRow.appendChild(dmgTotalEl);
+      const dmgTags = document.createElement("div");
+      dmgTags.className = "src-dmg-tags";
+      const pushDmgTag = (txt, cls) => {
+        const tag = document.createElement("span");
+        tag.className = `src-tag ${cls}`;
+        tag.textContent = txt;
+        dmgTags.appendChild(tag);
+      };
+      if (allowDn && r.useNaturalDmg) pushDmgTag(`DN +${dnLive}`, "is-dn");
+      if (dmgW > 0) pushDmgTag(`Arma +${dmgW}`, "is-wpn");
+      if (dmgT > 0) pushDmgTag(`Tal/Sob +${dmgT}`, "is-tal");
+      if (dmgM !== 0) pushDmgTag(`Extra ${dmgM > 0 ? "+" : ""}${dmgM}`, "is-mod");
+      if (dmgTags.childElementCount === 0 && totalDmg === 0) pushDmgTag("Sem dano", "is-muted");
+      dmgRow.appendChild(dmgTags);
+      dmgBlock.append(dmgLbl, dmgRow);
+      card.appendChild(dmgBlock);
+
+      // 4) Efeito e Alcance
+      const fxRow = document.createElement("div");
+      fxRow.className = "src-fx";
+      const rType = ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle";
+      const typeNames = { circle: "Circular", line: "Linha", cone: "Cone", self: "Self", wall: "Wall" };
+      const rngPill = document.createElement("span");
+      rngPill.className = "src-pill is-range";
+      rngPill.textContent = rType === "self" ? "◎ Self" : `◎ ${Number(r.range) || 0}t · ${typeNames[rType]}`;
+      const fxPill = document.createElement("span");
+      fxPill.className = r.vfx ? "src-pill is-vfx" : "src-pill is-muted";
+      fxPill.textContent = r.vfx
+        ? (Number(r.vfxDur) > 0 ? `✦ ${r.vfx} (${r.vfxDur}r)` : `✦ ${r.vfx}`)
+        : "Sem VFX";
+      fxRow.append(rngPill, fxPill);
+      card.appendChild(fxRow);
+
+      // 5) Custos e descrição
+      const foot = document.createElement("div");
+      foot.className = "src-foot";
+      const costsRow = document.createElement("div");
+      costsRow.className = "src-costs";
+      const pa = r.costPa !== undefined ? Math.max(0, Number(r.costPa) || 0) : 1;
+      const dc = Math.max(0, Number(r.costDc) || 0);
+      const pm = Math.max(0, Number(r.costPm) || 0);
+      const pe = Math.max(0, Number(r.costPe) || 0);
+      const pushCost = (lbl, val, cls) => {
+        const c = document.createElement("span");
+        c.className = `src-cost ${cls}`;
+        c.textContent = `${lbl} -${val}`;
+        costsRow.appendChild(c);
+      };
+      if (pa > 0) pushCost("PA", pa, "is-pa");
+      if (dc > 0) pushCost("DC", dc, "is-dc");
+      if (pm > 0) pushCost("PM", pm, "is-pm");
+      if (pe > 0) pushCost("PE", pe, "is-pe");
+      if (costsRow.childElementCount === 0) {
+        const free = document.createElement("span");
+        free.className = "src-cost is-muted";
+        free.textContent = "Sem custo";
+        costsRow.appendChild(free);
+      }
+      foot.appendChild(costsRow);
+      const descTxt = String(r.desc || "").trim();
+      if (descTxt) {
+        const descEl = document.createElement("p");
+        descEl.className = "src-desc";
+        descEl.textContent = descTxt;
+        foot.appendChild(descEl);
+      }
+      card.appendChild(foot);
+
+      rollsListEl.appendChild(card);
     }
   }
 
@@ -2558,7 +2672,8 @@ export function createSheetsController(getContext) {
       const costPe = Math.max(0, Math.min(999, Math.round(Number(srPeEl?.value) || 0)));
       const costDc = Math.max(0, Math.min(999, Math.round(Number(srDcEl?.value) || 0)));
       const costPa = Math.max(0, Math.min(10, Math.round(Number(srPaEl?.value) || 0)));
-      const payload = { title, combatSkillKey, weaponId, talId, formula, dmgWeapon, dmgTal, dmgMod, useNaturalDmg, db: dbTotal, range, rangeType, vfx, vfxDur, costPm, costPe, costDc, costPa };
+      const desc = String(srDescEl?.value || "").trim().slice(0, 160);
+      const payload = { title, combatSkillKey, weaponId, talId, formula, dmgWeapon, dmgTal, dmgMod, useNaturalDmg, db: dbTotal, range, rangeType, vfx, vfxDur, costPm, costPe, costDc, costPa, desc };
       const rid = editingSheetRollId || uid("rol");
       const nextRolls = { ...(item.rolls || {}), [rid]: payload };
       item.rolls = nextRolls;
