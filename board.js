@@ -7,7 +7,7 @@ import {
   onValue,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { createVfxController } from "./vfx.js?v=20261230q";
+import { createVfxController } from "./vfx.js?v=20261231j";
 import {
   SQRT3,
   COS45,
@@ -112,6 +112,10 @@ export function createBoardController(getContext) {
   const trapsPanelEl = document.getElementById("board-traps-panel");
   const trapCloseBtn = document.getElementById("trap-panel-close-btn");
   const trapTypeEl = document.getElementById("trap-type");
+  const trapRadiusWrapEl = document.getElementById("trap-radius-wrap");
+  const trapRadiusEl = document.getElementById("trap-radius");
+  const trapDistWrapEl = document.getElementById("trap-dist-wrap");
+  const trapDistEl = document.getElementById("trap-dist");
   const trapDtWrapEl = document.getElementById("trap-dt-wrap");
   const trapDtEl = document.getElementById("trap-dt");
   const trapValEl = document.getElementById("trap-val");
@@ -1099,7 +1103,7 @@ export function createBoardController(getContext) {
   }
 
   function openTokenBarsModal(token) {
-    if (!token || !tokenBarsModal || token.kind !== "npc") return;
+    if (!token || !tokenBarsModal || (token.kind !== "npc" && token.kind !== "prop")) return;
     editingBarsTokenId = token.id;
     const bars = getNpcBars(token);
     tokenBarsTitle.textContent = `Barras — ${token.name || "NPC"}`;
@@ -3356,7 +3360,7 @@ export function createBoardController(getContext) {
 
     // Barras compactas de PV / PM / PE acima de tokens NPC
     let barsExtraY = 0;
-    if (token.kind === "npc") {
+    if (token.kind === "npc" || token.kind === "prop") {
       const b = getNpcBars(token);
       const activeBars = [];
       if (b.pvMax > 0) activeBars.push({ cur: b.pvCur, max: b.pvMax, color: "#c95a5a" });
@@ -3748,12 +3752,47 @@ export function createBoardController(getContext) {
         if (!cellSet.has(`${cq},${cr}`)) continue;
         const isHeal = tr.type === "heal";
         const isArrow = tr.type === "arrow_trap";
+        const isFire = tr.type === "on_hit_fire";
+        const isTele = tr.type === "teleport";
+        const isDoor = tr.type === "trapdoor";
+        const isPush = tr.type === "push";
+        const isSlide = tr.type === "slide";
+        const isLava = tr.type === "lava";
         const fillCol = isHeal
           ? "rgba(72, 214, 134, 0.30)"
-          : isArrow
-            ? "rgba(245, 162, 66, 0.30)"
-            : "rgba(232, 86, 72, 0.30)";
-        const strokeCol = isHeal ? "#7ce89d" : isArrow ? "#f7be45" : "#ff8575";
+          : isTele
+            ? "rgba(155, 108, 255, 0.34)"
+            : isSlide
+              ? "rgba(116, 214, 255, 0.34)"
+              : isPush
+                ? "rgba(196, 240, 255, 0.28)"
+                : isLava
+                  ? "rgba(255, 82, 20, 0.44)"
+                  : isDoor
+                    ? "rgba(92, 62, 36, 0.45)"
+                    : isFire
+                      ? "rgba(255, 108, 48, 0.34)"
+                      : isArrow
+                        ? "rgba(245, 162, 66, 0.30)"
+                        : "rgba(232, 86, 72, 0.30)";
+        const strokeCol = isHeal ? "#7ce89d"
+          : isTele ? "#c29cff"
+            : isSlide ? "#96e6ff"
+              : isPush ? "#e0f7ff"
+                : isLava ? "#ff7733"
+                  : isDoor ? "#d49b5a"
+                    : isFire ? "#ff944d"
+                      : isArrow ? "#f7be45"
+                        : "#ff8575";
+        if (isFire && (isGmRender || tr.revealed) && isTrapsMode) {
+          const rad = Math.max(1, Math.min(8, Number(tr.radius) || 2));
+          for (const rc of cells) {
+            if (rc.q === cq && rc.r === cr) continue;
+            if (cellDistance({ q: cq, r: cr }, rc, map) <= rad) {
+              drawElevatedTilePoly(rc.q, rc.r, "rgba(255, 112, 52, 0.10)", "rgba(255, 148, 77, 0.35)", 0.8);
+            }
+          }
+        }
         drawElevatedTilePoly(cq, cr, fillCol, strokeCol, tr.revealed ? 1.8 : 1.2);
         const cp = cellToPlane(cq, cr, map);
         const cw = planeToWorld(cp.x, cp.y, map);
@@ -3784,11 +3823,51 @@ export function createBoardController(getContext) {
           ctx.fill();
           ctx.restore();
         }
+        if (isTele && tr.dest && (!tr.dest.mapId || tr.dest.mapId === map.id)) {
+          const dq = Number(tr.dest.q) || 0;
+          const dr = Number(tr.dest.r) || 0;
+          const dp = cellToPlane(dq, dr, map);
+          const dw = planeToWorld(dp.x, dp.y, map);
+          const dH = isI ? getCellTerrainHeight(map, dq, dr) : 0;
+          const dy = dw.y - dH * ELEV_STEP_PX * eP;
+          ctx.save();
+          ctx.strokeStyle = "rgba(194, 156, 255, 0.8)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(cw.x, cy);
+          ctx.lineTo(dw.x, dy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "#c29cff";
+          ctx.beginPath();
+          ctx.arc(dw.x, dy, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        if (isPush && tr.dir) {
+          const dq = cq + (Number(tr.dir.dq) || 0) * (Number(tr.dist) || 2);
+          const dr = cr + (Number(tr.dir.dr) || 0) * (Number(tr.dist) || 2);
+          const dp = cellToPlane(dq, dr, map);
+          const dw = planeToWorld(dp.x, dp.y, map);
+          const dH = isI ? getCellTerrainHeight(map, dq, dr) : 0;
+          const dy = dw.y - dH * ELEV_STEP_PX * eP;
+          ctx.save();
+          ctx.strokeStyle = "rgba(224, 247, 255, 0.85)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(cw.x, cy);
+          ctx.lineTo(dw.x, dy);
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.save();
         ctx.font = "700 13px sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(isHeal ? "💚" : isArrow ? "🏹" : "⚠", cw.x, cy);
+        const trIcon = isHeal ? "💚" : isTele ? "🌀" : isDoor ? "🕳" : isPush ? "💨" : isSlide ? "❄" : isLava ? "🌋" : isFire ? "🔥" : isArrow ? "🏹" : "⚠";
+        ctx.fillText(trIcon, cw.x, cy);
         if (!tr.revealed && isGmRender) {
           ctx.font = "700 8px ui-monospace, monospace";
           ctx.fillStyle = "rgba(255, 240, 210, 0.85)";
@@ -4881,9 +4960,20 @@ export function createBoardController(getContext) {
 
     actionMenuEl.textContent = "";
 
+    const head = document.createElement("div");
+    head.className = "action-menu-head";
+    const nameEl = document.createElement("span");
+    nameEl.className = "action-menu-tokname";
+    nameEl.textContent = token.name || "Token";
+    const paEl = document.createElement("span");
+    paEl.className = "action-menu-pa";
+    paEl.textContent = `${pa} PA`;
+    head.append(nameEl, paEl);
+    actionMenuEl.appendChild(head);
+
     const moveBtn = document.createElement("button");
     moveBtn.type = "button";
-    moveBtn.className = "action-menu-btn";
+    moveBtn.className = "action-menu-btn is-move";
     moveBtn.textContent = playerMoveCombo ? "Move ×1.5" : "Move";
     moveBtn.title = playerMoveCombo ? "Bônus de corrida: deslocamento ×1.5" : "Mover token";
     moveBtn.disabled = locked;
@@ -4917,7 +5007,7 @@ export function createBoardController(getContext) {
     const tacticalUsed = tacticalUsedRoundByToken.get(token.id) === curRound;
     const tacticalBtn = document.createElement("button");
     tacticalBtn.type = "button";
-    tacticalBtn.className = "action-menu-btn";
+    tacticalBtn.className = "action-menu-btn is-tactical";
     tacticalBtn.textContent = tacticalUsed ? "Passo Tático (Usado)" : "Passo Tático (Livre)";
     tacticalBtn.title = tacticalUsed
       ? "Já usado nesta rodada (limite: 1× por rodada)"
@@ -4954,7 +5044,7 @@ export function createBoardController(getContext) {
 
     const rollBtn = document.createElement("button");
     rollBtn.type = "button";
-    rollBtn.className = "action-menu-btn";
+    rollBtn.className = "action-menu-btn is-attack";
     rollBtn.textContent = noDc ? "Acerto (0 DC)" : "Acerto";
     rollBtn.disabled = locked || noDc;
     if (noDc) rollBtn.title = "Sem Dados de Combate (DC: 0) — mova o token para recuperar metade dos DCs.";
@@ -4964,14 +5054,24 @@ export function createBoardController(getContext) {
       const savedRolls = getRollsArray(token);
       if (savedRolls.length === 0) {
         closeActionMenu();
-        openRollsModal(token);
         return;
       }
       actionMenuEl.textContent = "";
 
+      const rHead = document.createElement("div");
+      rHead.className = "action-menu-head";
+      const rName = document.createElement("span");
+      rName.className = "action-menu-tokname";
+      rName.textContent = "ACERTO";
+      const rPaEl = document.createElement("span");
+      rPaEl.className = "action-menu-pa";
+      rPaEl.textContent = `${pa} PA`;
+      rHead.append(rName, rPaEl);
+      actionMenuEl.appendChild(rHead);
+
       const backBtn = document.createElement("button");
       backBtn.type = "button";
-      backBtn.className = "action-menu-btn";
+      backBtn.className = "action-menu-btn is-back";
       backBtn.textContent = "← Voltar";
       backBtn.addEventListener("click", (e2) => {
         e2.stopPropagation();
@@ -4982,13 +5082,18 @@ export function createBoardController(getContext) {
       for (const r of savedRolls) {
         const rb = document.createElement("button");
         rb.type = "button";
-        rb.className = "action-menu-btn";
+        rb.className = "action-menu-btn is-attack is-roll";
         const rRange = Math.max(0, Math.round(Number(r.range) || 0));
         const rType = ["line", "cone", "self", "wall"].includes(r.rangeType) ? r.rangeType : "circle";
         const rPa = r.costPa !== undefined ? Math.max(0, Math.round(Number(r.costPa) || 0)) : 1;
-        const paTag = rPa !== 1 ? ` · ${rPa}PA` : "";
-        const typeShort = rType === "self" ? "Self" : rRange > 0 ? `${rRange}` : "";
-        rb.textContent = (typeShort ? `${r.title} (${typeShort})` : r.title) + paTag;
+        const typeShort = rType === "self" ? "Self" : rRange > 0 ? `${rRange}t` : "";
+        const nSpan = document.createElement("span");
+        nSpan.className = "action-menu-roll-name";
+        nSpan.textContent = r.title;
+        const mSpan = document.createElement("span");
+        mSpan.className = "action-menu-roll-meta";
+        mSpan.textContent = [r.formula || "2d10", typeShort].filter(Boolean).join(" · ");
+        rb.append(nSpan, mSpan);
         rb.title = `${r.formula}${rType === "self" ? " · Self" : rRange > 0 ? ` · ${rType} ${formatDistance(rRange, map)}` : ""} · Custo: ${rPa} PA`;
         rb.disabled = rPa > pa;
         rb.addEventListener("click", (e2) => {
@@ -5019,17 +5124,6 @@ export function createBoardController(getContext) {
         });
         actionMenuEl.appendChild(rb);
       }
-
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "action-menu-btn action-menu-end";
-      editBtn.textContent = "+ Outro / Editar";
-      editBtn.addEventListener("click", (e2) => {
-        e2.stopPropagation();
-        closeActionMenu();
-        openRollsModal(token);
-      });
-      actionMenuEl.appendChild(editBtn);
     });
 
     const endBtn = document.createElement("button");
@@ -5048,7 +5142,7 @@ export function createBoardController(getContext) {
 
     const manobrasBtn = document.createElement("button");
     manobrasBtn.type = "button";
-    manobrasBtn.className = "action-menu-btn";
+    manobrasBtn.className = "action-menu-btn is-maneuver";
     manobrasBtn.textContent = "Manobras";
     manobrasBtn.disabled = true;
     manobrasBtn.title = "Manobras de combate (em breve)";
@@ -5532,7 +5626,7 @@ export function createBoardController(getContext) {
       ctxMenu.appendChild(visRow);
     }
 
-    if (isGm && token.kind === "npc") {
+    if (isGm && (token.kind === "npc" || token.kind === "prop")) {
       const barsBtn = document.createElement("button");
       barsBtn.type = "button";
       barsBtn.className = "ctx-item";
@@ -6076,16 +6170,27 @@ export function createBoardController(getContext) {
 
   function syncTrapFormUi() {
     const tType = trapTypeEl ? trapTypeEl.value : "arrow_trap";
-    if (trapDtWrapEl) trapDtWrapEl.hidden = tType === "heal";
+    const noDt = ["heal", "teleport", "push", "slide", "lava"].includes(tType);
+    if (trapDtWrapEl) trapDtWrapEl.hidden = noDt;
+    if (trapRadiusWrapEl) trapRadiusWrapEl.hidden = tType !== "on_hit_fire";
+    if (trapDistWrapEl) trapDistWrapEl.hidden = tType !== "push";
     if (trapCancelPlaceBtn) trapCancelPlaceBtn.hidden = !trapPlaceStep;
     if (trapPlaceBtn) trapPlaceBtn.hidden = Boolean(trapPlaceStep);
     if (trapPlaceHintEl) {
       if (trapPlaceStep === "cell") {
         trapPlaceHintEl.hidden = false;
-        trapPlaceHintEl.textContent = "Clique no tile gatilho no mapa (onde o token vai pisar).";
+        if (tType === "on_hit_fire") trapPlaceHintEl.textContent = "Clique no tile da estátua/token que vai disparar Bola de Fogo ao ser atingido.";
+        else if (tType === "teleport") trapPlaceHintEl.textContent = "Passo 1/2: Clique no tile do portal de entrada (A).";
+        else if (tType === "push") trapPlaceHintEl.textContent = "Passo 1/2: Clique no tile onde o vento atinge (A).";
+        else if (tType === "trapdoor") trapPlaceHintEl.textContent = "Clique no tile do alçapão (em L2+ derruba para a layer abaixo).";
+        else if (tType === "slide") trapPlaceHintEl.textContent = "Clique no tile para criar gelo escorregadio (visível).";
+        else if (tType === "lava") trapPlaceHintEl.textContent = "Clique no tile para criar chão de lava (dano direto, visível).";
+        else trapPlaceHintEl.textContent = "Clique no tile gatilho no mapa (onde o token vai pisar).";
       } else if (trapPlaceStep === "origin") {
         trapPlaceHintEl.hidden = false;
-        trapPlaceHintEl.textContent = "Agora clique no tile da parede (origem de onde a flecha voa).";
+        if (tType === "teleport") trapPlaceHintEl.textContent = "Passo 2/2: Clique no tile de destino (B) — pode trocar de layer L1/L2 antes!";
+        else if (tType === "push") trapPlaceHintEl.textContent = "Passo 2/2: Clique em um tile na direção para onde o vento empurra.";
+        else trapPlaceHintEl.textContent = "Agora clique no tile da parede (origem de onde a flecha voa).";
       } else {
         trapPlaceHintEl.hidden = true;
       }
@@ -6125,14 +6230,29 @@ export function createBoardController(getContext) {
       main.className = "btp-item-main";
       const ttl = document.createElement("span");
       ttl.className = "btp-item-title";
-      const ico = tr.type === "heal" ? "💚 Cura" : tr.type === "arrow_trap" ? "🏹 Flecha" : "⚠ Dano";
-      ttl.textContent = `${ico} · ${tr.type === "heal" ? "+" : "-"}${Number(tr.value) || 0} PV`;
+      const icoMap = {
+        heal: "💚 Cura",
+        on_hit_fire: "🔥 Ao Atingir",
+        arrow_trap: "🏹 Flecha",
+        teleport: "🌀 Portal",
+        trapdoor: "🕳 Alçapão",
+        push: "💨 Vento",
+        slide: "❄ Gelo",
+        lava: "🌋 Lava",
+        damage: "⚠ Dano"
+      };
+      const ico = icoMap[tr.type] || "⚠ Dano";
+      const valTxt = ["teleport", "push", "slide"].includes(tr.type)
+        ? (tr.type === "push" ? ` · ${Number(tr.dist) || 2}t` : "")
+        : ` · ${tr.type === "heal" ? "+" : "-"}${Number(tr.value) || 0} PV`;
+      ttl.textContent = `${ico}${valTxt}`;
       const meta = document.createElement("span");
       meta.className = "btp-item-meta";
       const usesTxt = tr.uses === "infinite" ? "∞" : `${Number(tr.usesLeft) || 1}/${Number(tr.uses) || 1}`;
       const visTxt = tr.revealed ? "Visível" : "Oculto";
-      const dtTxt = tr.type === "heal" ? "Sem teste" : `DT ${Number(tr.dt) || 15}`;
-      meta.textContent = `(${tr.cell.q},${tr.cell.r}) · ${dtTxt} · ${usesTxt} · ${visTxt}`;
+      const dtTxt = ["heal", "teleport", "push", "slide", "lava"].includes(tr.type) ? "Direto" : `DT ${Number(tr.dt) || 15}`;
+      const radTxt = tr.type === "on_hit_fire" ? ` · R${Number(tr.radius) || 2}` : "";
+      meta.textContent = `(${tr.cell.q},${tr.cell.r})${radTxt} · ${dtTxt} · ${usesTxt} · ${visTxt}`;
       main.append(ttl, meta);
       const delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -6634,15 +6754,15 @@ export function createBoardController(getContext) {
           const usesRaw = trapUsesEl ? trapUsesEl.value : "1";
           const uses = usesRaw === "infinite" ? "infinite" : Math.max(1, Number(usesRaw) || 1);
           if (trapPlaceStep === "cell") {
-            if (findTrapAtCell(map, cell.q, cell.r)) {
+            if (findAnyTrapAtCell(map, cell.q, cell.r)) {
               if (trapPlaceHintEl) {
                 trapPlaceHintEl.hidden = false;
                 trapPlaceHintEl.textContent = "Já existe uma trap neste tile! Remova-a antes de colocar outra.";
               }
               return;
             }
-            if (tType === "arrow_trap") {
-              pendingTrapCell = { q: cell.q, r: cell.r };
+            if (tType === "arrow_trap" || tType === "teleport" || tType === "push") {
+              pendingTrapCell = { q: cell.q, r: cell.r, mapId: map.id };
               trapPlaceStep = "origin";
               syncTrapFormUi();
               scheduleRender();
@@ -6650,16 +6770,22 @@ export function createBoardController(getContext) {
             }
             const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
             const next = { ...(map.triggers || {}) };
+            const isFire = tType === "on_hit_fire";
+            const radius = Math.max(1, Math.min(8, Math.round(Number(trapRadiusEl?.value) || 2)));
+            const alwaysVis = tType === "lava" || tType === "slide";
+            const effUses = (tType === "lava" || tType === "slide") ? "infinite" : uses;
             next[tid] = {
               id: tid,
               scope: "tile",
+              triggerOn: isFire ? "on_hit" : "enter",
               type: tType,
               cell: { q: cell.q, r: cell.r },
+              ...(isFire ? { radius } : {}),
               dt,
               value,
-              uses,
-              usesLeft: uses === "infinite" ? -1 : uses,
-              revealed: false
+              uses: effUses,
+              usesLeft: effUses === "infinite" ? -1 : effUses,
+              revealed: alwaysVis
             };
             saveMapTriggers(map, next);
             trapPlaceStep = null;
@@ -6668,21 +6794,71 @@ export function createBoardController(getContext) {
             return;
           }
           if (trapPlaceStep === "origin" && pendingTrapCell) {
+            const srcMapId = pendingTrapCell.mapId || map.id;
+            const srcMap = maps[srcMapId] ? { id: srcMapId, ...maps[srcMapId] } : map;
             const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-            const next = { ...(map.triggers || {}) };
-            next[tid] = {
-              id: tid,
-              scope: "tile",
-              type: "arrow_trap",
-              cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
-              origin: { q: cell.q, r: cell.r },
-              dt,
-              value,
-              uses,
-              usesLeft: uses === "infinite" ? -1 : uses,
-              revealed: false
-            };
-            saveMapTriggers(map, next);
+            const next = { ...(srcMap.triggers || {}) };
+            if (tType === "teleport") {
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "teleport",
+                cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+                dest: { mapId: map.id, q: cell.q, r: cell.r },
+                dt,
+                value: 0,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: true
+              };
+            } else if (tType === "push") {
+              const rawDq = cell.q - pendingTrapCell.q;
+              const rawDr = cell.r - pendingTrapCell.r;
+              let dq = 0;
+              let dr = 0;
+              if (rawDq === 0 && rawDr === 0) {
+                dq = 1;
+              } else if (Math.abs(rawDq) === Math.abs(rawDr)) {
+                dq = Math.sign(rawDq);
+                dr = Math.sign(rawDr);
+              } else if (Math.abs(rawDq) > Math.abs(rawDr)) {
+                dq = Math.sign(rawDq);
+              } else {
+                dr = Math.sign(rawDr);
+              }
+              const dist = Math.max(1, Math.min(8, Math.round(Number(trapDistEl?.value) || 2)));
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "push",
+                cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+                dir: { dq, dr },
+                target: { q: cell.q, r: cell.r },
+                dist,
+                dt,
+                value: 0,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: false
+              };
+            } else {
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "arrow_trap",
+                cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+                origin: { q: cell.q, r: cell.r },
+                dt,
+                value,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: false
+              };
+            }
+            saveMapTriggers(srcMap, next);
             pendingTrapCell = null;
             trapPlaceStep = null;
             canvas.style.cursor = "default";
@@ -7253,15 +7429,15 @@ export function createBoardController(getContext) {
           const usesRaw = trapUsesEl ? trapUsesEl.value : "1";
           const uses = usesRaw === "infinite" ? "infinite" : Math.max(1, Number(usesRaw) || 1);
           if (trapPlaceStep === "cell") {
-            if (findTrapAtCell(map, cell.q, cell.r)) {
+            if (findAnyTrapAtCell(map, cell.q, cell.r)) {
               if (trapPlaceHintEl) {
                 trapPlaceHintEl.hidden = false;
                 trapPlaceHintEl.textContent = "Já existe uma trap neste tile! Remova-a antes de colocar outra.";
               }
               return;
             }
-            if (tType === "arrow_trap") {
-              pendingTrapCell = { q: cell.q, r: cell.r };
+            if (tType === "arrow_trap" || tType === "teleport" || tType === "push") {
+              pendingTrapCell = { q: cell.q, r: cell.r, mapId: map.id };
               trapPlaceStep = "origin";
               syncTrapFormUi();
               scheduleRender();
@@ -7269,16 +7445,22 @@ export function createBoardController(getContext) {
             }
             const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
             const next = { ...(map.triggers || {}) };
+            const isFire = tType === "on_hit_fire";
+            const radius = Math.max(1, Math.min(8, Math.round(Number(trapRadiusEl?.value) || 2)));
+            const alwaysVis = tType === "lava" || tType === "slide";
+            const effUses = (tType === "lava" || tType === "slide") ? "infinite" : uses;
             next[tid] = {
               id: tid,
               scope: "tile",
+              triggerOn: isFire ? "on_hit" : "enter",
               type: tType,
               cell: { q: cell.q, r: cell.r },
+              ...(isFire ? { radius } : {}),
               dt,
               value,
-              uses,
-              usesLeft: uses === "infinite" ? -1 : uses,
-              revealed: false
+              uses: effUses,
+              usesLeft: effUses === "infinite" ? -1 : effUses,
+              revealed: alwaysVis
             };
             saveMapTriggers(map, next);
             trapPlaceStep = null;
@@ -7287,21 +7469,71 @@ export function createBoardController(getContext) {
             return;
           }
           if (trapPlaceStep === "origin" && pendingTrapCell) {
+            const srcMapId = pendingTrapCell.mapId || map.id;
+            const srcMap = maps[srcMapId] ? { id: srcMapId, ...maps[srcMapId] } : map;
             const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-            const next = { ...(map.triggers || {}) };
-            next[tid] = {
-              id: tid,
-              scope: "tile",
-              type: "arrow_trap",
-              cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
-              origin: { q: cell.q, r: cell.r },
-              dt,
-              value,
-              uses,
-              usesLeft: uses === "infinite" ? -1 : uses,
-              revealed: false
-            };
-            saveMapTriggers(map, next);
+            const next = { ...(srcMap.triggers || {}) };
+            if (tType === "teleport") {
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "teleport",
+                cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+                dest: { mapId: map.id, q: cell.q, r: cell.r },
+                dt,
+                value: 0,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: true
+              };
+            } else if (tType === "push") {
+              const rawDq = cell.q - pendingTrapCell.q;
+              const rawDr = cell.r - pendingTrapCell.r;
+              let dq = 0;
+              let dr = 0;
+              if (rawDq === 0 && rawDr === 0) {
+                dq = 1;
+              } else if (Math.abs(rawDq) === Math.abs(rawDr)) {
+                dq = Math.sign(rawDq);
+                dr = Math.sign(rawDr);
+              } else if (Math.abs(rawDq) > Math.abs(rawDr)) {
+                dq = Math.sign(rawDq);
+              } else {
+                dr = Math.sign(rawDr);
+              }
+              const dist = Math.max(1, Math.min(8, Math.round(Number(trapDistEl?.value) || 2)));
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "push",
+                cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+                dir: { dq, dr },
+                target: { q: cell.q, r: cell.r },
+                dist,
+                dt,
+                value: 0,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: false
+              };
+            } else {
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "arrow_trap",
+                cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+                origin: { q: cell.q, r: cell.r },
+                dt,
+                value,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: false
+              };
+            }
+            saveMapTriggers(srcMap, next);
             pendingTrapCell = null;
             trapPlaceStep = null;
             canvas.style.cursor = "default";
@@ -7558,13 +7790,15 @@ export function createBoardController(getContext) {
 
           let hitTargets = [];
           if (isAreaShape) {
-            if (validSet.has(`${clickedCell.q},${clickedCell.r}`) || (targetTok && validSet.has(`${Number(targetTok.q) || 0},${Number(targetTok.r) || 0}`))) {
-              hitTargets = getVisibleMapTokens().filter((t) => validSet.has(`${Number(t.q) || 0},${Number(t.r) || 0}`));
+            if (targetTok && validSet.has(`${Number(targetTok.q) || 0},${Number(targetTok.r) || 0}`)) {
+              hitTargets = getVisibleMapTokens().filter((t) => String(t.id) !== String(casterId) && validSet.has(`${Number(t.q) || 0},${Number(t.r) || 0}`));
             }
-          } else if (targetTok && validSet.has(`${Number(targetTok.q) || 0},${Number(targetTok.r) || 0}`)) {
+          } else if (pendingTargetRoll.rangeType === "self") {
+            if (clickedCell.q === origin.q && clickedCell.r === origin.r) {
+              hitTargets = [{ id: casterId, ...casterTok }];
+            }
+          } else if (targetTok && String(targetTok.id) !== String(casterId) && validSet.has(`${Number(targetTok.q) || 0},${Number(targetTok.r) || 0}`)) {
             hitTargets = [targetTok];
-          } else if (pendingTargetRoll.rangeType === "self" && clickedCell.q === origin.q && clickedCell.r === origin.r) {
-            hitTargets = [{ id: casterId, ...casterTok }];
           }
 
           if (hitTargets.length > 0) {
@@ -7667,7 +7901,16 @@ export function createBoardController(getContext) {
                     vfxTargets = r.vfx === "shot"
                       ? frozenHitTargets.map((ht) => ({ q: Number(ht.q) || 0, r: Number(ht.r) || 0, e: clampElevation(ht.elevation) }))
                       : vfxCells.map((c) => ({ q: Number(c.q) || 0, r: Number(c.r) || 0, e: 0 }));
-                    const hasDefTargets = shakeIds.some((id) => id !== frozenCasterTok.id && tokens[id] && (tokens[id].kind === "npc" || tokens[id].kind === "player"));
+                    const hasDefTargets = shakeIds.some((id) => {
+                      const tk = tokens[id];
+                      if (!tk || String(id) === String(frozenCasterTok.id)) return false;
+                      if (tk.kind !== "npc" && tk.kind !== "player") return false;
+                      if (tk.kind === "npc") {
+                        const nb = getNpcBars(tk);
+                        if (nb.dcMax > 0 && nb.dcCur <= 0) return false;
+                      }
+                      return true;
+                    });
                     for (const vt of vfxTargets) {
                       const vq = vt.q; const vr = vt.r; const ve = vt.e;
                       vfx.spawn(r.vfx, livePtWorld(fq, fr, fe), livePtWorld(vq, vr, ve), {
@@ -7757,7 +8000,7 @@ export function createBoardController(getContext) {
                         return true;
                       })
                       .map((id) => (tokens[id] ? { id, ...tokens[id] } : null))
-                      .filter((t) => t && (t.kind === "npc" || t.kind === "player"));
+                      .filter((t) => t && (t.kind === "npc" || t.kind === "player" || t.kind === "prop"));
                     if (hitTargetTokens.length > 0 && rollPromise && typeof rollPromise.then === "function") {
                       rollPromise.then((res) => {
                         if (res && Number.isFinite(Number(res.total))) {
@@ -8859,10 +9102,14 @@ export function createBoardController(getContext) {
     }
   }
 
-  function findTrapAtCell(map, q, r) {
+  function findTrapAtCell(map, q, r, triggerOn = "enter") {
     if (!map || !map.triggers || typeof map.triggers !== "object") return null;
     for (const [trapId, tr] of Object.entries(map.triggers)) {
       if (!tr || !tr.cell) continue;
+      if (triggerOn) {
+        const trOn = tr.triggerOn || (tr.type === "on_hit_fire" ? "on_hit" : "enter");
+        if (trOn !== triggerOn) continue;
+      }
       if (Number(tr.cell.q) === Number(q) && Number(tr.cell.r) === Number(r)) {
         if (tr.uses === "infinite" || Number(tr.usesLeft) > 0) {
           return { trapId, trap: tr };
@@ -8870,6 +9117,194 @@ export function createBoardController(getContext) {
       }
     }
     return null;
+  }
+
+  function findAnyTrapAtCell(map, q, r) {
+    return findTrapAtCell(map, q, r, null);
+  }
+
+  let onHitFireQueue = [];
+
+  function runNextOnHitFireTest(trap, centerTok, map) {
+    if (onHitFireQueue.length === 0) return;
+    const victimTok = onHitFireQueue.shift();
+    if (!victimTok || !tokens[victimTok.id]) {
+      runNextOnHitFireTest(trap, centerTok, map);
+      return;
+    }
+    const { onCombatLog, onExecuteTokenRoll, getSheetById, getSheetStatsById } = getContext();
+    const val = Math.max(1, Math.round(Number(trap.value) || 8));
+    const dt = Math.max(1, Number(trap.dt) || 15);
+    const sh = victimTok.sheetId && typeof getSheetById === "function" ? getSheetById(victimTok.sheetId) : null;
+    const invRow = sh?.skills?.investigacao;
+    const invBonus = invRow ? Math.max(0, (Number(invRow.base) || 0) + (Number(invRow.mod) || 0)) : 0;
+    const formula = invBonus > 0 ? `2d10+${invBonus}` : "2d10";
+    const tStats = victimTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(victimTok.sheetId) : null;
+    const rd = tStats ? Math.max(0, Number(tStats.rd) || 0) : 0;
+
+    const bar = ensureTrapBar();
+    bar.textContent = "";
+    const ttl = document.createElement("strong");
+    ttl.style.cssText = "color:#ff944d;font-size:13px;";
+    ttl.textContent = "🔥 BOLA DE FOGO!";
+    const sub = document.createElement("div");
+    sub.style.cssText = "color:#d9cbbd;font-size:11px;";
+    sub.textContent = `${victimTok.name || "Token"} — Investigação (${formula}) vs DT ${dt} · Dano ${val} (RD ${rd})`;
+    const rollBtn = document.createElement("button");
+    rollBtn.type = "button";
+    rollBtn.className = "btn btn-primary sheets-mini-btn";
+    rollBtn.textContent = `Rolar Investigação (${formula})`;
+    rollBtn.addEventListener("click", () => {
+      bar.hidden = true;
+      const runVerdict = (total) => {
+        const success = Number(total) >= dt;
+        window.setTimeout(() => {
+          if (success) {
+            triggerTokenDodge(victimTok.id, centerTok, victimTok, 480);
+            triggerTokenPopup(victimTok.id, "EVITOU!", "#7ce89d", 2200);
+            if (typeof onCombatLog === "function") {
+              onCombatLog(`✅ ${victimTok.name || "Token"} [Investigação ${total} vs DT ${dt}] → SUCESSO! Evitou a Bola de Fogo!`);
+            }
+          } else {
+            const effDmg = Math.max(0, val - rd);
+            let died = false;
+            const tokRef = tokens[victimTok.id];
+            if (effDmg > 0 && tokRef) {
+              const bars = getNpcBars(tokRef);
+              const patch = {};
+              if (bars.pvMax > 0) {
+                const nextPv = Math.max(0, bars.pvCur - effDmg);
+                const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+                tokRef.bars = nextBars;
+                patch.bars = nextBars;
+                if (nextPv <= 0) {
+                  died = true;
+                  const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+                  if (!curSt.includes("down")) {
+                    curSt.push("down");
+                    tokRef.statuses = curSt;
+                    patch.statuses = curSt;
+                  }
+                }
+              }
+              if (Object.keys(patch).length > 0) saveTokenPatch(victimTok.id, patch);
+            }
+            triggerTokenShake([victimTok.id], died ? 650 : 480);
+            triggerTokenPopup(victimTok.id, died ? `-${effDmg} PV · CAÍDO` : `-${effDmg} PV`, died ? "#ff5252" : "#ff8585", died ? 3400 : 2600);
+            if (typeof onCombatLog === "function") {
+              onCombatLog(`❌ ${victimTok.name || "Token"} [Investigação ${total} vs DT ${dt}] → FALHOU! Bola de Fogo: ${val} − Redução de Dano ${rd} = ${effDmg} PV${died ? " · CAÍDO (X)" : ""}`);
+            }
+          }
+          if (onHitFireQueue.length > 0) {
+            window.setTimeout(() => runNextOnHitFireTest(trap, centerTok, map), 650);
+          }
+        }, 1100);
+      };
+      if (typeof onExecuteTokenRoll === "function") {
+        const p = onExecuteTokenRoll({
+          tokenName: victimTok.name,
+          title: `Investigação (Bola de Fogo · DT ${dt})`,
+          formula
+        });
+        if (p && typeof p.then === "function") {
+          p.then((res) => {
+            const total = typeof res === "number" ? res : Number(res?.total);
+            runVerdict(Number.isFinite(total) ? total : 0);
+          }).catch(() => runVerdict(0));
+        } else {
+          runVerdict(0);
+        }
+      } else {
+        runVerdict(0);
+      }
+    });
+    bar.append(ttl, sub, rollBtn);
+    bar.hidden = false;
+  }
+
+  function removeOnHitTrapsAtCell(map, q, r) {
+    if (!map || !map.triggers || typeof map.triggers !== "object") return false;
+    let changed = false;
+    const next = { ...map.triggers };
+    for (const [tid, tr] of Object.entries(next)) {
+      if (!tr || !tr.cell) continue;
+      const trOn = tr.triggerOn || (tr.type === "on_hit_fire" ? "on_hit" : "enter");
+      if (trOn === "on_hit" && Number(tr.cell.q) === Number(q) && Number(tr.cell.r) === Number(r)) {
+        delete next[tid];
+        changed = true;
+      }
+    }
+    if (changed) saveMapTriggers(map, next);
+    return changed;
+  }
+
+  function maybeTriggerOnHitTrap(hitTok, attackerTok) {
+    if (!hitTok || !attackerTok) return;
+    if (Array.isArray(hitTok.statuses) && hitTok.statuses.includes("down")) return;
+    if (String(hitTok.id) === String(attackerTok.id)) return;
+    const map = getActiveMap();
+    if (!map) return;
+    const hit = findTrapAtCell(map, Number(hitTok.q) || 0, Number(hitTok.r) || 0, "on_hit");
+    if (!hit) return;
+    const { trapId, trap } = hit;
+    const radius = Math.max(1, Math.min(8, Number(trap.radius) || 2));
+    const center = { q: Number(hitTok.q) || 0, r: Number(hitTok.r) || 0 };
+    const atkLive = tokens[attackerTok.id] ? { id: attackerTok.id, ...tokens[attackerTok.id] } : attackerTok;
+    const atkPos = { q: Number(atkLive.q) || 0, r: Number(atkLive.r) || 0 };
+    const inRange = cellDistance(center, atkPos, map) <= radius;
+    const { onCombatLog } = getContext();
+
+    if (!inRange) {
+      if (typeof onCombatLog === "function") {
+        onCombatLog(`🔥 ${hitTok.name || "Estátua"} reagiu, mas ${atkLive.name || "atacante"} estava fora do alcance (${radius}t).`);
+      }
+      return;
+    }
+
+    consumeOrRevealTrap(map, trapId, trap);
+    const val = Math.max(1, Math.round(Number(trap.value) || 8));
+    const dt = Math.max(1, Number(trap.dt) || 15);
+    const livePtWorld = (q, rr, elev = 0) => {
+      const lm = getActiveMap() || map;
+      const isI = isIsoMode(lm);
+      const effT = isI ? getEffectiveCamAngles(lm).tilt : 1;
+      const eP = isI ? Math.sqrt(Math.max(0, 1 - effT * effT)) / Math.sqrt(0.75) : 0;
+      const p = cellToPlane(Number(q) || 0, Number(rr) || 0, lm);
+      const w = planeToWorld(p.x, p.y, lm);
+      const th = getCellTerrainHeight(lm, Number(q) || 0, Number(rr) || 0);
+      const el = isI ? clampElevation(elev) + th : 0;
+      return { x: w.x, y: w.y - el * ELEV_STEP_PX * eP - (isI ? 14 : 0) };
+    };
+
+    const sq = center.q; const sr = center.r; const se = hitTok.elevation;
+    const aq = atkPos.q; const ar = atkPos.r; const ae = atkLive.elevation;
+    triggerTokenPopup(hitTok.id, "BOLA DE FOGO!", "#ff944d", 2000);
+    if (typeof onCombatLog === "function") {
+      onCombatLog(`🔥 ${hitTok.name || "Estátua"} disparou Bola de Fogo contra ${atkLive.name || "atacante"} (Acerto ${dt} · Dano Base ${val})!`);
+    }
+    vfx.spawn("fireball", livePtWorld(sq, sr, se), livePtWorld(aq, ar, ae), {
+      freezeAt: 0.48,
+      getFrom: () => livePtWorld(sq, sr, se),
+      getTo: () => livePtWorld(aq, ar, ae)
+    });
+    const fakeAttacker = {
+      id: `trap_${trapId}`,
+      name: `${hitTok.name || "Estátua"} (Bola de Fogo)`,
+      kind: "prop",
+      q: sq,
+      r: sr,
+      elevation: se
+    };
+    const fakeRoll = {
+      title: "Bola de Fogo",
+      combatSkillKey: "armas_fogo",
+      dmgWeapon: val,
+      dmgTal: 0,
+      dmgMod: 0,
+      useNaturalDmg: false,
+      db: val
+    };
+    window.setTimeout(() => openDefenseQueue(fakeAttacker, [atkLive], fakeRoll, dt), 420);
   }
 
   function findFirstTrapOnPath(walkPath, map) {
@@ -8888,21 +9323,21 @@ export function createBoardController(getContext) {
     el.id = "trap-test-bar";
     el.hidden = true;
     el.style.cssText = [
-      "position:fixed",
-      "top:76px",
+      "position:absolute",
+      "bottom:18px",
       "left:50%",
       "transform:translateX(-50%)",
       "z-index:2620",
       "display:flex",
       "flex-direction:column",
       "gap:6px",
-      "min-width:250px",
-      "max-width:92vw",
+      "min-width:260px",
+      "max-width:92%",
       "padding:10px 14px",
       "background:linear-gradient(180deg,#2a1f16 0%,#1a130e 100%)",
       "border:1px solid #f0a448",
       "border-radius:8px",
-      "box-shadow:0 8px 28px rgba(0,0,0,0.62)",
+      "box-shadow:0 8px 28px rgba(0,0,0,0.68)",
       "color:#f7ece0",
       "font-size:12px"
     ].join(";");
@@ -8956,6 +9391,7 @@ export function createBoardController(getContext) {
       const el = isI ? clampElevation(elev) + th : 0;
       return { x: w.x, y: w.y - el * ELEV_STEP_PX * eP - (isI ? 14 : 0) };
     };
+    const wasHiddenTrap = !trap.revealed;
     const val = Math.max(1, Math.round(Number(trap.value) || 8));
     consumeOrRevealTrap(map, trapId, trap);
 
@@ -8980,111 +9416,316 @@ export function createBoardController(getContext) {
       return;
     }
 
+    // 🌀 TELEPORTE / PORTAL
+    if (trap.type === "teleport" && trap.dest) {
+      pendingTrapMove = null;
+      const tPos = livePtWorld(targetTok.q, targetTok.r, targetTok.elevation);
+      vfx.spawn("holy", tPos, tPos);
+      triggerTokenPopup(targetTok.id, "TELEPORTE!", "#c29cff", 1800);
+      const destMapId = trap.dest.mapId || map.id;
+      const destMap = maps[destMapId] ? { id: destMapId, ...maps[destMapId] } : map;
+      const dq = Number(trap.dest.q) || 0;
+      const dr = Number(trap.dest.r) || 0;
+      window.setTimeout(() => {
+        const tokRef = tokens[targetTok.id];
+        if (!tokRef) return;
+        tokRef.q = dq;
+        tokRef.r = dr;
+        tokRef.mapId = destMapId;
+        saveTokenPatch(targetTok.id, { q: dq, r: dr, mapId: destMapId });
+        if (destMapId !== map.id) switchToMapFloor(destMapId);
+        const destW = livePtWorld(dq, dr, tokRef.elevation);
+        vfx.spawn("holy", destW, destW);
+        if (typeof onCombatLog === "function") {
+          onCombatLog(`🌀 ${targetTok.name || "Token"} atravessou um Portal${destMapId !== map.id ? ` para ${destMap.name || "outra layer"}` : ""} (${dq},${dr})!`);
+        }
+        scheduleRender();
+      }, 340);
+      return;
+    }
+
+    // 🕳 ALÇAPÃO / CHÃO FALSO (se oculto: teste de esquiva 2d10 vs DT; se já visível: cai direto)
+    if (trap.type === "trapdoor") {
+      pendingTrapMove = null;
+      const dropThroughTrapdoor = () => {
+        const floors = getFloorsForMap(map);
+        const curIdx = Number(map.floorIndex) || 0;
+        const lowerMap = curIdx > 0 ? floors.find((f) => (Number(f.floorIndex) || 0) === curIdx - 1) : null;
+        triggerTokenPopup(targetTok.id, "ALÇAPÃO!", "#f0a448", 2200);
+        if (lowerMap) {
+          const gap = Math.max(1, getSingleLayerGap(map, floors));
+          const curH = getCellTerrainHeight(map, Number(targetTok.q) || 0, Number(targetTok.r) || 0);
+          const lowH = getCellTerrainHeight(lowerMap, Number(targetTok.q) || 0, Number(targetTok.r) || 0);
+          const dropMeters = Math.max(1, Math.round(gap + curH - lowH));
+          const tokRef = tokens[targetTok.id];
+          if (tokRef) {
+            tokRef.mapId = lowerMap.id;
+            saveTokenPatch(targetTok.id, { mapId: lowerMap.id });
+            triggerTokenFall(targetTok.id, Math.max(24, dropMeters * ELEV_STEP_PX * 0.65), 480);
+            window.setTimeout(() => {
+              if (dropMeters >= 2) {
+                const bars = getNpcBars(tokRef);
+                if (bars.pvMax > 0) {
+                  const nextPv = Math.max(0, bars.pvCur - dropMeters);
+                  const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+                  const patch = { bars: nextBars };
+                  tokRef.bars = nextBars;
+                  if (nextPv <= 0) {
+                    const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+                    if (!curSt.includes("down")) { curSt.push("down"); tokRef.statuses = curSt; patch.statuses = curSt; }
+                  }
+                  saveTokenPatch(targetTok.id, patch);
+                  triggerTokenPopup(targetTok.id, `-${dropMeters} PV (QUEDA)`, "#ff8585", 2600);
+                }
+                triggerTokenShake([targetTok.id], 460);
+              }
+            }, 480);
+          }
+          if (typeof onCombatLog === "function") {
+            onCombatLog(`🕳 ${targetTok.name || "Token"} caiu num Alçapão (${dropMeters}m → ${lowerMap.name || "layer inferior"})!`);
+          }
+          scheduleRender();
+        } else {
+          const tStats = targetTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(targetTok.sheetId) : null;
+          const rd = tStats ? Math.max(0, Number(tStats.rd) || 0) : 0;
+          const effDmg = Math.max(0, val - rd);
+          const tokRef = tokens[targetTok.id];
+          if (effDmg > 0 && tokRef) {
+            const bars = getNpcBars(tokRef);
+            if (bars.pvMax > 0) {
+              const nextPv = Math.max(0, bars.pvCur - effDmg);
+              const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+              const patch = { bars: nextBars };
+              tokRef.bars = nextBars;
+              if (nextPv <= 0) {
+                const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+                if (!curSt.includes("down")) { curSt.push("down"); tokRef.statuses = curSt; patch.statuses = curSt; }
+              }
+              saveTokenPatch(targetTok.id, patch);
+            }
+          }
+          triggerTokenShake([targetTok.id], 480);
+          triggerTokenPopup(targetTok.id, `-${effDmg} PV`, "#ff8585", 2400);
+          if (typeof onCombatLog === "function") {
+            onCombatLog(`🕳 ${targetTok.name || "Token"} caiu num Alçapão! Dano ${val} − RD ${rd} = ${effDmg} PV.`);
+          }
+        }
+      };
+
+      if (!wasHiddenTrap) {
+        dropThroughTrapdoor();
+        return;
+      }
+
+      const dt = Math.max(1, Number(trap.dt) || 15);
+      const bar = ensureTrapBar();
+      bar.textContent = "";
+      const ttl = document.createElement("strong");
+      ttl.style.cssText = "color:#f7be45;font-size:13px;";
+      ttl.textContent = "🕳 ALÇAPÃO!";
+      const sub = document.createElement("div");
+      sub.style.cssText = "color:#d9cbbd;font-size:11px;";
+      sub.textContent = `${targetTok.name || "Token"} pisou em um chão falso! Role Esquiva (2d10 vs DT ${dt}) para saltar pro lado.`;
+      const rollBtn = document.createElement("button");
+      rollBtn.type = "button";
+      rollBtn.className = "btn btn-primary sheets-mini-btn";
+      rollBtn.textContent = "Rolar Esquiva (2d10)";
+      rollBtn.addEventListener("click", () => {
+        bar.hidden = true;
+        const finishDodge = (total) => {
+          window.setTimeout(() => {
+            if (Number(total) >= dt) {
+              const { cells: mapCells } = getMapCells(map);
+              const tPos = { q: Number(targetTok.q) || 0, r: Number(targetTok.r) || 0 };
+              const safeSide = mapCells.find((c) => {
+                if (cellDistance(tPos, c, map) !== 1) return false;
+                if (isCellBlocked(map, c.q, c.r)) return false;
+                if (isHexOccupied(map.id, c.q, c.r, targetTok.id)) return false;
+                const ot = findTrapAtCell(map, c.q, c.r, "enter");
+                return !ot || ot.trap.type !== "trapdoor";
+              });
+              triggerTokenDodge(targetTok.id, tPos, safeSide || { q: tPos.q + 1, r: tPos.r }, 480);
+              if (safeSide) {
+                startTokenWalk(targetTok.id, [tPos, safeSide]);
+                applyTokenMoveWithLayer(targetTok.id, tokens[targetTok.id] || targetTok, map, safeSide.q, safeSide.r, null);
+              }
+              triggerTokenPopup(targetTok.id, "ESQUIVOU!", "#7ce89d", 2400);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`✅ ${targetTok.name || "Token"} [Esquiva ${total} vs DT ${dt}] → SUCESSO! Saltou para o lado do alçapão!`);
+              }
+            } else {
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`❌ ${targetTok.name || "Token"} [Esquiva ${total} vs DT ${dt}] → FALHOU!`);
+              }
+              dropThroughTrapdoor();
+            }
+          }, 1100);
+        };
+        if (typeof onExecuteTokenRoll === "function") {
+          const p = onExecuteTokenRoll({
+            tokenName: targetTok.name,
+            title: `Esquiva (Alçapão · DT ${dt})`,
+            formula: "2d10"
+          });
+          if (p && typeof p.then === "function") {
+            p.then((res) => finishDodge(typeof res === "number" ? res : Number(res?.total) || 0)).catch(() => finishDodge(0));
+          } else {
+            finishDodge(0);
+          }
+        } else {
+          finishDodge(0);
+        }
+      });
+      bar.append(ttl, sub, rollBtn);
+      bar.hidden = false;
+      return;
+    }
+
+    // 💨 VENTO / EMPURRÃO
+    if (trap.type === "push" && trap.dir) {
+      pendingTrapMove = null;
+      const dq = Number(trap.dir.dq) || 0;
+      const dr = Number(trap.dir.dr) || 0;
+      const dist = Math.max(1, Math.min(8, Number(trap.dist) || 2));
+      const { cellSet } = getMapCells(map);
+      const slidePath = [{ q: Number(targetTok.q) || 0, r: Number(targetTok.r) || 0 }];
+      let cq = slidePath[0].q;
+      let cr = slidePath[0].r;
+      for (let i = 0; i < dist; i++) {
+        const nq = cq + dq;
+        const nr = cr + dr;
+        if (!cellSet.has(`${nq},${nr}`)) break;
+        if (isCellBlocked(map, nq, nr)) break;
+        if (isHexOccupied(map.id, nq, nr, targetTok.id)) break;
+        cq = nq;
+        cr = nr;
+        slidePath.push({ q: cq, r: cr });
+      }
+      const pFrom = livePtWorld(slidePath[0].q, slidePath[0].r, targetTok.elevation);
+      const pTo = livePtWorld(cq, cr, targetTok.elevation);
+      vfx.spawn("wind", pFrom, pTo);
+      triggerTokenPopup(targetTok.id, "EMPURRADO!", "#c9f0ff", 1800);
+      if (slidePath.length >= 2) {
+        startTokenWalk(targetTok.id, slidePath);
+        applyTokenMoveWithLayer(targetTok.id, tokens[targetTok.id] || targetTok, map, cq, cr, null);
+      }
+      if (typeof onCombatLog === "function") {
+        onCombatLog(`💨 Uma rajada de vento empurrou ${targetTok.name || "Token"} (${slidePath.length - 1}t)!`);
+      }
+      return;
+    }
+
+    // ❄ GELO ESCORREGADIO
+    if (trap.type === "slide") {
+      const rem = pendingTrapMove?.remainingPath;
+      const mvInfo = pendingTrapMove;
+      pendingTrapMove = null;
+      const startQ = Number(targetTok.q) || 0;
+      const startR = Number(targetTok.r) || 0;
+      const nextHint = Array.isArray(rem) && rem.length >= 2 ? rem[1] : null;
+      let dq = nextHint ? Math.sign(nextHint.q - startQ) : (mvInfo ? Math.sign(mvInfo.finalQ - startQ) : 1);
+      let dr = nextHint ? Math.sign(nextHint.r - startR) : (mvInfo ? Math.sign(mvInfo.finalR - startR) : 0);
+      if (dq === 0 && dr === 0) dq = 1;
+      const { cellSet } = getMapCells(map);
+      const slidePath = [{ q: startQ, r: startR }];
+      let cq = startQ;
+      let cr = startR;
+      for (let i = 0; i < 20; i++) {
+        const nq = cq + dq;
+        const nr = cr + dr;
+        if (!cellSet.has(`${nq},${nr}`) || isCellBlocked(map, nq, nr) || isHexOccupied(map.id, nq, nr, targetTok.id)) break;
+        cq = nq;
+        cr = nr;
+        slidePath.push({ q: cq, r: cr });
+        const nextTr = findTrapAtCell(map, cq, cr, "enter");
+        if (!nextTr || nextTr.trap.type !== "slide") break;
+      }
+      const pPos = livePtWorld(startQ, startR, targetTok.elevation);
+      vfx.spawn("ice", pPos, pPos);
+      triggerTokenPopup(targetTok.id, "ESCORREGOU!", "#96e6ff", 1800);
+      if (slidePath.length >= 2) {
+        startTokenWalk(targetTok.id, slidePath);
+        applyTokenMoveWithLayer(targetTok.id, tokens[targetTok.id] || targetTok, map, cq, cr, null);
+      }
+      if (typeof onCombatLog === "function") {
+        onCombatLog(`❄ ${targetTok.name || "Token"} escorregou no gelo (${slidePath.length - 1}t)!`);
+      }
+      return;
+    }
+
+    // 🌋 CHÃO DE LAVA (dano direto − RD, sem defesa)
+    if (trap.type === "lava") {
+      const tPos = livePtWorld(targetTok.q, targetTok.r, targetTok.elevation);
+      vfx.spawn("fire", tPos, tPos);
+      const tStats = targetTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(targetTok.sheetId) : null;
+      const rd = tStats ? Math.max(0, Number(tStats.rd) || 0) : 0;
+      const effDmg = Math.max(0, val - rd);
+      let died = false;
+      const tokRef = tokens[targetTok.id];
+      if (effDmg > 0 && tokRef) {
+        const bars = getNpcBars(tokRef);
+        if (bars.pvMax > 0) {
+          const nextPv = Math.max(0, bars.pvCur - effDmg);
+          const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+          const patch = { bars: nextBars };
+          tokRef.bars = nextBars;
+          if (nextPv <= 0) {
+            died = true;
+            const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+            if (!curSt.includes("down")) { curSt.push("down"); tokRef.statuses = curSt; patch.statuses = curSt; }
+          }
+          saveTokenPatch(targetTok.id, patch);
+        }
+      }
+      triggerTokenShake([targetTok.id], died ? 650 : 480);
+      triggerTokenPopup(targetTok.id, died ? `-${effDmg} PV · LAVA` : `-${effDmg} PV · LAVA`, died ? "#ff5252" : "#ff8844", died ? 3200 : 2400);
+      if (typeof onCombatLog === "function") {
+        onCombatLog(`🌋 ${targetTok.name || "Token"} pisou na Lava! Dano ${val} − Redução de Dano ${rd} = ${effDmg} PV${died ? " · CAÍDO (X)" : ""}`);
+      }
+      window.setTimeout(() => resumePendingTrapMove(died), 700);
+      return;
+    }
+
     const isArrow = trap.type === "arrow_trap" && trap.origin;
+    const dt = Math.max(1, Number(trap.dt) || 15);
+    const oq = isArrow ? (Number(trap.origin.q) || 0) : (Number(targetTok.q) || 0);
+    const or = isArrow ? (Number(trap.origin.r) || 0) : (Number(targetTok.r) || 0);
+    const tq = Number(targetTok.q) || 0;
+    const tr = Number(targetTok.r) || 0;
+    const te = targetTok.elevation;
+
     if (isArrow) {
-      const oq = Number(trap.origin.q) || 0;
-      const or = Number(trap.origin.r) || 0;
-      const tq = Number(targetTok.q) || 0;
-      const tr = Number(targetTok.r) || 0;
-      const te = targetTok.elevation;
       vfx.spawn("shot", livePtWorld(oq, or, te), livePtWorld(tq, tr, te), {
         freezeAt: 0.48,
         getFrom: () => livePtWorld(oq, or, te),
         getTo: () => livePtWorld(tq, tr, te)
       });
+    } else {
+      const tPos = livePtWorld(tq, tr, te);
+      vfx.spawn("bomb", tPos, tPos, { freezeAt: 0.48 });
     }
 
-    const sh = targetTok.sheetId && typeof getSheetById === "function" ? getSheetById(targetTok.sheetId) : null;
-    const invRow = sh?.skills?.investigacao;
-    const invBonus = invRow ? Math.max(0, (Number(invRow.base) || 0) + (Number(invRow.mod) || 0)) : 0;
-    const formula = invBonus > 0 ? `2d10+${invBonus}` : "2d10";
-    const dt = Math.max(1, Number(trap.dt) || 15);
-    const tStats = targetTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(targetTok.sheetId) : null;
-    const rd = tStats ? Math.max(0, Number(tStats.rd) || 0) : 0;
-
-    const bar = ensureTrapBar();
-    bar.textContent = "";
-    const ttl = document.createElement("strong");
-    ttl.style.cssText = "color:#f7be45;font-size:13px;";
-    ttl.textContent = isArrow ? "🏹 FLECHA NA PAREDE!" : "⚠ ARMADILHA ATIVADA!";
-    const sub = document.createElement("div");
-    sub.style.cssText = "color:#d9cbbd;font-size:11px;";
-    sub.textContent = `${targetTok.name || "Token"} — Investigação (${formula}) vs DT ${dt} · Dano ${val} (RD ${rd})`;
-    const rollBtn = document.createElement("button");
-    rollBtn.type = "button";
-    rollBtn.className = "btn btn-primary sheets-mini-btn";
-    rollBtn.textContent = `Rolar Investigação (${formula})`;
-    rollBtn.addEventListener("click", () => {
-      bar.hidden = true;
-      const runVerdict = (total) => {
-        const success = Number(total) >= dt;
-        window.setTimeout(() => {
-          vfx.releaseAll();
-          scheduleRender();
-          window.setTimeout(() => {
-            if (success) {
-              if (isArrow) {
-                triggerTokenDodge(targetTok.id, { q: trap.origin.q, r: trap.origin.r }, targetTok, 520);
-              }
-              triggerTokenPopup(targetTok.id, isArrow ? "DESVIOU!" : "EVITOU!", "#7ce89d", 2400);
-              if (typeof onCombatLog === "function") {
-                onCombatLog(`✅ ${targetTok.name || "Token"} [Investigação ${total} vs DT ${dt}] → SUCESSO! Evitou a armadilha!`);
-              }
-              window.setTimeout(() => resumePendingTrapMove(false), 550);
-            } else {
-              const effDmg = Math.max(0, val - rd);
-              let died = false;
-              const tokRef = tokens[targetTok.id];
-              if (effDmg > 0 && tokRef) {
-                const bars = getNpcBars(tokRef);
-                const patch = {};
-                if (bars.pvMax > 0) {
-                  const nextPv = Math.max(0, bars.pvCur - effDmg);
-                  const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
-                  tokRef.bars = nextBars;
-                  patch.bars = nextBars;
-                  if (nextPv <= 0) {
-                    died = true;
-                    const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
-                    if (!curSt.includes("down")) {
-                      curSt.push("down");
-                      tokRef.statuses = curSt;
-                      patch.statuses = curSt;
-                    }
-                  }
-                }
-                if (Object.keys(patch).length > 0) saveTokenPatch(targetTok.id, patch);
-              }
-              triggerTokenShake([targetTok.id], died ? 650 : 480);
-              triggerTokenPopup(targetTok.id, died ? `-${effDmg} PV · CAÍDO` : `-${effDmg} PV`, died ? "#ff5252" : "#ff8585", died ? 3400 : 2600);
-              if (typeof onCombatLog === "function") {
-                onCombatLog(`❌ ${targetTok.name || "Token"} [Investigação ${total} vs DT ${dt}] → FALHOU! Dano ${val} − Redução de Dano ${rd} = ${effDmg} PV${died ? " · CAÍDO (X)" : ""}`);
-              }
-              window.setTimeout(() => resumePendingTrapMove(died), 650);
-            }
-          }, 260);
-        }, 1100);
-      };
-      if (typeof onExecuteTokenRoll === "function") {
-        const p = onExecuteTokenRoll({
-          tokenName: targetTok.name,
-          title: isArrow ? `Investigação (Flecha · DT ${dt})` : `Investigação (Armadilha · DT ${dt})`,
-          formula
-        });
-        if (p && typeof p.then === "function") {
-          p.then((res) => {
-            const total = typeof res === "number" ? res : Number(res?.total);
-            runVerdict(Number.isFinite(total) ? total : 0);
-          }).catch(() => runVerdict(0));
-        } else {
-          runVerdict(0);
-        }
-      } else {
-        runVerdict(0);
-      }
-    });
-    bar.append(ttl, sub, rollBtn);
-    bar.hidden = false;
+    if (typeof onCombatLog === "function") {
+      onCombatLog(`${isArrow ? "🏹 Flecha na Parede" : "⚠ Armadilha"} disparou contra ${targetTok.name || "Token"} (Acerto ${dt} · Dano Base ${val})!`);
+    }
+    const fakeAttacker = {
+      id: `trap_${trapId}`,
+      name: isArrow ? "Flecha na Parede" : "Armadilha",
+      kind: "prop",
+      q: oq,
+      r: or,
+      elevation: te
+    };
+    const fakeRoll = {
+      title: isArrow ? "Flecha na Parede" : "Armadilha",
+      combatSkillKey: isArrow ? "arquearia" : "armas_fogo",
+      dmgWeapon: val,
+      dmgTal: 0,
+      dmgMod: 0,
+      useNaturalDmg: false,
+      db: val
+    };
+    window.setTimeout(() => openDefenseQueue(fakeAttacker, [targetTok], fakeRoll, dt), isArrow ? 360 : 200);
   }
 
   // ===== Ataque de Oportunidade (quando um token sai de 1m com Move normal) =====
@@ -9365,11 +10006,13 @@ export function createBoardController(getContext) {
     }
     const estRd = defStats ? Math.max(0, Number(defStats.rd) || 0) : 0;
     const estEq = defSheet?.health ? Math.max(0, Number(defSheet.health.eqBase) || 0) + (Number(defSheet.health.eqMod) || 0) : 0;
-    const defBars = targetTok.kind === "npc" ? getNpcBars(targetTok) : null;
-    const dcCur = defBars && defBars.dcMax > 0
-      ? Math.max(0, defBars.dcCur)
-      : (targetTok.dcCur !== undefined ? Math.max(0, Number(targetTok.dcCur) || 0) : (defStats ? Number(defStats.dcMax) || 1 : 1));
-    const hasDc = dcCur > 0;
+    const defBars = (targetTok.kind === "npc" || targetTok.kind === "prop") ? getNpcBars(targetTok) : null;
+    const dcCur = targetTok.kind === "prop"
+      ? 0
+      : (defBars && defBars.dcMax > 0
+        ? Math.max(0, defBars.dcCur)
+        : (targetTok.dcCur !== undefined ? Math.max(0, Number(targetTok.dcCur) || 0) : (defStats ? Number(defStats.dcMax) || 1 : 1)));
+    const hasDc = targetTok.kind === "prop" ? false : dcCur > 0;
 
     defenseTitleEl.textContent = `Defesa · ${targetTok.name}`;
     defenseSummaryEl.textContent = `${attackerTok.name} usou ${rollDef?.title || "Acerto"} — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}`;
@@ -9432,7 +10075,7 @@ export function createBoardController(getContext) {
       scheduleRender();
       return;
     }
-    const { targetTok, acTotal } = activeDefenseCtx;
+    const { attackerTok, targetTok, acTotal } = activeDefenseCtx;
     const { onCombatLog } = getContext();
     const db = Math.max(0, Math.round(Number(defDbInput?.value) || 0));
     const rd = Math.max(0, Math.round(Number(defRdInput?.value) || 0));
@@ -9440,6 +10083,8 @@ export function createBoardController(getContext) {
     if (defensePromptBar) defensePromptBar.hidden = true;
     defenseModal.hidden = true;
     activeDefenseCtx = null;
+    vfx.releaseAll();
+    scheduleRender();
 
     const tokRef = tokens[targetTok.id];
     const patch = {};
@@ -9482,6 +10127,16 @@ export function createBoardController(getContext) {
         window.setTimeout(() => showNextOpportunity(), 900);
       } else if (pendingOppMove && String(pendingOppMove.tokenId) === String(targetTok.id)) {
         window.setTimeout(() => resumePendingOppMove(died), 550);
+      } else if (pendingTrapMove && String(pendingTrapMove.tokenId) === String(targetTok.id)) {
+        window.setTimeout(() => resumePendingTrapMove(died), 550);
+      }
+      if (died) {
+        const curM = getActiveMap();
+        if (curM && removeOnHitTrapsAtCell(curM, targetTok.q, targetTok.r)) {
+          if (typeof onCombatLog === "function") onCombatLog(`💥 ${targetTok.name || "Estátua"} foi quebrada — a trap foi desativada!`);
+        }
+      } else if (dbAdj > 0 || !isBareDefense) {
+        window.setTimeout(() => maybeTriggerOnHitTrap(targetTok, attackerTok), 800);
       }
     }, 260);
   }
@@ -9504,7 +10159,7 @@ export function createBoardController(getContext) {
   if (defenseRollBtn) {
     defenseRollBtn.addEventListener("click", () => {
       if (!activeDefenseCtx) return;
-      const { targetTok, acTotal } = activeDefenseCtx;
+      const { attackerTok, targetTok, acTotal } = activeDefenseCtx;
       const { rollExpr, onCombatLog, onExecuteTokenRoll } = getContext();
       const actDef = DEFENSIVE_ACTIONS.find((a) => a.key === selectedDefAction) || DEFENSIVE_ACTIONS[0];
       const baseFormula = String(defFormulaInput?.value || "1d10").trim() || "1d10";
@@ -9606,6 +10261,16 @@ export function createBoardController(getContext) {
               window.setTimeout(() => showNextOpportunity(), 900);
             } else if (pendingOppMove && String(pendingOppMove.tokenId) === String(targetTok.id)) {
               window.setTimeout(() => resumePendingOppMove(died), 550);
+            } else if (pendingTrapMove && String(pendingTrapMove.tokenId) === String(targetTok.id)) {
+              window.setTimeout(() => resumePendingTrapMove(died), 550);
+            }
+            if (died) {
+              const curM = getActiveMap();
+              if (curM && removeOnHitTrapsAtCell(curM, targetTok.q, targetTok.r)) {
+                if (typeof onCombatLog === "function") onCombatLog(`💥 ${targetTok.name || "Estátua"} foi quebrada — a trap foi desativada!`);
+              }
+            } else if (dmg.de > 0) {
+              window.setTimeout(() => maybeTriggerOnHitTrap(targetTok, attackerTok), 800);
             }
           }, 260);
         }, 1100);

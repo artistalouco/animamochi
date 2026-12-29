@@ -24,6 +24,7 @@ const VFX_DURATION_MS = {
   bomb: 680,
   shot: 420,
   fire: 760,
+  fireball: 780,
   water: 720,
   wind: 640,
   earth: 740,
@@ -209,6 +210,49 @@ function drawOne(ctx, fx, p) {
       ctx.beginPath();
       ctx.arc(tx + ox * (1 - lp * 0.3), py, Math.max(1, rad), 0, Math.PI * 2);
       ctx.fill();
+    }
+    return;
+  }
+
+  if (type === "fireball") {
+    const travel = Math.min(1, p * 1.45);
+    const px = fx0 + (tx - fx0) * travel;
+    const py = fy0 + (ty - fy0) * travel;
+    for (let i = 1; i <= 8; i++) {
+      const tBack = Math.max(0, travel - i * 0.055);
+      const bx = fx0 + (tx - fx0) * tBack + (rnd() - 0.5) * 6;
+      const by = fy0 + (ty - fy0) * tBack + (rnd() - 0.5) * 6;
+      const r = (1 - i / 9) * 9;
+      ctx.fillStyle = i % 2 === 0
+        ? `rgba(255, 110, 30, ${(1 - i / 9) * fade * 0.78})`
+        : `rgba(255, 210, 75, ${(1 - i / 9) * fade * 0.85})`;
+      ctx.beginPath();
+      ctx.arc(bx, by, Math.max(1.5, r), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const glow = ctx.createRadialGradient(px, py, 2, px, py, 16);
+    glow.addColorStop(0, `rgba(255, 248, 190, ${fade})`);
+    glow.addColorStop(0.45, `rgba(255, 130, 35, ${fade * 0.95})`);
+    glow.addColorStop(1, "rgba(255, 60, 10, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(px, py, 16, 0, Math.PI * 2);
+    ctx.fill();
+    if (p > 0.62) {
+      const ip = (p - 0.62) / 0.38;
+      ctx.strokeStyle = `rgba(255, 145, 50, ${1 - ip})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 6 + ip * 28, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 10; i++) {
+        const ang = (i / 10) * Math.PI * 2 + rnd() * 0.4;
+        const d = ip * (18 + rnd() * 14);
+        ctx.fillStyle = i % 2 === 0 ? `rgba(255, 110, 30, ${1 - ip})` : `rgba(255, 230, 110, ${1 - ip})`;
+        ctx.beginPath();
+        ctx.arc(tx + Math.cos(ang) * d, ty + Math.sin(ang) * d, Math.max(1.5, (1 - ip) * 6), 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     return;
   }

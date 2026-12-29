@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261228v">
   <link rel="stylesheet" href="base.css?v=20261228v">
   <link rel="stylesheet" href="chat.css?v=20261228v">
-  <link rel="stylesheet" href="board.css?v=20261231d">
+  <link rel="stylesheet" href="board.css?v=20261231o">
   <link rel="stylesheet" href="sheets.css?v=20261230x">
 </head>
 <body>
@@ -308,7 +308,19 @@
                     <option value="arrow_trap">🏹 Flecha na Parede</option>
                     <option value="damage">⚠ Dano Direto</option>
                     <option value="heal">💚 Cura (sem teste)</option>
+                    <option value="on_hit_fire">🔥 Ao ser atingido (Bola de Fogo)</option>
+                    <option value="teleport">🌀 Teleporte / Portal</option>
+                    <option value="trapdoor">🕳 Alçapão / Chão Falso</option>
+                    <option value="push">💨 Vento / Empurrão</option>
+                    <option value="slide">❄ Gelo Escorregadio</option>
+                    <option value="lava">🌋 Chão de Lava</option>
                   </select>
+                </label>
+                <label id="trap-radius-wrap" class="btp-lbl" hidden>Raio da Explosão (tiles)
+                  <input id="trap-radius" type="number" min="1" max="8" value="2">
+                </label>
+                <label id="trap-dist-wrap" class="btp-lbl" hidden>Distância do Empurrão (tiles)
+                  <input id="trap-dist" type="number" min="1" max="8" value="2">
                 </label>
                 <div class="btp-row">
                   <label id="trap-dt-wrap" class="btp-lbl">DT (Invest.)
@@ -1454,23 +1466,20 @@
       </div>
       <div id="defense-summary" class="defense-summary"></div>
       <div class="defense-stats-grid">
-        <label class="field">
+        <label class="field def-stat-field is-db">
           <span>Dano Base</span>
           <input id="def-db-input" type="number" min="0" step="1" value="8">
         </label>
-        <label class="field">
-          <span>Redução de Dano (Alvo)</span>
+        <label class="field def-stat-field is-rd">
+          <span>RD (Alvo)</span>
           <input id="def-rd-input" type="number" min="0" step="1" value="0">
         </label>
-        <label class="field">
-          <span>Equilíbrio (Alvo)</span>
+        <label class="field def-stat-field is-eq">
+          <span>Equilíbrio</span>
           <input id="def-eq-input" type="number" min="0" step="1" value="0">
         </label>
-        <label class="field">
-          <span>Fórmula de Defesa</span>
-          <input id="def-formula-input" type="text" maxlength="40" value="2d10">
-        </label>
       </div>
+      <input id="def-formula-input" type="hidden" value="2d10">
       <div id="defense-actions-grid" class="defense-actions-grid"></div>
       <div id="defense-action-note" class="defense-action-note"></div>
       <label id="defense-boost-wrap" class="defense-boost-wrap" hidden>
@@ -1485,6 +1494,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261231e"></script>
+  <script type="module" src="app.js?v=20261231r"></script>
 </body>
 </html>
