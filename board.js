@@ -1685,17 +1685,20 @@ export function createBoardController(getContext) {
   }
 
   function setLayerViewGap(map, nextVal) {
-    if (!map || Number(map.floorIndex) <= 0) return;
+    if (!map || !map.id || Number(map.floorIndex) <= 0) return;
+    const targetId = map.id;
     const clamped = Math.max(0, Math.min(20, Math.round(Number(nextVal) || 0)));
-    if (maps[map.id]) maps[map.id].layerGap = clamped;
+    localViewedMapId = targetId;
+    activeMapId = targetId;
+    if (maps[targetId]) maps[targetId].layerGap = clamped;
     try {
-      localStorage.setItem(`mesarpg_layer_gap_${map.id}`, String(clamped));
+      localStorage.setItem(`mesarpg_layer_gap_${targetId}`, String(clamped));
     } catch {
       // ignore
     }
     const { db } = getContext();
     if (db) {
-      update(ref(db, getBoardPath(`maps/${map.id}`)), { layerGap: clamped }).catch(() => {});
+      update(ref(db, getBoardPath(`maps/${targetId}`)), { layerGap: clamped }).catch(() => {});
     }
     renderFloorsBar();
     scheduleRender();
@@ -1722,7 +1725,6 @@ export function createBoardController(getContext) {
     if (!targetMapId || !maps[targetMapId] || targetMapId === activeMapId) return;
     localViewedMapId = targetMapId;
     activeMapId = targetMapId;
-    lastTurnSignature = "";
     setViewingMapPresence(targetMapId);
     renderMapsList();
     renderFloorsBar();
@@ -1940,6 +1942,7 @@ export function createBoardController(getContext) {
       floorGroupId: gid,
       floorIndex: nextIdx,
       floorLabel,
+      layerGap: 3,
       cols: baseMap.cols || 18,
       rows: baseMap.rows || 12,
       gridType: baseMap.gridType || "square",
@@ -2047,7 +2050,13 @@ export function createBoardController(getContext) {
       dDec.className = "board-floor-del";
       dDec.textContent = "−";
       dDec.title = `Diminuir distância de ${map.floorLabel}`;
-      dDec.addEventListener("click", () => setLayerViewGap(map, curGap - 1));
+      dDec.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        const liveMap = getActiveMap() || map;
+        const liveFloors = getFloorsForMap(liveMap);
+        setLayerViewGap(liveMap, getSingleLayerGap(liveMap, liveFloors) - 1);
+      });
       const dVal = document.createElement("span");
       dVal.className = "board-floor-dist-val";
       dVal.textContent = `${curGap}m`;
@@ -2056,7 +2065,13 @@ export function createBoardController(getContext) {
       dInc.className = "board-floor-del";
       dInc.textContent = "+";
       dInc.title = `Aumentar distância de ${map.floorLabel}`;
-      dInc.addEventListener("click", () => setLayerViewGap(map, curGap + 1));
+      dInc.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        const liveMap = getActiveMap() || map;
+        const liveFloors = getFloorsForMap(liveMap);
+        setLayerViewGap(liveMap, getSingleLayerGap(liveMap, liveFloors) + 1);
+      });
       distWrap.append(dLbl, dDec, dVal, dInc);
       floorsBarEl.appendChild(distWrap);
     }
@@ -3388,7 +3403,8 @@ export function createBoardController(getContext) {
     });
 
     if (allowFocus && activeToken) {
-      const sig = `${map.id}|${combat.round}|${combat.turnIndex}|${activeToken.id}`;
+      const combatOwner = getCombatOwnerMap(map) || map;
+      const sig = `${combatOwner.id}|${combat.round}|${combat.turnIndex}|${activeToken.id}`;
       if (sig !== lastTurnSignature) {
         const hadPrev = Boolean(lastTurnSignature);
         lastTurnSignature = sig;
@@ -6859,6 +6875,9 @@ export function createBoardController(getContext) {
     cachedVisSig = "";
     if (localViewedMapId && maps[localViewedMapId]) {
       activeMapId = localViewedMapId;
+    } else if (prevMapId && maps[prevMapId]) {
+      activeMapId = prevMapId;
+      localViewedMapId = prevMapId;
     } else if (data?.activeMapId && maps[data.activeMapId]) {
       activeMapId = data.activeMapId;
       localViewedMapId = activeMapId;
@@ -6884,7 +6903,7 @@ export function createBoardController(getContext) {
 
     renderMapsList();
     renderTokensList();
-    renderCombatPanel(true);
+    renderCombatPanel(!(isTerrainMode || isEditingTiles || isTrapsMode));
     const curMapVfx = getActiveMap();
     const evVfx = curMapVfx?.lastVfx;
     if (evVfx && evVfx.id && evVfx.id !== lastSeenVfxId) {
@@ -6914,10 +6933,13 @@ export function createBoardController(getContext) {
     }
     syncAoeControls();
     syncFogControls();
+    renderFloorsBar();
 
     if (!rollsModal.hidden && activeRollsTokenId) renderRollsList();
     if (prevMapId !== activeMapId) {
-      lastTurnSignature = "";
+      const prevFloors = prevMapId && maps[prevMapId] ? getFloorsForMap({ id: prevMapId, ...maps[prevMapId] }) : [];
+      const sameGroup = prevFloors.some((f) => f.id === activeMapId);
+      if (!sameGroup) lastTurnSignature = "";
       loadCamAnglesForMap(getActiveMap());
       setViewingMapPresence(activeMapId);
       centerView();
