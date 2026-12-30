@@ -695,6 +695,7 @@ export function createEquipmentController({ containerEl, onSave, onGenerateRoll 
             dmgMod: 0,
             useNaturalDmg: false,
             dmgRaw: String(eff.dmg || it.dmg || "").slice(0, 24),
+            pre: Math.max(0, Math.round(Number(eff.pre) || 0)),
             range: Number.isFinite(rNum) && rNum > 0 ? rNum : (eff.pre > 0 ? eff.pre * 2 : 1),
             rangeType: "circle",
             vfx: it.vfx || (eff.pre > 0 ? "shot" : "slash"),

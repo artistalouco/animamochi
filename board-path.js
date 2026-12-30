@@ -3,14 +3,15 @@
 import { getMapCells, getNeighbors } from "./board-grid.js?v=20261229o";
 import { isStepBlockedByLosWall } from "./board-fog.js?v=20261229o";
 
-export function getTerrainMoveMult(map, q, r) {
+export function getTerrainMoveMult(map, q, r, tokenElev = 0) {
+  if (Number(tokenElev) > 0) return 1;
   const diff = map?.terrain?.[`${q},${r}`]?.diff;
   if (diff === "water" || diff === "snow") return 2;
   if (diff === "cracked") return 1.5;
   return 1;
 }
 
-export function findCellPathPure(origin, target, cellSet, map, isBlockedFn, getHeightFn = null) {
+export function findCellPathPure(origin, target, cellSet, map, isBlockedFn, getHeightFn = null, tokenElev = 0) {
   const targetKey = `${target.q},${target.r}`;
   if (!cellSet.has(targetKey) || isBlockedFn(map, target.q, target.r)) {
     return null;
@@ -95,7 +96,7 @@ export function findCellPathPure(origin, target, cellSet, map, isBlockedFn, getH
         stepCost = 0.9;
       }
 
-      const nextDist = current.d + stepCost * getTerrainMoveMult(map, next.q, next.r);
+      const nextDist = current.d + stepCost * getTerrainMoveMult(map, next.q, next.r, tokenElev);
       if (nextDist < (best.get(nextKey) ?? Infinity)) {
         best.set(nextKey, nextDist);
         cameFrom.set(nextKey, current);
@@ -107,7 +108,7 @@ export function findCellPathPure(origin, target, cellSet, map, isBlockedFn, getH
   return null;
 }
 
-export function computePathDistanceMetersPure(path, map, getHeightFn) {
+export function computePathDistanceMetersPure(path, map, getHeightFn, tokenElev = 0) {
   if (!Array.isArray(path) || path.length < 2) return { totalMeters: 0, climbMeters: 0 };
   const distPer = Math.max(0.01, Number(map?.distPerHex) || 1);
   let totalMeters = 0;
@@ -116,7 +117,7 @@ export function computePathDistanceMetersPure(path, map, getHeightFn) {
     const hA = getHeightFn(map, path[i].q, path[i].r);
     const hB = getHeightFn(map, path[i + 1].q, path[i + 1].r);
     const dh = Math.abs(hB - hA);
-    totalMeters += distPer * getTerrainMoveMult(map, path[i + 1].q, path[i + 1].r) + dh;
+    totalMeters += distPer * getTerrainMoveMult(map, path[i + 1].q, path[i + 1].r, tokenElev) + dh;
     climbMeters += dh;
   }
   return { totalMeters, climbMeters };
@@ -192,7 +193,8 @@ export function computeReachableCellsPure(token, map, maxSteps, { isBlockedFn, i
       if (isOccupiedFn(map.id, n.q, n.r, token.id)) continue;
       if (isStepBlockedByLosWall(map, cur, n)) continue;
       const nH = getHeightFn(map, n.q, n.r);
-      const nextDist = cur.d + distPer * getTerrainMoveMult(map, n.q, n.r) + Math.abs(nH - curH);
+      const tokElev = Number(token?.elevation) || 0;
+      const nextDist = cur.d + distPer * getTerrainMoveMult(map, n.q, n.r, tokElev) + Math.abs(nH - curH);
       if (nextDist > maxDist + 1e-6) continue;
       if (nextDist < (best.get(key) ?? Infinity)) {
         best.set(key, nextDist);

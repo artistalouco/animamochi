@@ -60,13 +60,13 @@ import {
   computePathDistanceMetersPure,
   computePaForMetersPure,
   computeReachableCellsPure
-} from "./board-path.js?v=20261232a";
+} from "./board-path.js?v=20261232d";
 import {
   getRangePreviewCellsPure,
   getRollsArray,
   formatRollCostsSummary,
   isSheetLinkedToken
-} from "./board-rolls.js?v=20261229o";
+} from "./board-rolls.js?v=20261232f";
 import {
   getActiveCombatPure,
   isTokenUnavailableInCombatPure,
@@ -78,8 +78,9 @@ import {
   calcCombatDamage,
   calcBlockDcLoss,
   skillAllowsNaturalDmg,
+  calcRangedPrecisionPenalty,
   SKILL_GROUPS
-} from "./rules.js?v=20261230u";
+} from "./rules.js?v=20261232e";
 import {
   TRAP_NO_DT_TYPES,
   formatTrapListEntryPure,
@@ -95,6 +96,12 @@ import {
   suggestClimbDtPure,
   computeClimbBonusPure
 } from "./board-climb.js?v=20261232c";
+import {
+  GRAPPLE_BODY_PARTS,
+  getGrappleStatsPure,
+  computeGrappleContestBonusPure,
+  computeGrappleReequilibratePure
+} from "./board-grapple.js?v=20261232l";
 
 export const BOARD_STATUSES = [
   { id: "poison", emoji: "🧪", label: "Veneno" },
@@ -648,6 +655,7 @@ export function createBoardController(getContext) {
     } catch {}
   }
 
+  let pendingGrapplePick = null; // { kind: "move" | "throw", attackerId, defenderId, maxDist, reachable }
   let playerMoveTokenId = null;
   let playerMoveReachable = new Set();
   let playerMoveIsTactical = false;
@@ -1374,7 +1382,8 @@ export function createBoardController(getContext) {
   }
 
   function findCellPath(origin, target, cellSet, map) {
-    return findCellPathPure(origin, target, cellSet, map, isCellBlocked, getCellTerrainHeight);
+    const tokElev = pathModeTokenId && tokens[pathModeTokenId] ? (Number(tokens[pathModeTokenId].elevation) || 0) : 0;
+    return findCellPathPure(origin, target, cellSet, map, isCellBlocked, getCellTerrainHeight, tokElev);
   }
 
   function commitBlockedCells(mapId, blockedObj) {
@@ -3286,7 +3295,7 @@ export function createBoardController(getContext) {
     const isFallingPending = Boolean(token.fallingTo && token.fallingTo.mapId);
     const fallAnimY = token.id ? getTokenFallOffset(token.id) : 0;
     const curCellDiff = curMapForSize?.terrain?.[`${Number(token.q) || 0},${Number(token.r) || 0}`]?.diff || null;
-    const diffSinkY = curCellDiff === "snow" ? 5 : (curCellDiff === "water" ? 3 : 0);
+    const diffSinkY = (Number(token.elevation) || 0) > 0 ? 0 : (curCellDiff === "snow" ? 5 : (curCellDiff === "water" ? 3 : 0));
     const halfDropY = isFallingPending ? Math.max(18, getLayerViewGap(curMapForSize) * ELEV_STEP_PX * 0.45) : 0;
     const shake = token.id ? getTokenShakeOffset(token.id) : { dx: 0, dy: 0 };
     if (shake.dx !== 0 || shake.dy !== 0 || fallAnimY !== 0 || halfDropY !== 0 || diffSinkY !== 0) {
@@ -4024,6 +4033,17 @@ export function createBoardController(getContext) {
     }
 
     // Alcance de Movimento (azul normal / verde-água no Passo Tático) acima dos blocos de terreno
+    if (pendingGrapplePick && pendingGrapplePick.reachable && pendingGrapplePick.reachable.size > 0) {
+      const isThrowPick = pendingGrapplePick.kind === "throw";
+      const gFill = isThrowPick ? "rgba(255, 138, 72, 0.34)" : "rgba(166, 118, 255, 0.34)";
+      const gStroke = isThrowPick ? "#ffba88" : "#d0b0ff";
+      for (const key of pendingGrapplePick.reachable) {
+        if (!cellSet.has(key)) continue;
+        const [qs, rs] = key.split(",");
+        drawElevatedTilePoly(Number(qs) || 0, Number(rs) || 0, gFill, gStroke, 1.8);
+      }
+    }
+
     if (playerMoveTokenId && playerMoveReachable.size > 0) {
       for (const key of playerMoveReachable) {
         if (!cellSet.has(key)) continue;
@@ -5030,7 +5050,8 @@ export function createBoardController(getContext) {
   }
 
   function computePathDistanceMeters(path, map) {
-    return computePathDistanceMetersPure(path, map, getCellTerrainHeight);
+    const tokElev = pathModeTokenId && tokens[pathModeTokenId] ? (Number(tokens[pathModeTokenId].elevation) || 0) : 0;
+    return computePathDistanceMetersPure(path, map, getCellTerrainHeight, tokElev);
   }
 
   function computePaForMeters(totalMeters, map) {
@@ -5145,12 +5166,16 @@ export function createBoardController(getContext) {
     head.append(nameEl, paEl);
     actionMenuEl.appendChild(head);
 
+    const isGrappledDef = Boolean(token.grapple && token.grapple.role === "defender" && token.grapple.partnerId && tokens[token.grapple.partnerId]);
+
     const moveBtn = document.createElement("button");
     moveBtn.type = "button";
     moveBtn.className = "action-menu-btn is-move";
-    moveBtn.textContent = playerMoveCombo ? "Move ×1.5" : "Move";
-    moveBtn.title = playerMoveCombo ? "Bônus de corrida: deslocamento ×1.5" : "Mover token";
-    moveBtn.disabled = locked;
+    moveBtn.textContent = isGrappledDef ? "Move (Agarrado)" : (playerMoveCombo ? "Move ×1.5" : "Move");
+    moveBtn.title = isGrappledDef
+      ? "Você está agarrado — use Outros → Quebrar Agarramento para escapar."
+      : (playerMoveCombo ? "Bônus de corrida: deslocamento ×1.5" : "Mover token");
+    moveBtn.disabled = locked || isGrappledDef;
     moveBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       closeActionMenu();
@@ -5182,11 +5207,15 @@ export function createBoardController(getContext) {
     const tacticalBtn = document.createElement("button");
     tacticalBtn.type = "button";
     tacticalBtn.className = "action-menu-btn is-tactical";
-    tacticalBtn.textContent = tacticalUsed ? "Passo Tático (Usado)" : "Passo Tático (Livre)";
-    tacticalBtn.title = tacticalUsed
-      ? "Já usado nesta rodada (limite: 1× por rodada)"
-      : "Ação livre (0 PA, 1× por rodada): anda 1m ignorando Zona de Controle (não recupera DC)";
-    tacticalBtn.disabled = playerPaLocked || tacticalUsed;
+    tacticalBtn.textContent = isGrappledDef
+      ? "Passo Tático (Agarrado)"
+      : (tacticalUsed ? "Passo Tático (Usado)" : "Passo Tático (Livre)");
+    tacticalBtn.title = isGrappledDef
+      ? "Você está agarrado — use Outros → Quebrar Agarramento para escapar."
+      : tacticalUsed
+        ? "Já usado nesta rodada (limite: 1× por rodada)"
+        : "Ação livre (0 PA, 1× por rodada): anda 1m ignorando Zona de Controle (não recupera DC)";
+    tacticalBtn.disabled = playerPaLocked || tacticalUsed || isGrappledDef;
     tacticalBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       closeActionMenu();
@@ -5219,9 +5248,10 @@ export function createBoardController(getContext) {
     const rollBtn = document.createElement("button");
     rollBtn.type = "button";
     rollBtn.className = "action-menu-btn is-attack";
-    rollBtn.textContent = noDc ? "Acerto (0 DC)" : "Acerto";
-    rollBtn.disabled = locked || noDc;
-    if (noDc) rollBtn.title = "Sem Dados de Combate (DC: 0) — mova o token para recuperar metade dos DCs.";
+    rollBtn.textContent = isGrappledDef ? "Acerto (Agarrado)" : (noDc ? "Acerto (0 DC)" : "Acerto");
+    rollBtn.disabled = locked || noDc || isGrappledDef;
+    if (isGrappledDef) rollBtn.title = "Você está agarrado — use Outros → Quebrar Agarramento para escapar.";
+    else if (noDc) rollBtn.title = "Sem Dados de Combate (DC: 0) — mova o token para recuperar metade dos DCs.";
     rollBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       clearPlayerMoveMode();
@@ -5314,14 +5344,427 @@ export function createBoardController(getContext) {
       stepCombatTurn(1);
     });
 
-    const manobrasBtn = document.createElement("button");
-    manobrasBtn.type = "button";
-    manobrasBtn.className = "action-menu-btn is-maneuver";
-    manobrasBtn.textContent = "Manobras";
-    manobrasBtn.disabled = true;
-    manobrasBtn.title = "Manobras de combate (em breve)";
+    const outrosBtn = document.createElement("button");
+    outrosBtn.type = "button";
+    outrosBtn.className = "action-menu-btn is-maneuver";
+    outrosBtn.textContent = "Outros";
+    outrosBtn.disabled = locked;
+    outrosBtn.title = "Manobras e outras ações de combate";
+    outrosBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      clearPlayerMoveMode();
+      actionMenuEl.textContent = "";
 
-    actionMenuEl.append(moveBtn, tacticalBtn, rollBtn, manobrasBtn, endBtn);
+      const oHead = document.createElement("div");
+      oHead.className = "action-menu-head";
+      const oName = document.createElement("span");
+      oName.className = "action-menu-tokname";
+      oName.textContent = "OUTROS";
+      const oPaEl = document.createElement("span");
+      oPaEl.className = "action-menu-pa";
+      oPaEl.textContent = `${pa} PA`;
+      oHead.append(oName, oPaEl);
+      actionMenuEl.appendChild(oHead);
+
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "action-menu-btn is-back";
+      backBtn.textContent = "← Voltar";
+      backBtn.addEventListener("click", (e2) => {
+        e2.stopPropagation();
+        openActionMenu(token, clientX, clientY);
+      });
+      actionMenuEl.appendChild(backBtn);
+
+      const { getSheetById: getShOut, onCombatLog: onLogOut } = getContext();
+      const shOut = token.sheetId && typeof getShOut === "function" ? getShOut(token.sheetId) : null;
+      const gState = token.grapple && typeof token.grapple === "object" ? token.grapple : null;
+      const gOppId = gState ? gState.partnerId : null;
+      const gOppTok = gOppId && tokens[gOppId] ? { id: gOppId, ...tokens[gOppId] } : null;
+
+      if (gState && gOppTok) {
+        oName.textContent = gState.role === "attacker"
+          ? `AGARRANDO ${gOppTok.name || "ALVO"}`
+          : `AGARRADO POR ${gOppTok.name || "ALVO"}`;
+      }
+
+      const desRow = shOut?.skills?.desarmado;
+      const desBonus = desRow ? Math.max(0, (Number(desRow.base) || 0) + (Number(desRow.mod) || 0)) : 0;
+      const pushFormula = desBonus > 0 ? `2d10+${desBonus}` : "2d10";
+
+      if (gState && gState.role === "attacker" && gOppTok) {
+        const partKey = gState.part || "body";
+        const partLabel = (GRAPPLE_BODY_PARTS.find((p) => p.key === partKey) || { label: "Corpo" }).label;
+
+        // Atacante agarrando: Mover alvo (1 PA, Teste Resistido)
+        const moveGrabBtn = document.createElement("button");
+        moveGrabBtn.type = "button";
+        moveGrabBtn.className = "action-menu-btn is-move is-roll";
+        moveGrabBtn.innerHTML = `<span class="action-menu-roll-name">🏃 Mover Alvo</span><span class="action-menu-roll-meta">1PA · Resistido</span>`;
+        moveGrabBtn.title = "Teste resistido (Desarmado + Força ± Tamanho): desloca o alvo 1m por ponto na margem de sucesso, mantendo o agarramento.";
+        moveGrabBtn.disabled = pa < 1;
+        moveGrabBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          spendPlayerActionPoint(map, 1);
+          openGrappleContestModal(token, gOppTok, "move");
+        });
+        actionMenuEl.appendChild(moveGrabBtn);
+
+        // Sufocar (Cabeça) — sempre visível; habilitado quando parte === "head"
+        const chokeBtn = document.createElement("button");
+        chokeBtn.type = "button";
+        chokeBtn.className = "action-menu-btn is-attack is-roll";
+        chokeBtn.innerHTML = `<span class="action-menu-roll-name">😵 Sufocar (Cabeça)</span><span class="action-menu-roll-meta">1PA · +1</span>`;
+        const canChoke = partKey === "head";
+        chokeBtn.disabled = pa < 1 || !canChoke;
+        chokeBtn.title = canChoke
+          ? "Causa +1 de Sufocamento na cabeça do alvo sem rolar Acerto."
+          : "Requer agarrar a Cabeça (use Trocar Membro ou escolha Cabeça ao agarrar).";
+        chokeBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          spendPlayerActionPoint(map, 1);
+          const oppRef = tokens[gOppTok.id];
+          if (oppRef) {
+            const nextSuf = (Number(oppRef.sufocamento) || 0) + 1;
+            oppRef.sufocamento = nextSuf;
+            saveTokenPatch(gOppTok.id, { sufocamento: nextSuf });
+            triggerTokenShake([gOppTok.id], 420);
+            triggerTokenPopup(gOppTok.id, `SUFOCANDO +${nextSuf}`, "#c9baff", 2400);
+            if (typeof onLogOut === "function") {
+              onLogOut(`😵 ${token.name || "Token"} está sufocando ${oppRef.name || "alvo"} (Sufocamento ${nextSuf})!`);
+            }
+          }
+        });
+        actionMenuEl.appendChild(chokeBtn);
+
+        // Dano Direto (Braços/Pernas) — sempre visível; habilitado quando parte específica != "body" && != "head"
+        const canDirectDmg = partKey !== "body" && partKey !== "head";
+        const dirDmgBtn = document.createElement("button");
+        dirDmgBtn.type = "button";
+        dirDmgBtn.className = "action-menu-btn is-attack is-roll";
+        dirDmgBtn.innerHTML = `<span class="action-menu-roll-name">🩸 Dano Direto (${canDirectDmg ? partLabel : "Parte"})</span><span class="action-menu-roll-meta">1PA · sem Acerto</span>`;
+        dirDmgBtn.disabled = pa < 1 || !canDirectDmg;
+        dirDmgBtn.title = canDirectDmg
+          ? `Causa dano direto (DN − RD) em ${partLabel} sem rolar Acerto.`
+          : "Requer agarrar Braços ou Pernas (use Trocar Membro ou escolha a parte ao agarrar).";
+        dirDmgBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          spendPlayerActionPoint(map, 1);
+          const { getSheetStatsById: getShDD } = getContext();
+          const atkSt = token.sheetId && typeof getShDD === "function" ? getShDD(token.sheetId) : null;
+          const defSt = gOppTok.sheetId && typeof getShDD === "function" ? getShDD(gOppTok.sheetId) : null;
+          const rawDmg = atkSt ? Math.max(1, Number(atkSt.dn) || 1) : 4;
+          const rd = defSt ? Math.max(0, Number(defSt.rd) || 0) : 0;
+          const effDmg = Math.max(0, rawDmg - rd);
+          const oppRef = tokens[gOppTok.id];
+          let died = false;
+          if (oppRef && effDmg > 0) {
+            const bars = getNpcBars(oppRef);
+            if (bars.pvMax > 0) {
+              const nextPv = Math.max(0, bars.pvCur - effDmg);
+              const nextBars = { ...(oppRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+              const patch = { bars: nextBars };
+              oppRef.bars = nextBars;
+              if (nextPv <= 0) {
+                died = true;
+                const curSt = Array.isArray(oppRef.statuses) ? [...oppRef.statuses] : [];
+                if (!curSt.includes("down")) { curSt.push("down"); oppRef.statuses = curSt; patch.statuses = curSt; }
+              }
+              saveTokenPatch(gOppTok.id, patch);
+            }
+          }
+          if (died) clearGrapplePair(token.id, gOppTok.id);
+          triggerTokenShake([gOppTok.id], died ? 620 : 440);
+          triggerTokenPopup(gOppTok.id, died ? `-${effDmg} PV · CAÍDO` : `-${effDmg} PV (${partLabel})`, died ? "#ff5252" : "#ff8585", 2600);
+          if (typeof onLogOut === "function") {
+            onLogOut(`🩸 ${token.name || "Token"} causou dano direto em ${partLabel} de ${gOppTok.name || "alvo"}: ${rawDmg} − RD ${rd} = ${effDmg} PV${died ? " · CAÍDO (X)" : ""}!`);
+          }
+        });
+        actionMenuEl.appendChild(dirDmgBtn);
+
+        // Atacante agarrando: Empurrar sem teste de Acerto + Soltar (0 PA)
+        const freePushBtn = document.createElement("button");
+        freePushBtn.type = "button";
+        freePushBtn.className = "action-menu-btn is-tactical is-roll";
+        freePushBtn.innerHTML = `<span class="action-menu-roll-name">💨 Empurrar (Livre)</span><span class="action-menu-roll-meta">1PA · sem Acerto</span>`;
+        freePushBtn.disabled = pa < 1;
+        freePushBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          spendPlayerActionPoint(map, 1);
+          clearGrapplePair(token.id, gOppTok.id);
+          applyPushManeuverEffect(token, gOppTok);
+        });
+        actionMenuEl.appendChild(freePushBtn);
+
+        // Derrubada (1 PA, sem Acerto — mantém o agarramento no chão!)
+        const takedownBtn = document.createElement("button");
+        takedownBtn.type = "button";
+        takedownBtn.className = "action-menu-btn is-tactical is-roll";
+        takedownBtn.innerHTML = `<span class="action-menu-roll-name">🦵 Derrubar (Livre)</span><span class="action-menu-roll-meta">1PA · mantém agarrão</span>`;
+        takedownBtn.title = "Derruba o alvo sem rolar Acerto, levando a luta para o chão e mantendo o agarramento.";
+        takedownBtn.disabled = pa < 1;
+        takedownBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          spendPlayerActionPoint(map, 1);
+          const oppRef = tokens[gOppTok.id];
+          const atkRef = tokens[token.id];
+          if (oppRef) {
+            const nextG = { ...(oppRef.grapple || { role: "defender", partnerId: token.id, part: partKey }), grounded: true };
+            oppRef.grapple = nextG;
+            saveTokenPatch(gOppTok.id, { grapple: nextG });
+          }
+          if (atkRef) {
+            const nextG = { ...(atkRef.grapple || { role: "attacker", partnerId: gOppTok.id, part: partKey }), grounded: true };
+            atkRef.grapple = nextG;
+            saveTokenPatch(token.id, { grapple: nextG });
+          }
+          triggerTokenShake([gOppTok.id], 460);
+          triggerTokenPopup(gOppTok.id, "DERRUBADO! (no chão)", "#f5b841", 2400);
+          if (typeof onLogOut === "function") {
+            onLogOut(`🦵 ${token.name || "Token"} derrubou ${gOppTok.name || "alvo"} — a luta foi para o chão (agarramento mantido)!`);
+          }
+        });
+        actionMenuEl.appendChild(takedownBtn);
+
+        // Arremesso (1 PA, sem Acerto — solta e arremessa com impacto!)
+        const throwBtn = document.createElement("button");
+        throwBtn.type = "button";
+        throwBtn.className = "action-menu-btn is-tactical is-roll";
+        throwBtn.innerHTML = `<span class="action-menu-roll-name">🪃 Arremessar (Livre)</span><span class="action-menu-roll-meta">1PA · sem Acerto</span>`;
+        throwBtn.title = "Solta e arremessa o alvo para longe conforme a diferença de Força, causando dano de impacto.";
+        throwBtn.disabled = pa < 1;
+        throwBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          spendPlayerActionPoint(map, 1);
+          const atkShT = token.sheetId && typeof getShOut === "function" ? getShOut(token.sheetId) : null;
+          const defShT = gOppTok.sheetId && typeof getShOut === "function" ? getShOut(gOppTok.sheetId) : null;
+          const forAtk = getGrappleStatsPure(atkShT).forVal;
+          const forDef = getGrappleStatsPure(defShT).forVal;
+          const throwDist = Math.max(1, Math.round(forAtk - forDef) + 1);
+          const oppRef = tokens[gOppTok.id];
+          if (oppRef) {
+            const { cells: mapCells } = getMapCells(map);
+            const originP = { q: Number(token.q) || 0, r: Number(token.r) || 0 };
+            const reachable = new Set();
+            for (const c of mapCells) {
+              const d = cellDistance(originP, c, map);
+              if (d < 1 || d > throwDist) continue;
+              if (isCellBlocked(map, c.q, c.r) || isHexOccupied(map.id, c.q, c.r, gOppTok.id)) continue;
+              reachable.add(`${c.q},${c.r}`);
+            }
+            if (reachable.size > 0) {
+              pendingGrapplePick = {
+                kind: "throw",
+                attackerId: token.id,
+                defenderId: gOppTok.id,
+                maxDist: throwDist,
+                forAtk,
+                forDef,
+                reachable
+              };
+              rangeClearBtn.hidden = false;
+              rangeClearBtn.textContent = `Arremessar ${oppRef.name || "alvo"} (até ${throwDist}m) — clique no tile destino · Cancelar`;
+              scheduleRender();
+            }
+          }
+        });
+        actionMenuEl.appendChild(throwBtn);
+
+        // Trocar Membro (1 PA + 1 DC — Teste Resistido Desarmado + Força)
+        const switchBtn = document.createElement("button");
+        switchBtn.type = "button";
+        switchBtn.className = "action-menu-btn is-move is-roll";
+        switchBtn.innerHTML = `<span class="action-menu-roll-name">🔄 Trocar Membro</span><span class="action-menu-roll-meta">1PA · 1DC</span>`;
+        switchBtn.title = "Gasta 1 PA e 1 DC para tentar trocar a parte/membro do agarramento (oponente resiste por 1 DC).";
+        switchBtn.disabled = pa < 1 || noDc;
+        switchBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          spendPlayerActionPoint(map, 1);
+          const atkRef = tokens[token.id];
+          if (atkRef && atkRef.kind === "npc") {
+            const nb = getNpcBars(atkRef);
+            if (nb.dcMax > 0 && nb.dcCur > 0) {
+              const nextBars = { ...(atkRef.bars || {}), dcCur: Math.max(0, nb.dcCur - 1), dcMax: nb.dcMax };
+              atkRef.bars = nextBars;
+              saveTokenPatch(token.id, { bars: nextBars });
+            }
+          }
+          openGrappleContestModal(token, gOppTok, "switch");
+        });
+        actionMenuEl.appendChild(switchBtn);
+
+        const releaseBtn = document.createElement("button");
+        releaseBtn.type = "button";
+        releaseBtn.className = "action-menu-btn is-attack is-roll";
+        releaseBtn.innerHTML = `<span class="action-menu-roll-name">✋ Soltar</span><span class="action-menu-roll-meta">0 PA</span>`;
+        releaseBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          clearGrapplePair(token.id, gOppTok.id);
+          triggerTokenPopup(token.id, "SOLTOU", "#c9baff", 1600);
+          triggerTokenPopup(gOppTok.id, "LIBERADO!", "#7ce89d", 1800);
+          if (typeof onLogOut === "function") onLogOut(`✋ ${token.name || "Token"} soltou ${gOppTok.name || "alvo"}.`);
+        });
+        actionMenuEl.appendChild(releaseBtn);
+      } else if (gState && gState.role === "defender" && gOppTok) {
+        // Defensor agarrado: Quebrar Agarramento (1 PA)
+        const breakBtn = document.createElement("button");
+        breakBtn.type = "button";
+        breakBtn.className = "action-menu-btn is-tactical is-roll";
+        breakBtn.innerHTML = `<span class="action-menu-roll-name">💪 Quebrar Agarramento</span><span class="action-menu-roll-meta">1PA</span>`;
+        breakBtn.disabled = pa < 1;
+        breakBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          spendPlayerActionPoint(map, 1);
+          openGrappleContestModal(gOppTok, token, "break");
+        });
+        actionMenuEl.appendChild(breakBtn);
+      } else {
+        const pushBtn = document.createElement("button");
+        pushBtn.type = "button";
+        pushBtn.className = "action-menu-btn is-tactical is-roll";
+        const pn = document.createElement("span");
+        pn.className = "action-menu-roll-name";
+        pn.textContent = "💨 Empurrar";
+        const pm = document.createElement("span");
+        pm.className = "action-menu-roll-meta";
+        pm.textContent = `${pushFormula} · 1t`;
+        pushBtn.append(pn, pm);
+        pushBtn.title = "Não causa dano. Se acertar, empurra 1m para trás por ponto de Força acima do alvo (mín. 1m).";
+        pushBtn.disabled = pa < 1 || noDc;
+        pushBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          const pushRoll = {
+            title: "Empurrar",
+            combatSkillKey: "desarmado",
+            formula: pushFormula,
+            db: 0,
+            dmgWeapon: 0,
+            dmgTal: 0,
+            dmgMod: 0,
+            useNaturalDmg: false,
+            isPushManeuver: true,
+            range: 1,
+            rangeType: "circle",
+            vfx: "",
+            vfxDur: 0,
+            costPm: 0,
+            costPe: 0,
+            costDc: 1,
+            costPa: 1
+          };
+          pendingTargetRoll = { tokenId: token.id, roll: pushRoll, range: 1, rangeType: "circle" };
+          activeRollsTokenId = token.id;
+          setRangePreview(token, 1, "circle");
+          rangeClearBtn.textContent = "Alvo: Empurrar (1m · sem dano) — clique no alvo · ×";
+        });
+        actionMenuEl.appendChild(pushBtn);
+
+        const grabBtn = document.createElement("button");
+        grabBtn.type = "button";
+        grabBtn.className = "action-menu-btn is-attack is-roll";
+        grabBtn.innerHTML = `<span class="action-menu-roll-name">🤼 Agarrar</span><span class="action-menu-roll-meta">${pushFormula} · 1t</span>`;
+        grabBtn.title = "Ataque desarmado sem dano. Se acertar, disputa Teste Resistido (Desarmado + Força ± 3/Tamanho).";
+        grabBtn.disabled = pa < 1 || noDc;
+        grabBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          const grabRoll = {
+            title: "Agarrar",
+            combatSkillKey: "desarmado",
+            formula: pushFormula,
+            db: 0,
+            dmgWeapon: 0,
+            dmgTal: 0,
+            dmgMod: 0,
+            useNaturalDmg: false,
+            isGrappleAttempt: true,
+            range: 1,
+            rangeType: "circle",
+            vfx: "",
+            vfxDur: 0,
+            costPm: 0,
+            costPe: 0,
+            costDc: 1,
+            costPa: 1
+          };
+          pendingTargetRoll = { tokenId: token.id, roll: grabRoll, range: 1, rangeType: "circle" };
+          activeRollsTokenId = token.id;
+          setRangePreview(token, 1, "circle");
+          rangeClearBtn.textContent = "Alvo: Agarrar (1m · sem dano) — clique no alvo · ×";
+        });
+        actionMenuEl.appendChild(grabBtn);
+      }
+
+      const reeqNpcBars = token.kind === "npc" ? getNpcBars(token) : null;
+      const reeqDcMax = token.kind === "npc"
+        ? (reeqNpcBars ? reeqNpcBars.dcMax : 0)
+        : myDc.max;
+      const reeqDcCur = token.kind === "npc"
+        ? (reeqNpcBars ? reeqNpcBars.dcCur : 0)
+        : myDc.cur;
+      const reeqFull = reeqDcMax > 0 && reeqDcCur >= reeqDcMax;
+      const grabberDes = (gState && gState.role === "defender" && gOppTok)
+        ? getGrappleStatsPure(gOppTok.sheetId && typeof getShOut === "function" ? getShOut(gOppTok.sheetId) : null).des
+        : 0;
+      const reeqGain = (gState && gState.role === "defender")
+        ? computeGrappleReequilibratePure(reeqDcMax, grabberDes)
+        : Math.ceil(reeqDcMax / 2);
+      const reeqBtn = document.createElement("button");
+      reeqBtn.type = "button";
+      reeqBtn.className = "action-menu-btn is-move is-roll";
+      const rn = document.createElement("span");
+      rn.className = "action-menu-roll-name";
+      rn.textContent = "⚖ Reequilibrar";
+      const rm = document.createElement("span");
+      rm.className = "action-menu-roll-meta";
+      rm.textContent = reeqDcMax > 0 ? `+${reeqGain} DC · 1PA` : "1PA";
+      reeqBtn.append(rn, rm);
+      reeqBtn.title = reeqFull
+        ? "DC já está no máximo."
+        : "Gasta 1 PA sem se mover para recuperar metade do DC máximo (reduzido se estiver agarrado).";
+      reeqBtn.disabled = pa < 1 || reeqFull;
+      reeqBtn.addEventListener("click", (e2) => {
+        e2.stopPropagation();
+        closeActionMenu();
+        spendPlayerActionPoint(map, 1);
+        const { onCombatLog, recoverMyDcOnMove } = getContext();
+        const tokRef = tokens[token.id];
+        if (tokRef && tokRef.kind === "npc") {
+          const nb = getNpcBars(tokRef);
+          if (nb.dcMax > 0) {
+            const nextDc = Math.min(nb.dcMax, nb.dcCur + reeqGain);
+            const gained = nextDc - nb.dcCur;
+            const nextBars = { ...(tokRef.bars || {}), dcCur: nextDc, dcMax: nb.dcMax };
+            tokRef.bars = nextBars;
+            saveTokenPatch(token.id, { bars: nextBars });
+            triggerTokenPopup(token.id, `+${gained} DC`, "#e6b94c", 1800);
+            if (typeof onCombatLog === "function") {
+              onCombatLog(`⚖ ${tokRef.name || "Token"} usou Reequilibrar (-1 PA) e recuperou +${gained} DC (${nextDc}/${nb.dcMax})${gState?.role === "defender" ? " [Agarrado]" : ""}!`);
+            }
+          }
+        } else if (!isGm && typeof recoverMyDcOnMove === "function") {
+          recoverMyDcOnMove();
+          triggerTokenPopup(token.id, "+DC", "#e6b94c", 1800);
+          if (typeof onCombatLog === "function") {
+            onCombatLog(`⚖ ${token.name || "Token"} usou Reequilibrar (-1 PA) e recuperou DC!`);
+          }
+        }
+        scheduleRender();
+      });
+      actionMenuEl.appendChild(reeqBtn);
+    });
+
+    actionMenuEl.append(moveBtn, tacticalBtn, rollBtn, outrosBtn, endBtn);
     actionMenuEl.hidden = false;
 
     const rect = actionMenuEl.getBoundingClientRect();
@@ -8191,9 +8634,38 @@ export function createBoardController(getContext) {
             const cDcMax = cNpcBars && cNpcBars.dcMax > 0 ? cNpcBars.dcMax : (cShDcMax > 0 ? cShDcMax : myDc.max);
             const cDcCur = cNpcBars && cNpcBars.dcMax > 0 ? cNpcBars.dcCur : (cShDcMax > 0 ? cShDcMax : myDc.cur);
             const canBoost = cDcMax > 0 ? cDcCur >= 2 : (!gmNow && myDc.cur >= 2);
+            // Regra de Precisão para ataques à distância: -1 no Acerto a cada múltiplo de Precisão
+            const { getSheetById: getShPre } = getContext();
+            const atkShPre = frozenCasterTok.sheetId && typeof getShPre === "function" ? getShPre(frozenCasterTok.sheetId) : null;
+            let preVal = Math.max(0, Number(r.pre) || 0);
+            if (preVal <= 0 && atkShPre?.equipment?.items) {
+              const eqList = Array.isArray(atkShPre.equipment.items) ? atkShPre.equipment.items : Object.values(atkShPre.equipment.items);
+              const eqMatch = r.weaponId
+                ? eqList.find((it) => it && String(it.id) === String(r.weaponId))
+                : eqList.find((it) => it && it.cat === "weapon" && it.name && String(r.title || "").toLowerCase().includes(String(it.name).toLowerCase()));
+              if (eqMatch && Number(eqMatch.pre) > 0) preVal = Number(eqMatch.pre);
+            }
+            const firstTarget = frozenHitTargets[0];
+            const distTiles = firstTarget
+              ? cellDistance(origin, { q: Number(firstTarget.q) || 0, r: Number(firstTarget.r) || 0 }, frozenMap)
+              : 0;
+            const distMeters = distTiles * (Number(frozenMap.distPerHex) || 1);
+            const prePenalty = calcRangedPrecisionPenalty(distMeters, preVal);
+            // Penalidade de Agarrado: -Força do atacante nos Testes de Acerto
+            const atkGrapple = frozenCasterTok.grapple;
+            const atkGrabberTok = (atkGrapple && atkGrapple.role === "defender" && atkGrapple.partnerId)
+              ? tokens[atkGrapple.partnerId]
+              : null;
+            const grappleHitPen = atkGrabberTok
+              ? Math.max(0, getGrappleStatsPure(atkGrabberTok.sheetId && typeof getShPre === "function" ? getShPre(atkGrabberTok.sheetId) : null).forVal)
+              : 0;
+            const totalHitPen = prePenalty + grappleHitPen;
+            const preLabel = prePenalty > 0 ? ` · Pre ${preVal} (${distMeters}m → -${prePenalty})` : (preVal > 0 ? ` · Pre ${preVal} (${distMeters}m)` : "");
+            const grapLabel = grappleHitPen > 0 ? ` · Agarrado (-${grappleHitPen})` : "";
+            const baseFormulaDisplay = totalHitPen > 0 ? `${r.formula}-${totalHitPen}` : String(r.formula || "");
             openRollConfirmModal({
               title: r.title || "Confirmar ataque",
-              summary: `Fórmula: ${r.formula}`,
+              summary: `Fórmula: ${baseFormulaDisplay}${preLabel}${grapLabel}`,
               targetsText: `Alvo(s): ${names}`,
               costsText: costParts ? `Custos: ${costParts}` : "",
               canBoost,
@@ -8201,8 +8673,9 @@ export function createBoardController(getContext) {
               dcMax: cDcMax,
               onConfirm: (wantBoost) => {
                 let formulaFinal = String(r.formula || "");
+                if (totalHitPen > 0) formulaFinal = `${formulaFinal}-${totalHitPen}`;
                 let dcCost = Math.max(0, Number(r.costDc) || 0);
-                let boostedLabel = "";
+                let boostedLabel = `${prePenalty > 0 ? ` [Pre -${prePenalty}]` : ""}${grappleHitPen > 0 ? ` [Agarrado -${grappleHitPen}]` : ""}`;
 
                 const casterHasDcPool = Boolean(cNpcBars && cNpcBars.dcMax > 0) || (!gmNow && myDc.max > 0);
                 if (canBoost && wantBoost) {
@@ -8494,7 +8967,7 @@ export function createBoardController(getContext) {
                 return;
               }
 
-              const trapHit = findFirstTrapOnPath(walkPath, map, movingId);
+              const trapHit = (Number(movingTok?.elevation) || 0) > 0 ? null : findFirstTrapOnPath(walkPath, map, movingId);
               const climbHit = findFirstClimbOnPath(walkPath, map);
               if (climbHit && (!trapHit || climbHit.index < trapHit.index)) {
                 const { index: cIdx, fromCell } = climbHit;
@@ -8568,6 +9041,79 @@ export function createBoardController(getContext) {
         if (!isGm && combat) return;
       }
 
+      // Se estiver escolhendo tile destino de Mover Alvo / Arremessar (Agarramento)
+      if (event.button === 0 && pendingGrapplePick) {
+        const cell = pickCellAtWorld(world.x, world.y, map);
+        const key = `${cell.q},${cell.r}`;
+        const gp = pendingGrapplePick;
+        if (gp.reachable.has(key) && tokens[gp.defenderId]) {
+          pendingGrapplePick = null;
+          rangeClearBtn.hidden = true;
+          const defRef = tokens[gp.defenderId];
+          const atkRef = tokens[gp.attackerId];
+          const startPos = { q: Number(defRef.q) || 0, r: Number(defRef.r) || 0 };
+          const dist = Math.max(1, cellDistance(startPos, cell, map));
+          const { onCombatLog: onLogGp, getSheetStatsById: getShGp } = getContext();
+          if (gp.kind === "move") {
+            startTokenWalk(gp.defenderId, [startPos, { q: cell.q, r: cell.r }]);
+            applyTokenMoveWithLayer(gp.defenderId, defRef, map, cell.q, cell.r, null);
+            // Move o atacante para o tile adjacente livre mais próximo do destino (mantendo o agarrão)
+            if (atkRef) {
+              const { cells: mapCells } = getMapCells(map);
+              const atkPos = { q: Number(atkRef.q) || 0, r: Number(atkRef.r) || 0 };
+              const adjFree = mapCells
+                .filter((c) => cellDistance(cell, c, map) === 1 && !isCellBlocked(map, c.q, c.r) && !isHexOccupied(map.id, c.q, c.r, gp.attackerId))
+                .sort((a, b) => cellDistance(atkPos, a, map) - cellDistance(atkPos, b, map));
+              if (adjFree.length > 0) {
+                startTokenWalk(gp.attackerId, [atkPos, adjFree[0]]);
+                applyTokenMoveWithLayer(gp.attackerId, atkRef, map, adjFree[0].q, adjFree[0].r, null);
+              }
+            }
+            triggerTokenPopup(gp.defenderId, `ARRASTADO ${dist}m!`, "#c9baff", 2200);
+            if (typeof onLogGp === "function") {
+              onLogGp(`🏃 ${atkRef?.name || "Atacante"} moveu ${defRef.name || "alvo"} por ${dist}m mantendo o agarramento!`);
+            }
+          } else {
+            // Arremessar: solta o vínculo e lança no tile escolhido com dano de impacto
+            const atkOrigin = atkRef ? { q: Number(atkRef.q) || 0, r: Number(atkRef.r) || 0 } : startPos;
+            const throwDistActual = Math.max(1, cellDistance(atkOrigin, cell, map));
+            clearGrapplePair(gp.attackerId, gp.defenderId);
+            startTokenWalk(gp.defenderId, [atkOrigin, { q: cell.q, r: cell.r }]);
+            applyTokenMoveWithLayer(gp.defenderId, defRef, map, cell.q, cell.r, null);
+            const defSt = defRef.sheetId && typeof getShGp === "function" ? getShGp(defRef.sheetId) : null;
+            const rd = defSt ? Math.max(0, Number(defSt.rd) || 0) : 0;
+            const rawImpact = Math.max(1, Math.floor(throwDistActual / 2) + 1);
+            const effDmg = Math.max(0, rawImpact - rd);
+            let died = false;
+            if (effDmg > 0) {
+              const bars = getNpcBars(defRef);
+              if (bars.pvMax > 0) {
+                const nextPv = Math.max(0, bars.pvCur - effDmg);
+                const nextBars = { ...(defRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+                const patch = { bars: nextBars };
+                defRef.bars = nextBars;
+                if (nextPv <= 0) {
+                  died = true;
+                  const curSt = Array.isArray(defRef.statuses) ? [...defRef.statuses] : [];
+                  if (!curSt.includes("down")) { curSt.push("down"); defRef.statuses = curSt; patch.statuses = curSt; }
+                }
+                saveTokenPatch(gp.defenderId, patch);
+              }
+            }
+            triggerTokenShake([gp.defenderId], died ? 620 : 480);
+            triggerTokenPopup(gp.defenderId, died ? `-${effDmg} PV · CAÍDO` : `ARREMESSADO ${dist}m! (-${effDmg} PV)`, died ? "#ff5252" : "#ff9d5c", 2600);
+            if (typeof onLogGp === "function") {
+              onLogGp(`🪃 ${atkRef?.name || "Atacante"} arremessou ${defRef.name || "alvo"} por ${dist}m (Força ${gp.forAtk} vs ${gp.forDef}) · Impacto ${rawImpact} − RD ${rd} = ${effDmg} PV${died ? " · CAÍDO (X)" : ""}!`);
+            }
+          }
+          scheduleRender();
+          return;
+        }
+        pendingGrapplePick = null;
+        rangeClearBtn.hidden = true;
+        scheduleRender();
+      }
+
       // Se jogador (ou GM no turno do NPC) estiver no modo Move (tiles azuis), clicar em um tile azul move o token e gasta 1 PA
       if (event.button === 0 && playerMoveTokenId && combat) {
         const plane = worldToPlane(world.x, world.y, map);
@@ -8617,7 +9163,7 @@ export function createBoardController(getContext) {
             render();
             return;
           }
-          const blueTrapHit = findTrapAtCell(map, cell.q, cell.r, "enter", mvId);
+          const blueTrapHit = (Number(mvTok?.elevation) || 0) > 0 ? null : findTrapAtCell(map, cell.q, cell.r, "enter", mvId);
           if (blueTrapHit) {
             const { trapId, trap } = blueTrapHit;
             applyTokenMoveWithLayer(mvId, mvTok, map, cell.q, cell.r, paAfterBlueMove);
@@ -9232,7 +9778,11 @@ export function createBoardController(getContext) {
       closeContextMenu();
     }
   });
-  rangeClearBtn.addEventListener("click", clearRangePreview);
+  rangeClearBtn.addEventListener("click", () => {
+    pendingGrapplePick = null;
+    clearPlayerMoveMode();
+    clearRangePreview();
+  });
 
   rollNewBtn.addEventListener("click", () => openRollEditModal(null));
   rollsCloseBtn.addEventListener("click", () => {
@@ -10459,8 +11009,8 @@ export function createBoardController(getContext) {
     el.id = "opp-prompt-bar";
     el.hidden = true;
     el.style.cssText = [
-      "position:fixed",
-      "top:76px",
+      "position:absolute",
+      "bottom:18px",
       "left:50%",
       "transform:translateX(-50%)",
       "z-index:2600",
@@ -10468,12 +11018,12 @@ export function createBoardController(getContext) {
       "flex-direction:column",
       "gap:6px",
       "min-width:260px",
-      "max-width:92vw",
+      "max-width:92%",
       "padding:10px 14px",
       "background:linear-gradient(180deg,#2a1f16 0%,#1a130e 100%)",
       "border:1px solid #e6a944",
       "border-radius:8px",
-      "box-shadow:0 8px 28px rgba(0,0,0,0.6)",
+      "box-shadow:0 8px 28px rgba(0,0,0,0.68)",
       "color:#f7ece0",
       "font-size:12px"
     ].join(";");
@@ -10703,7 +11253,9 @@ export function createBoardController(getContext) {
         if (m) estDb = parseInt(m[0], 10) || 0;
       }
     }
-    if (estDb <= 0 && allowDn) {
+    if (rollDef?.isPushManeuver || rollDef?.isGrappleAttempt) {
+      estDb = 0;
+    } else if (estDb <= 0 && allowDn) {
       estDb = atkStats ? Math.max(0, Number(atkStats.dn) || 0) : 6;
     }
     const estRd = defStats ? Math.max(0, Number(defStats.rd) || 0) : 0;
@@ -10717,7 +11269,11 @@ export function createBoardController(getContext) {
     const hasDc = targetTok.kind === "prop" ? false : dcCur > 0;
 
     defenseTitleEl.textContent = `Defesa · ${targetTok.name}`;
-    defenseSummaryEl.textContent = `${attackerTok.name} usou ${rollDef?.title || "Acerto"} — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}`;
+    defenseSummaryEl.textContent = rollDef?.isGrappleAttempt
+      ? `${attackerTok.name} tentou Agarrar — Acerto: ${acTotal} (sem dano · se acertar, Teste Resistido Desarmado + Força ± Tamanho)`
+      : rollDef?.isPushManeuver
+        ? `${attackerTok.name} tentou Empurrar — Acerto: ${acTotal} (sem dano · empurra pela diferença de Força, mín. 1m)`
+        : `${attackerTok.name} usou ${rollDef?.title || "Acerto"} — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}`;
     if (defDbInput) defDbInput.value = String(estDb);
     if (defRdInput) defRdInput.value = String(estRd);
     if (defEqInput) defEqInput.value = String(estEq);
@@ -10771,17 +11327,291 @@ export function createBoardController(getContext) {
     }
   }
 
+  let grappleContestModalEl = null;
+
+  function clearGrapplePair(idA, idB) {
+    if (idA && tokens[idA]) {
+      delete tokens[idA].grapple;
+      saveTokenPatch(idA, { grapple: null });
+    }
+    if (idB && tokens[idB]) {
+      delete tokens[idB].grapple;
+      saveTokenPatch(idB, { grapple: null });
+    }
+    scheduleRender();
+  }
+
+  function setGrapplePair(attackerId, defenderId, part = "body") {
+    if (!attackerId || !defenderId) return;
+    const safePart = GRAPPLE_BODY_PARTS.some((p) => p.key === part) ? part : "body";
+    if (tokens[attackerId]) {
+      tokens[attackerId].grapple = { role: "attacker", partnerId: defenderId, part: safePart };
+      saveTokenPatch(attackerId, { grapple: { role: "attacker", partnerId: defenderId, part: safePart } });
+    }
+    if (tokens[defenderId]) {
+      tokens[defenderId].grapple = { role: "defender", partnerId: attackerId, part: safePart };
+      saveTokenPatch(defenderId, { grapple: { role: "defender", partnerId: attackerId, part: safePart } });
+    }
+    scheduleRender();
+  }
+
+  function openGrappleContestModal(attackerTok, defenderTok, mode = "initiate") {
+    const atkLive = tokens[attackerTok.id] ? { id: attackerTok.id, ...tokens[attackerTok.id] } : attackerTok;
+    const defLive = tokens[defenderTok.id] ? { id: defenderTok.id, ...tokens[defenderTok.id] } : defenderTok;
+    const { getSheetById: getShG, onExecuteTokenRoll, onCombatLog } = getContext();
+    const atkSh = atkLive.sheetId && typeof getShG === "function" ? getShG(atkLive.sheetId) : null;
+    const defSh = defLive.sheetId && typeof getShG === "function" ? getShG(defLive.sheetId) : null;
+    let chosenPart = "body";
+
+    if (!grappleContestModalEl) {
+      const bd = document.createElement("div");
+      bd.id = "grapple-modal";
+      bd.hidden = true;
+      bd.style.cssText = "position:fixed;inset:0;z-index:3015;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.45);";
+      document.body.appendChild(bd);
+      grappleContestModalEl = bd;
+    }
+
+    const renderCard = () => {
+      const isPart = mode === "initiate" && chosenPart !== "body";
+      const aStat = computeGrappleContestBonusPure(atkSh, defSh, { isAttackerWithPart: isPart });
+      const dStat = computeGrappleContestBonusPure(defSh, atkSh, { isDefenderWithPart: isPart });
+
+      grappleContestModalEl.textContent = "";
+      const card = document.createElement("div");
+      card.style.cssText = "width:min(440px,94vw);display:flex;flex-direction:column;gap:11px;padding:16px 18px;background:linear-gradient(180deg,rgba(30,23,18,0.98) 0%,rgba(17,13,10,0.99) 100%);border:1px solid rgba(199,156,247,0.65);border-radius:12px;box-shadow:0 20px 54px rgba(0,0,0,0.8);color:#f4ebe1;font-size:12.5px;";
+
+      const head = document.createElement("div");
+      head.style.cssText = "display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.08);padding-bottom:8px;";
+      const ttl = document.createElement("h3");
+      ttl.style.cssText = "margin:0;font-size:15px;font-weight:800;letter-spacing:0.03em;text-transform:uppercase;color:#e6d6ff;";
+      ttl.textContent = mode === "break"
+        ? "💪 Quebrar Agarramento"
+        : mode === "move"
+          ? "🏃 Mover Alvo Agarrado"
+          : mode === "switch"
+            ? "🔄 Trocar Membro / Parte"
+            : "🤼 Teste Resistido · Agarrar";
+      head.appendChild(ttl);
+      card.appendChild(head);
+
+      if (mode === "initiate" || mode === "switch") {
+        const partWrap = document.createElement("div");
+        partWrap.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+        const pLbl = document.createElement("span");
+        pLbl.style.cssText = "font-size:9.5px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#b8a5d9;";
+        pLbl.textContent = "Parte do Corpo (específica reduz Tamanho do alvo)";
+        const pRow = document.createElement("div");
+        pRow.style.cssText = "display:grid;grid-template-columns:repeat(4,1fr);gap:5px;";
+        for (const pt of GRAPPLE_BODY_PARTS) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = pt.label;
+          const active = chosenPart === pt.key;
+          b.style.cssText = `padding:5px 4px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid ${active ? "#d9b8ff" : "rgba(255,255,255,0.16)"};background:${active ? "rgba(154,114,224,0.38)" : "rgba(255,255,255,0.05)"};color:#fff;`;
+          b.addEventListener("click", () => {
+            chosenPart = pt.key;
+            renderCard();
+          });
+          pRow.appendChild(b);
+        }
+        partWrap.append(pLbl, pRow);
+        card.appendChild(partWrap);
+      }
+
+      const vsBox = document.createElement("div");
+      vsBox.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;";
+      const mkSide = (tok, st, roleLbl) => {
+        const box = document.createElement("div");
+        box.style.cssText = "padding:8px 10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);border-radius:7px;";
+        box.innerHTML = `<div style="font-size:9.5px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#b8a5d9">${roleLbl}</div>
+          <div style="font-weight:800;font-size:13px;color:#fff;margin:2px 0">${tok.name || "Token"}</div>
+          <div style="font-family:ui-monospace,monospace;font-size:14px;font-weight:800;color:#f7be45">${st.formula}</div>
+          <div style="font-size:10px;color:#cbbcae">Des ${st.des} · For ${st.forVal}${st.sizeBonus > 0 ? ` · Tam +${st.sizeBonus}` : ""}</div>`;
+        return box;
+      };
+      vsBox.append(mkSide(atkLive, aStat, "Atacante"), mkSide(defLive, dStat, "Defensor"));
+
+      const statusLine = document.createElement("div");
+      statusLine.style.cssText = "font-size:12px;color:#d6c8b8;text-align:center;min-height:18px;";
+      statusLine.textContent = mode === "move"
+        ? "Cada ponto de margem de sucesso permite mover 1m mantendo o agarramento."
+        : "Clique para rolar o Teste Resistido no chat!";
+
+      const rollBtn = document.createElement("button");
+      rollBtn.type = "button";
+      rollBtn.className = "btn btn-primary";
+      rollBtn.style.cssText = "width:100%;padding:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;border-radius:8px;";
+      rollBtn.textContent = "Rolar Teste Resistido";
+      rollBtn.addEventListener("click", async () => {
+        rollBtn.disabled = true;
+        // Fecha o modal imediatamente para assistir a rolagem no chat sem blur!
+        grappleContestModalEl.hidden = true;
+        const doRoll = async (tok, title, formula) => {
+          if (typeof onExecuteTokenRoll !== "function") return 0;
+          try {
+            const res = await onExecuteTokenRoll({ tokenName: tok.name, title, formula });
+            return typeof res === "number" ? res : (Number(res?.total) || 0);
+          } catch {
+            return 0;
+          }
+        };
+        const aTotal = await doRoll(atkLive, `Agarrar · Atacante (${atkLive.name})`, aStat.formula);
+        const dTotal = await doRoll(defLive, `Agarrar · Defensor (${defLive.name})`, dStat.formula);
+        window.setTimeout(() => {
+          grappleContestModalEl.hidden = true;
+          const atkWins = aTotal > dTotal;
+          if (mode === "move") {
+            if (atkWins) {
+              const margin = Math.max(1, aTotal - dTotal);
+              const curMap = getActiveMap();
+              if (curMap) {
+                const { cells: mapCells } = getMapCells(curMap);
+                const defPos = { q: Number(defLive.q) || 0, r: Number(defLive.r) || 0 };
+                const reachable = new Set();
+                for (const c of mapCells) {
+                  const d = cellDistance(defPos, c, curMap);
+                  if (d < 1 || d > margin) continue;
+                  if (isCellBlocked(curMap, c.q, c.r) || isHexOccupied(curMap.id, c.q, c.r, defLive.id)) continue;
+                  reachable.add(`${c.q},${c.r}`);
+                }
+                if (reachable.size > 0) {
+                  pendingGrapplePick = {
+                    kind: "move",
+                    attackerId: atkLive.id,
+                    defenderId: defLive.id,
+                    maxDist: margin,
+                    reachable
+                  };
+                  rangeClearBtn.hidden = false;
+                  rangeClearBtn.textContent = `Mover ${defLive.name || "alvo"} (até ${margin}m) — clique no tile destino · Cancelar`;
+                  scheduleRender();
+                }
+                if (typeof onCombatLog === "function") {
+                  onCombatLog(`🏃 ✅ ${atkLive.name} (${aTotal}) venceu ${defLive.name} (${dTotal}) · Margem ${margin} → escolha até ${margin}m para mover o alvo!`);
+                }
+              }
+            } else {
+              triggerTokenPopup(defLive.id, "RESISTIU!", "#7ce89d", 2000);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`🏃 ❌ ${atkLive.name} (${aTotal}) não conseguiu mover ${defLive.name} (${dTotal}).`);
+              }
+            }
+          } else if (mode === "switch") {
+            const defRef = tokens[defLive.id];
+            if (defRef && defRef.kind === "npc") {
+              const db = getNpcBars(defRef);
+              if (db.dcMax > 0 && db.dcCur > 0) {
+                const nextBars = { ...(defRef.bars || {}), dcCur: Math.max(0, db.dcCur - 1), dcMax: db.dcMax };
+                defRef.bars = nextBars;
+                saveTokenPatch(defLive.id, { bars: nextBars });
+              }
+            }
+            if (atkWins) {
+              const partLabel = (GRAPPLE_BODY_PARTS.find((p) => p.key === chosenPart) || { label: "Corpo" }).label;
+              setGrapplePair(atkLive.id, defLive.id, chosenPart);
+              triggerTokenPopup(defLive.id, `TROCOU: ${partLabel}!`, "#c9baff", 2200);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`🔄 ✅ ${atkLive.name} (${aTotal}) venceu ${defLive.name} (${dTotal}) e trocou o agarramento para ${partLabel}!`);
+              }
+            } else {
+              triggerTokenPopup(defLive.id, "RESISTIU!", "#7ce89d", 2000);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`🔄 ❌ ${atkLive.name} (${aTotal}) falhou ao trocar membro contra ${defLive.name} (${dTotal}) — manteve o agarramento atual.`);
+              }
+            }
+          } else if (mode === "break") {
+            if (!atkWins) {
+              clearGrapplePair(atkLive.id, defLive.id);
+              triggerTokenPopup(defLive.id, "ESCAPOU!", "#7ce89d", 2400);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`💪 ✅ ${defLive.name} (${dTotal}) venceu ${atkLive.name} (${aTotal}) e QUEBROU o agarramento!`);
+              }
+            } else {
+              triggerTokenPopup(defLive.id, "PRESO!", "#c9baff", 2000);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`🤼 ❌ ${defLive.name} (${dTotal}) falhou contra ${atkLive.name} (${aTotal}) — continua agarrado!`);
+              }
+            }
+          } else {
+            if (atkWins) {
+              const partLabel = (GRAPPLE_BODY_PARTS.find((p) => p.key === chosenPart) || { label: "Corpo" }).label;
+              setGrapplePair(atkLive.id, defLive.id, chosenPart);
+              triggerTokenPopup(defLive.id, chosenPart === "body" ? "AGARRADO!" : `AGARRADO (${partLabel})!`, "#c9baff", 2600);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`🤼 ✅ ${atkLive.name} (${aTotal}) venceu ${defLive.name} (${dTotal}) e AGARROU (${partLabel})!`);
+              }
+            } else {
+              triggerTokenPopup(defLive.id, "ESCAPOU!", "#7ce89d", 2400);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`🤼 ❌ ${defLive.name} (${dTotal}) resistiu a ${atkLive.name} (${aTotal}) e escapou!`);
+              }
+            }
+          }
+        }, 1100);
+      });
+
+      card.append(vsBox, statusLine, rollBtn);
+      grappleContestModalEl.appendChild(card);
+    };
+
+    renderCard();
+    grappleContestModalEl.hidden = false;
+  }
+
+  function applyPushManeuverEffect(attackerTok, targetTok) {
+    const map = getActiveMap();
+    if (!map || !attackerTok || !targetTok) return;
+    const tokRef = tokens[targetTok.id];
+    if (!tokRef) return;
+    const { getSheetById: getShPush, onCombatLog } = getContext();
+    const readFor = (tk) => {
+      const sh = tk?.sheetId && typeof getShPush === "function" ? getShPush(tk.sheetId) : null;
+      const fr = sh?.attrs?.for;
+      return fr ? (Number(fr.base) || 0) + (Number(fr.mod) || 0) : 0;
+    };
+    const forAtk = readFor(attackerTok);
+    const forDef = readFor(tokRef);
+    const pushDist = Math.max(1, Math.round(forAtk - forDef));
+    const { dq, dr } = computePushDirectionPure(attackerTok, tokRef);
+    const { cellSet } = getMapCells(map);
+    const startQ = Number(tokRef.q) || 0;
+    const startR = Number(tokRef.r) || 0;
+    const slidePath = [{ q: startQ, r: startR }];
+    let cq = startQ;
+    let cr = startR;
+    for (let i = 0; i < pushDist; i++) {
+      const nq = cq + dq;
+      const nr = cr + dr;
+      if (!cellSet.has(`${nq},${nr}`) || isCellBlocked(map, nq, nr) || isHexOccupied(map.id, nq, nr, targetTok.id)) break;
+      cq = nq;
+      cr = nr;
+      slidePath.push({ q: cq, r: cr });
+    }
+    if (slidePath.length >= 2) {
+      startTokenWalk(targetTok.id, slidePath);
+      applyTokenMoveWithLayer(targetTok.id, tokRef, map, cq, cr, null);
+    }
+    const moved = slidePath.length - 1;
+    triggerTokenPopup(targetTok.id, moved > 0 ? `EMPURRADO ${moved}m!` : "EMPURRADO!", "#7ae8ca", 2400);
+    if (typeof onCombatLog === "function") {
+      onCombatLog(`💨 ${tokRef.name || "Alvo"} foi empurrado ${moved}m (Força ${forAtk} vs ${forDef} · mín. 1m${moved < pushDist ? ", bloqueado" : ""})!`);
+    }
+  }
+
   function acceptDirectHit(isBareDefense = false) {
     if (!activeDefenseCtx) {
       vfx.releaseAll();
       scheduleRender();
       return;
     }
-    const { attackerTok, targetTok, acTotal } = activeDefenseCtx;
+    const { attackerTok, targetTok, acTotal, rollDef } = activeDefenseCtx;
+    const isPush = Boolean(rollDef?.isPushManeuver);
+    const isGrab = Boolean(rollDef?.isGrappleAttempt);
     const { onCombatLog } = getContext();
-    const db = Math.max(0, Math.round(Number(defDbInput?.value) || 0));
-    const rd = Math.max(0, Math.round(Number(defRdInput?.value) || 0));
-    const dbAdj = Math.max(0, db - rd);
+    const db = (isPush || isGrab) ? 0 : Math.max(0, Math.round(Number(defDbInput?.value) || 0));
+    const rd = (isPush || isGrab) ? 0 : Math.max(0, Math.round(Number(defRdInput?.value) || 0));
+    const dbAdj = (isPush || isGrab) ? 0 : Math.max(0, db - rd);
     if (defensePromptBar) defensePromptBar.hidden = true;
     defenseModal.hidden = true;
     activeDefenseCtx = null;
@@ -10812,14 +11642,24 @@ export function createBoardController(getContext) {
     if (Object.keys(patch).length > 0) saveTokenPatch(targetTok.id, patch);
 
     if (typeof onCombatLog === "function") {
-      const reasonTag = isBareDefense ? "Defesa Nua · 0 DC" : "sem defesa";
-      onCombatLog(`${targetTok.name} [${reasonTag}] · Acerto ${acTotal} · Dano Base ${db} − Redução de Dano ${rd} = Dano Efetivo ${dbAdj} PV${died ? " · CAÍDO (X)" : ""}`);
+      if (isGrab) {
+        onCombatLog(`🤼 ${attackerTok.name} acertou Agarrar em ${targetTok.name} — iniciando Teste Resistido!`);
+      } else if (isPush) {
+        onCombatLog(`💨 ${attackerTok.name} acertou Empurrar em ${targetTok.name} (sem dano)!`);
+      } else {
+        const reasonTag = isBareDefense ? "Defesa Nua · 0 DC" : "sem defesa";
+        onCombatLog(`${targetTok.name} [${reasonTag}] · Acerto ${acTotal} · Dano Base ${db} − Redução de Dano ${rd} = Dano Efetivo ${dbAdj} PV${died ? " · CAÍDO (X)" : ""}`);
+      }
     }
 
     vfx.releaseAll();
     scheduleRender();
     window.setTimeout(() => {
-      if (dbAdj > 0) {
+      if (isGrab) {
+        openGrappleContestModal(attackerTok, targetTok, "initiate");
+      } else if (isPush) {
+        applyPushManeuverEffect(attackerTok, targetTok);
+      } else if (dbAdj > 0) {
         triggerTokenShake([targetTok.id], died ? 650 : 480);
         triggerTokenPopup(targetTok.id, died ? `-${dbAdj} PV · CAÍDO` : `-${dbAdj} PV`, died ? "#ff5252" : "#ff8585", died ? 3600 : 3000);
       }
@@ -10861,16 +11701,27 @@ export function createBoardController(getContext) {
   if (defenseRollBtn) {
     defenseRollBtn.addEventListener("click", () => {
       if (!activeDefenseCtx) return;
-      const { attackerTok, targetTok, acTotal } = activeDefenseCtx;
+      const { attackerTok, targetTok, acTotal, rollDef } = activeDefenseCtx;
+      const isPush = Boolean(rollDef?.isPushManeuver);
+      const isGrab = Boolean(rollDef?.isGrappleAttempt);
       const { rollExpr, onCombatLog, onExecuteTokenRoll } = getContext();
       const actDef = DEFENSIVE_ACTIONS.find((a) => a.key === selectedDefAction) || DEFENSIVE_ACTIONS[0];
       const baseFormula = String(defFormulaInput?.value || "1d10").trim() || "1d10";
       const boostDc = Boolean(defenseBoostWrap && !defenseBoostWrap.hidden && defenseBoostCheck?.checked);
-      const pen = actDef.pen || 0;
+      // Penalidade de Agarrado: -Força do atacante na Defesa Ativa
+      const defTokLive = tokens[targetTok.id];
+      const defGrabberTok = (defTokLive?.grapple?.role === "defender" && defTokLive.grapple.partnerId)
+        ? tokens[defTokLive.grapple.partnerId]
+        : null;
+      const { getSheetById: getShDefPen } = getContext();
+      const grappleDefPen = defGrabberTok
+        ? Math.max(0, getGrappleStatsPure(defGrabberTok.sheetId && typeof getShDefPen === "function" ? getShDefPen(defGrabberTok.sheetId) : null).forVal)
+        : 0;
+      const pen = (actDef.pen || 0) - grappleDefPen;
       const exprWithBoost = boostDc ? `${baseFormula}+1d10` : baseFormula;
       const exprFinal = pen !== 0 ? `${exprWithBoost}${pen}` : exprWithBoost;
-      const db = Math.max(0, Math.round(Number(defDbInput?.value) || 0));
-      const rd = Math.max(0, Math.round(Number(defRdInput?.value) || 0));
+      const db = (isPush || isGrab) ? 0 : Math.max(0, Math.round(Number(defDbInput?.value) || 0));
+      const rd = (isPush || isGrab) ? 0 : Math.max(0, Math.round(Number(defRdInput?.value) || 0));
       const eq = Math.max(0, Math.round(Number(defEqInput?.value) || 0));
 
       // Fecha a janela imediatamente para o usuário assistir a rolagem de Defesa no chat
@@ -10948,7 +11799,11 @@ export function createBoardController(getContext) {
 
           // Aguarda o impacto (260ms) para tremer o token e mostrar o popup
           window.setTimeout(() => {
-            if (dmg.de > 0) {
+            if (isGrab && !success) {
+              openGrappleContestModal(attackerTok, targetTok, "initiate");
+            } else if (isPush && !success) {
+              applyPushManeuverEffect(attackerTok, targetTok);
+            } else if (dmg.de > 0) {
               triggerTokenShake([targetTok.id], died ? 650 : 480);
               triggerTokenPopup(targetTok.id, died ? `-${dmg.de} PV · CAÍDO` : `-${dmg.de} PV`, died ? "#ff5252" : "#ff8585", died ? 3600 : 3000);
             } else {
@@ -10967,6 +11822,9 @@ export function createBoardController(getContext) {
               window.setTimeout(() => resumePendingTrapMove(died), 550);
             }
             if (died) {
+              if (tokens[targetTok.id]?.grapple?.partnerId) {
+                clearGrapplePair(targetTok.id, tokens[targetTok.id].grapple.partnerId);
+              }
               const curM = getActiveMap();
               if (curM && removeOnHitTrapsAtCell(curM, targetTok.q, targetTok.r)) {
                 if (typeof onCombatLog === "function") onCombatLog(`💥 ${targetTok.name || "Estátua"} foi quebrada — a trap foi desativada!`);

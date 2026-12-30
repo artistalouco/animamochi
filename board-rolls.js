@@ -4,9 +4,56 @@ import {
   HEX_SIZE,
   SQUARE_SIZE,
   cellToPlane,
+  planeToCell,
   cellDistance,
   getAoeCells
 } from "./board-grid.js?v=20261229o";
+import { raySegmentHitDist } from "./board-fog.js?v=20261229o";
+
+export function hasLineOfSightCellsPure(origin, target, map, isBlockedFn) {
+  if (!origin || !target || !map) return true;
+  if (origin.q === target.q && origin.r === target.r) return true;
+  const oP = cellToPlane(origin.q, origin.r, map);
+  const tP = cellToPlane(target.q, target.r, map);
+  const dx = tP.x - oP.x;
+  const dy = tP.y - oP.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-4) return true;
+  const ux = dx / dist;
+  const uy = dy / dist;
+
+  // 1) Checa paredes de Linha de Visão (losWalls) entre origem e alvo
+  const walls = map.losWalls && typeof map.losWalls === "object" ? Object.values(map.losWalls) : [];
+  for (const w of walls) {
+    if (!w) continue;
+    const hit = raySegmentHitDist(
+      oP.x, oP.y, ux, uy,
+      Number(w.x1) || 0, Number(w.y1) || 0,
+      Number(w.x2) || 0, Number(w.y2) || 0,
+      dist - 1
+    );
+    if (hit !== null && hit > 1 && hit < dist - 1) return false;
+  }
+
+  // 2) Checa obstáculos intermediários (blockedCells) ou paredão de terreno (>= originH + 2m) ao longo do segmento
+  const originH = Number(map?.terrain?.[`${origin.q},${origin.r}`]?.h) || 0;
+  const targetH = Number(map?.terrain?.[`${target.q},${target.r}`]?.h) || 0;
+  const lineMaxH = Math.max(originH, targetH) + 1.5;
+  const stepPx = (map.gridType === "square" ? SQUARE_SIZE : HEX_SIZE) * 0.4;
+  const steps = Math.max(2, Math.ceil(dist / Math.max(4, stepPx)));
+  const seen = new Set([`${origin.q},${origin.r}`, `${target.q},${target.r}`]);
+  for (let i = 1; i < steps; i++) {
+    const f = i / steps;
+    const c = planeToCell(oP.x + dx * f, oP.y + dy * f, map);
+    const ck = `${c.q},${c.r}`;
+    if (seen.has(ck)) continue;
+    seen.add(ck);
+    if (typeof isBlockedFn === "function" && isBlockedFn(map, c.q, c.r)) return false;
+    const midH = Number(map?.terrain?.[ck]?.h) || 0;
+    if (midH > lineMaxH) return false;
+  }
+  return true;
+}
 
 export function getRangePreviewCellsPure(origin, range, rangeType, hoverCell, cells, map, isBlockedFn) {
   const safeType = ["line", "cone", "self", "wall"].includes(rangeType) ? rangeType : "circle";
@@ -14,7 +61,14 @@ export function getRangePreviewCellsPure(origin, range, rangeType, hoverCell, ce
     return cells.filter((c) => c.q === origin.q && c.r === origin.r);
   }
   if (safeType === "circle") {
-    return cells.filter((c) => !isBlockedFn(map, c.q, c.r) && cellDistance(origin, c, map) <= range);
+    return cells.filter((c) => {
+      if (isBlockedFn(map, c.q, c.r)) return false;
+      const d = cellDistance(origin, c, map);
+      if (d > range) return false;
+      // Ataques à distância (range > 1) são bloqueados por paredes/obstáculos no trajeto
+      if (range > 1 && d > 1 && !hasLineOfSightCellsPure(origin, c, map, isBlockedFn)) return false;
+      return true;
+    });
   }
   const target = hoverCell || { q: origin.q + 1, r: origin.r };
   const oP = cellToPlane(origin.q, origin.r, map);
@@ -49,7 +103,14 @@ export function getRangePreviewCellsPure(origin, range, rangeType, hoverCell, ce
     r: origin.r + Math.round(dy * range)
   };
   const shapeCells = getAoeCells(origin, hoverCell || farTarget, safeType, cells, map);
-  const limited = shapeCells.filter((c) => !isBlockedFn(map, c.q, c.r) && cellDistance(origin, c, map) <= range);
+  const limited = shapeCells.filter((c) => {
+    if (isBlockedFn(map, c.q, c.r)) return false;
+    const d = cellDistance(origin, c, map);
+    if (d > range) return false;
+    // Linha e Cone também são cortados por paredes (losWalls), blockedCells ou paredões de terreno
+    if (range > 1 && d > 1 && !hasLineOfSightCellsPure(origin, c, map, isBlockedFn)) return false;
+    return true;
+  });
   if (!limited.some((c) => c.q === origin.q && c.r === origin.r)) {
     limited.push({ q: origin.q, r: origin.r });
   }

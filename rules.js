@@ -477,6 +477,13 @@ export function skillAllowsNaturalDmg(skillKey) {
   return !NO_NATURAL_DMG_SKILLS.has(String(skillKey || ""));
 }
 
+export function calcRangedPrecisionPenalty(distMeters, precision) {
+  const pre = Math.max(0, Number(precision) || 0);
+  const dist = Math.max(0, Number(distMeters) || 0);
+  if (pre <= 0) return 0;
+  return Math.floor(dist / pre);
+}
+
 export const DEFENSIVE_ACTIONS = [
   { key: "dodge", label: "Desviar", pen: 0, note: "Recua 1m se bem-sucedido" },
   { key: "block", label: "Bloquear", pen: 0, note: "Se DB > EQ: -1 DC (+1/5pts)" },
