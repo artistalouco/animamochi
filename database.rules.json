@@ -97,7 +97,10 @@
         },
         "sheets": {
           ".read": true,
-          ".write": true
+          ".write": true,
+          "$sheetId": {
+            ".validate": "!newData.exists() || newData.hasChildren()"
+          }
         },
         "board": {
           ".read": true,
@@ -128,10 +131,28 @@
                 ".write": true
               },
               "activeRollAoes": {
-                ".write": true
+                ".write": true,
+                "$aoeId": {
+                  ".validate": "!newData.exists() || (newData.hasChildren(['vfx', 'rounds']) && newData.child('vfx').isString() && newData.child('vfx').val().length <= 24 && newData.child('rounds').isNumber() && newData.child('rounds').val() >= 0 && newData.child('rounds').val() <= 20)"
+                }
               },
               "triggers": {
-                ".write": true
+                ".write": true,
+                "$trapId": {
+                  ".validate": "!newData.exists() || (newData.hasChildren(['type', 'cell']) && newData.child('type').isString() && (newData.child('type').val() === 'arrow_trap' || newData.child('type').val() === 'damage' || newData.child('type').val() === 'heal' || newData.child('type').val() === 'on_hit_fire' || newData.child('type').val() === 'teleport' || newData.child('type').val() === 'trapdoor' || newData.child('type').val() === 'push' || newData.child('type').val() === 'slide' || newData.child('type').val() === 'lava' || newData.child('type').val() === 'skill_check') && newData.child('cell').hasChildren(['q', 'r']) && newData.child('cell/q').isNumber() && newData.child('cell/r').isNumber() && (!newData.child('name').exists() || (newData.child('name').isString() && newData.child('name').val().length <= 40)) && (!newData.child('dt').exists() || (newData.child('dt').isNumber() && newData.child('dt').val() >= 1 && newData.child('dt').val() <= 99)) && (!newData.child('value').exists() || (newData.child('value').isNumber() && newData.child('value').val() >= 0 && newData.child('value').val() <= 999)) && (!newData.child('revealed').exists() || newData.child('revealed').isBoolean()))"
+                }
+              },
+              "layerGap": {
+                ".write": true,
+                ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 30"
+              },
+              "floorIndex": {
+                ".write": true,
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 20"
+              },
+              "floorGroupId": {
+                ".write": true,
+                ".validate": "newData.isString() && newData.val().length <= 64"
               },
               "tilesetUrl": {
                 ".write": true,
@@ -172,10 +193,21 @@
               ".write": true,
               ".validate": "!newData.exists() || (newData.hasChildren(['mapId', 'name', 'kind', 'color', 'q', 'r', 'visible']) && newData.child('mapId').isString() && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 32 && (newData.child('kind').val() === 'npc' || newData.child('kind').val() === 'player' || newData.child('kind').val() === 'prop' || newData.child('kind').val() === 'info') && (!newData.child('folder').exists() || (newData.child('folder').isString() && newData.child('folder').val().length <= 40)) && (!newData.child('onMap').exists() || newData.child('onMap').isBoolean()) && (!newData.child('isClone').exists() || newData.child('isClone').isBoolean()) && (!newData.child('note').exists() || (newData.child('note').isString() && newData.child('note').val().length <= 1000)) && newData.child('color').isString() && newData.child('color').val().matches(/^#[0-9a-fA-F]{6}$/) && newData.child('q').isNumber() && newData.child('r').isNumber() && newData.child('visible').isBoolean() && (!newData.child('elevation').exists() || (newData.child('elevation').isNumber() && newData.child('elevation').val() >= -10 && newData.child('elevation').val() <= 20)) && (!newData.child('scale').exists() || (newData.child('scale').isNumber() && newData.child('scale').val() >= 0.5 && newData.child('scale').val() <= 1.5)) && (!newData.child('vision').exists() || (newData.child('vision').isNumber() && newData.child('vision').val() >= 0 && newData.child('vision').val() <= 30)) && (!newData.child('sizeTiles').exists() || (newData.child('sizeTiles').isNumber() && newData.child('sizeTiles').val() >= 1 && newData.child('sizeTiles').val() <= 4)) && (!newData.child('ownerId').exists() || newData.child('ownerId').isString()) && (!newData.child('imageUrl').exists() || (newData.child('imageUrl').isString() && newData.child('imageUrl').val().length <= 500 && (newData.child('imageUrl').val() === '' || newData.child('imageUrl').val().matches(/^https?:\\/\\//)))))",
               "rolls": {
-                ".write": true
+                ".write": true,
+                "$rollId": {
+                  ".validate": "!newData.exists() || (newData.hasChildren(['title', 'formula']) && newData.child('title').isString() && newData.child('title').val().length >= 1 && newData.child('title').val().length <= 40 && newData.child('formula').isString() && newData.child('formula').val().length >= 1 && newData.child('formula').val().length <= 60 && (!newData.child('desc').exists() || (newData.child('desc').isString() && newData.child('desc').val().length <= 160)))"
+                }
               },
               "bars": {
-                ".write": true
+                ".write": true,
+                "pvCur": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" },
+                "pvMax": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" },
+                "pmCur": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" },
+                "pmMax": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" },
+                "peCur": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" },
+                "peMax": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" },
+                "dcCur": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" },
+                "dcMax": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" }
               }
             }
           }

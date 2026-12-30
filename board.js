@@ -80,6 +80,21 @@ import {
   skillAllowsNaturalDmg,
   SKILL_GROUPS
 } from "./rules.js?v=20261230u";
+import {
+  TRAP_NO_DT_TYPES,
+  formatTrapListEntryPure,
+  findTrapAtCellPure,
+  findAnyTrapAtCellPure,
+  findFirstTrapOnPathPure,
+  computePushDirectionPure,
+  computeNextTrapStatePure,
+  removeOnHitTrapsAtCellPure
+} from "./board-traps.js?v=20261232c";
+import {
+  findFirstClimbOnPathPure,
+  suggestClimbDtPure,
+  computeClimbBonusPure
+} from "./board-climb.js?v=20261232c";
 
 export const BOARD_STATUSES = [
   { id: "poison", emoji: "🧪", label: "Veneno" },
@@ -6411,7 +6426,7 @@ export function createBoardController(getContext) {
     populateTrapSkillSelect();
     const tType = trapTypeEl ? trapTypeEl.value : "arrow_trap";
     const isCheck = tType === "skill_check";
-    const noDt = ["heal", "teleport", "push", "slide", "lava"].includes(tType);
+    const noDt = TRAP_NO_DT_TYPES.has(tType);
     if (trapDtWrapEl) trapDtWrapEl.hidden = noDt;
     if (trapValWrapEl) trapValWrapEl.hidden = isCheck;
     if (trapSkillWrapEl) trapSkillWrapEl.hidden = !isCheck;
@@ -6483,30 +6498,11 @@ export function createBoardController(getContext) {
       main.className = "btp-item-main";
       const ttl = document.createElement("span");
       ttl.className = "btp-item-title";
-      const icoMap = {
-        heal: "💚 Cura",
-        on_hit_fire: "🔥 Ao Atingir",
-        arrow_trap: "🏹 Flecha",
-        teleport: "🌀 Portal",
-        trapdoor: "🕳 Alçapão",
-        push: "💨 Vento",
-        slide: "❄ Gelo",
-        lava: "🌋 Lava",
-        skill_check: "🔎 Teste",
-        damage: "⚠ Dano"
-      };
-      const ico = tr.type === "skill_check" ? `🔎 ${tr.name || "Teste"}` : (icoMap[tr.type] || "⚠ Dano");
-      const valTxt = ["teleport", "push", "slide", "skill_check"].includes(tr.type)
-        ? (tr.type === "push" ? ` · ${Number(tr.dist) || 2}t` : "")
-        : ` · ${tr.type === "heal" ? "+" : "-"}${Number(tr.value) || 0} PV`;
-      ttl.textContent = `${ico}${valTxt}`;
+      const { title: tTitle, meta: tMeta } = formatTrapListEntryPure(tr);
+      ttl.textContent = tTitle;
       const meta = document.createElement("span");
       meta.className = "btp-item-meta";
-      const usesTxt = tr.uses === "infinite" ? "∞" : `${Number(tr.usesLeft) || 1}/${Number(tr.uses) || 1}`;
-      const visTxt = tr.revealed ? "Visível" : "Oculto";
-      const dtTxt = ["heal", "teleport", "push", "slide", "lava"].includes(tr.type) ? "Direto" : `DT ${Number(tr.dt) || 15}`;
-      const radTxt = tr.type === "on_hit_fire" ? ` · R${Number(tr.radius) || 2}` : "";
-      meta.textContent = `(${tr.cell.q},${tr.cell.r})${radTxt} · ${dtTxt} · ${usesTxt} · ${visTxt}`;
+      meta.textContent = tMeta;
       main.append(ttl, meta);
       const delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -7142,20 +7138,7 @@ export function createBoardController(getContext) {
                 revealed: true
               };
             } else if (tType === "push") {
-              const rawDq = cell.q - pendingTrapCell.q;
-              const rawDr = cell.r - pendingTrapCell.r;
-              let dq = 0;
-              let dr = 0;
-              if (rawDq === 0 && rawDr === 0) {
-                dq = 1;
-              } else if (Math.abs(rawDq) === Math.abs(rawDr)) {
-                dq = Math.sign(rawDq);
-                dr = Math.sign(rawDr);
-              } else if (Math.abs(rawDq) > Math.abs(rawDr)) {
-                dq = Math.sign(rawDq);
-              } else {
-                dr = Math.sign(rawDr);
-              }
+              const { dq, dr } = computePushDirectionPure(pendingTrapCell, cell);
               const dist = Math.max(1, Math.min(8, Math.round(Number(trapDistEl?.value) || 2)));
               next[tid] = {
                 id: tid,
@@ -7873,20 +7856,7 @@ export function createBoardController(getContext) {
                 revealed: true
               };
             } else if (tType === "push") {
-              const rawDq = cell.q - pendingTrapCell.q;
-              const rawDr = cell.r - pendingTrapCell.r;
-              let dq = 0;
-              let dr = 0;
-              if (rawDq === 0 && rawDr === 0) {
-                dq = 1;
-              } else if (Math.abs(rawDq) === Math.abs(rawDr)) {
-                dq = Math.sign(rawDq);
-                dr = Math.sign(rawDr);
-              } else if (Math.abs(rawDq) > Math.abs(rawDr)) {
-                dq = Math.sign(rawDq);
-              } else {
-                dr = Math.sign(rawDr);
-              }
+              const { dq, dr } = computePushDirectionPure(pendingTrapCell, cell);
               const dist = Math.max(1, Math.min(8, Math.round(Number(trapDistEl?.value) || 2)));
               next[tid] = {
                 id: tid,
@@ -9560,28 +9530,11 @@ export function createBoardController(getContext) {
   }
 
   function findTrapAtCell(map, q, r, triggerOn = "enter", tokenId = null) {
-    if (!map || !map.triggers || typeof map.triggers !== "object") return null;
-    for (const [trapId, tr] of Object.entries(map.triggers)) {
-      if (!tr || !tr.cell) continue;
-      if (triggerOn) {
-        const trOn = tr.triggerOn || (tr.type === "on_hit_fire" ? "on_hit" : "enter");
-        if (trOn !== triggerOn) continue;
-      }
-      if (tr.type === "skill_check" && tokenId && tr.testedBy && tr.testedBy[tokenId]) continue;
-      const matchesCell = (Array.isArray(tr.cells) && tr.cells.length > 0)
-        ? tr.cells.some((c) => Number(c.q) === Number(q) && Number(c.r) === Number(r))
-        : (Number(tr.cell.q) === Number(q) && Number(tr.cell.r) === Number(r));
-      if (matchesCell) {
-        if (tr.uses === "infinite" || Number(tr.usesLeft) > 0) {
-          return { trapId, trap: tr };
-        }
-      }
-    }
-    return null;
+    return findTrapAtCellPure(map, q, r, triggerOn, tokenId);
   }
 
   function findAnyTrapAtCell(map, q, r) {
-    return findTrapAtCell(map, q, r, null);
+    return findAnyTrapAtCellPure(map, q, r);
   }
 
   let onHitFireQueue = [];
@@ -9684,19 +9637,9 @@ export function createBoardController(getContext) {
   }
 
   function removeOnHitTrapsAtCell(map, q, r) {
-    if (!map || !map.triggers || typeof map.triggers !== "object") return false;
-    let changed = false;
-    const next = { ...map.triggers };
-    for (const [tid, tr] of Object.entries(next)) {
-      if (!tr || !tr.cell) continue;
-      const trOn = tr.triggerOn || (tr.type === "on_hit_fire" ? "on_hit" : "enter");
-      if (trOn === "on_hit" && Number(tr.cell.q) === Number(q) && Number(tr.cell.r) === Number(r)) {
-        delete next[tid];
-        changed = true;
-      }
-    }
-    if (changed) saveMapTriggers(map, next);
-    return changed;
+    const res = removeOnHitTrapsAtCellPure(map?.triggers, q, r);
+    if (res.changed) saveMapTriggers(map, res.next);
+    return res.changed;
   }
 
   function maybeTriggerOnHitTrap(hitTok, attackerTok) {
@@ -9769,12 +9712,7 @@ export function createBoardController(getContext) {
   }
 
   function findFirstTrapOnPath(walkPath, map, tokenId = null) {
-    if (!Array.isArray(walkPath) || walkPath.length < 2) return null;
-    for (let i = 1; i < walkPath.length; i++) {
-      const hit = findTrapAtCell(map, walkPath[i].q, walkPath[i].r, "enter", tokenId);
-      if (hit) return { ...hit, index: i };
-    }
-    return null;
+    return findFirstTrapOnPathPure(walkPath, map, tokenId);
   }
 
   function ensureTrapBar() {
@@ -9824,15 +9762,7 @@ export function createBoardController(getContext) {
 
   function consumeOrRevealTrap(map, trapId, trap) {
     if (!map || !trapId || !trap) return;
-    const next = { ...(map.triggers || {}) };
-    if (trap.uses === "infinite") {
-      next[trapId] = { ...trap, revealed: true };
-    } else {
-      const rem = Math.max(0, (Number(trap.usesLeft) || 1) - 1);
-      if (rem <= 0) delete next[trapId];
-      else next[trapId] = { ...trap, usesLeft: rem, revealed: true };
-    }
-    saveMapTriggers(map, next);
+    saveMapTriggers(map, computeNextTrapStatePure(map.triggers, trapId, trap));
   }
 
   function executeTrapTrigger(trapId, trap, targetTok, map) {
@@ -10275,18 +10205,7 @@ export function createBoardController(getContext) {
   let climbModalEl = null;
 
   function findFirstClimbOnPath(walkPath, map) {
-    if (!Array.isArray(walkPath) || walkPath.length < 2 || !map) return null;
-    for (let i = 0; i < walkPath.length - 1; i++) {
-      const a = walkPath[i];
-      const b = walkPath[i + 1];
-      const hA = getCellTerrainHeight(map, a.q, a.r);
-      const hB = getCellTerrainHeight(map, b.q, b.r);
-      const rise = Math.round(hB - hA);
-      if (rise >= 3) {
-        return { index: i, fromCell: a, toCell: b, hA, hB, rise };
-      }
-    }
-    return null;
+    return findFirstClimbOnPathPure(walkPath, map, getCellTerrainHeight);
   }
 
   function openClimbModal(tokenId, climbHit, map) {
@@ -10297,13 +10216,8 @@ export function createBoardController(getContext) {
     }
     const { getSheetById, onExecuteTokenRoll, onCombatLog } = getContext();
     const sh = tok.sheetId && typeof getSheetById === "function" ? getSheetById(tok.sheetId) : null;
-    const atlRow = sh?.skills?.atletismo;
-    const atlVal = atlRow ? Math.max(0, (Number(atlRow.base) || 0) + (Number(atlRow.mod) || 0)) : 0;
-    const forRow = sh?.attrs?.for;
-    const forVal = forRow ? Math.max(0, (Number(forRow.base) || 0) + (Number(forRow.mod) || 0)) : 0;
-    const totalBonus = atlVal + forVal;
-    const formula = totalBonus > 0 ? `2d10+${totalBonus}` : "2d10";
-    const suggestedDt = climbHit.rise <= 3 ? 10 : climbHit.rise <= 5 ? 15 : climbHit.rise <= 7 ? 20 : 25;
+    const { atlVal, forVal, formula } = computeClimbBonusPure(sh);
+    const suggestedDt = suggestClimbDtPure(climbHit.rise);
 
     if (!climbModalEl) {
       const bd = document.createElement("div");
