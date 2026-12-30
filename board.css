@@ -1890,6 +1890,61 @@
   color: #8b8076;
 }
 
+.btp-skill-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 7px;
+  background: rgba(136, 114, 240, 0.08);
+  border: 1px solid rgba(154, 134, 255, 0.28);
+  border-radius: 6px;
+}
+
+.btp-skill-wrap[hidden] {
+  display: none !important;
+}
+
+.btp-checks-title {
+  font-size: 10px;
+  font-weight: 800;
+  color: #c9baff;
+  margin-top: 2px;
+}
+
+.btp-checks-sub {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9e9183;
+}
+
+.btp-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 92px;
+  overflow-y: auto;
+  padding: 4px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+}
+
+.btp-check-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: #e6dbd0;
+  cursor: pointer;
+}
+
+.btp-check-row input {
+  margin: 0;
+  accent-color: #9a86ff;
+}
+
 .board-floor-add {
   padding: 3px 8px;
   color: #f0be96;

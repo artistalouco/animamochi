@@ -60,7 +60,7 @@ import {
   computePathDistanceMetersPure,
   computePaForMetersPure,
   computeReachableCellsPure
-} from "./board-path.js?v=20261229o";
+} from "./board-path.js?v=20261231t";
 import {
   getRangePreviewCellsPure,
   getRollsArray,
@@ -77,7 +77,8 @@ import {
   DEFENSIVE_ACTIONS,
   calcCombatDamage,
   calcBlockDcLoss,
-  skillAllowsNaturalDmg
+  skillAllowsNaturalDmg,
+  SKILL_GROUPS
 } from "./rules.js?v=20261230u";
 
 export const BOARD_STATUSES = [
@@ -117,6 +118,15 @@ export function createBoardController(getContext) {
   const trapDistWrapEl = document.getElementById("trap-dist-wrap");
   const trapDistEl = document.getElementById("trap-dist");
   const trapDtWrapEl = document.getElementById("trap-dt-wrap");
+  const trapValWrapEl = document.getElementById("trap-val-wrap");
+  const trapSkillWrapEl = document.getElementById("trap-skill-wrap");
+  const trapNameEl = document.getElementById("trap-name");
+  const trapShapeEl = document.getElementById("trap-shape");
+  const trapShapeSizeWrapEl = document.getElementById("trap-shape-size-wrap");
+  const trapShapeSizeEl = document.getElementById("trap-shape-size");
+  const trapSkillEl = document.getElementById("trap-skill");
+  const trapRevealTrapsEl = document.getElementById("trap-reveal-traps");
+  const trapRevealTokensEl = document.getElementById("trap-reveal-tokens");
   const trapDtEl = document.getElementById("trap-dt");
   const trapValEl = document.getElementById("trap-val");
   const trapUsesEl = document.getElementById("trap-uses");
@@ -633,6 +643,7 @@ export function createBoardController(getContext) {
   let pathModeTokenId = null;
   let pathWaypoints = [];
   let pathPreview = [];
+  let pathLayerSegments = [];
   let pathHoverCell = null;
   const tokenWalkAnims = new Map();
 
@@ -1344,7 +1355,7 @@ export function createBoardController(getContext) {
   }
 
   function findCellPath(origin, target, cellSet, map) {
-    return findCellPathPure(origin, target, cellSet, map, isCellBlocked);
+    return findCellPathPure(origin, target, cellSet, map, isCellBlocked, getCellTerrainHeight);
   }
 
   function commitBlockedCells(mapId, blockedObj) {
@@ -2070,8 +2081,8 @@ export function createBoardController(getContext) {
         const wPos = planeToWorld(pPos.x, pPos.y, map);
         candidates.push({ q, r, h, wy: wPos.y });
       }
-      // Ordena da frente para trás (maior Y primeiro)
-      candidates.sort((a, b) => b.wy - a.wy || b.h - a.h);
+      // Ordena priorizando os tiles mais altos (visíveis por cima) e da frente para trás (maior Y)
+      candidates.sort((a, b) => b.h - a.h || b.wy - a.wy);
       for (const c of candidates) {
         const yOff = -c.h * ELEV_STEP_PX * elevProj;
         const topPts = getCellCornerPlanePoints(c.q, c.r, map).map((pt) => {
@@ -2241,12 +2252,12 @@ export function createBoardController(getContext) {
       const c11 = wp(makePt(f1, 1));
       const c01 = wp(makePt(f0, 1));
       const centerY = (c00.y + c10.y + c11.y + c01.y) / 4;
-      prisms.push({ c00, c10, c11, c01, topOff, botOff, centerY });
+      prisms.push({ c00, c10, c11, c01, topOff, botOff, centerY, stepTopH });
     }
     prisms.sort((a, b) => a.centerY - b.centerY);
 
     for (const pr of prisms) {
-      const { c00, c10, c11, c01, topOff, botOff } = pr;
+      const { c00, c10, c11, c01, topOff, botOff, stepTopH } = pr;
       if (isIso) {
         const faces = [
           { a: c00, b: c01, fill: pal.sideL },
@@ -2280,6 +2291,13 @@ export function createBoardController(getContext) {
       ctx.closePath();
       ctx.fillStyle = pal.top;
       ctx.fill();
+      if (stepTopH > 0) {
+        ctx.fillStyle = `rgba(255, 248, 232, ${Math.min(0.48, stepTopH * 0.06).toFixed(3)})`;
+        ctx.fill();
+      } else if (stepTopH < 0) {
+        ctx.fillStyle = `rgba(10, 12, 18, ${Math.min(0.42, -stepTopH * 0.06).toFixed(3)})`;
+        ctx.fill();
+      }
       ctx.strokeStyle = pal.stroke;
       ctx.lineWidth = 1;
       ctx.stroke();
@@ -2510,6 +2528,13 @@ export function createBoardController(getContext) {
         ctx.closePath();
         ctx.fillStyle = pal.top;
         ctx.fill();
+        if (e.h > 0) {
+          ctx.fillStyle = `rgba(255, 248, 232, ${Math.min(0.48, e.h * 0.06).toFixed(3)})`;
+          ctx.fill();
+        } else if (e.h < 0) {
+          ctx.fillStyle = `rgba(10, 12, 18, ${Math.min(0.42, -e.h * 0.06).toFixed(3)})`;
+          ctx.fill();
+        }
         ctx.strokeStyle = pal.stroke;
         ctx.lineWidth = 1;
         ctx.stroke();
@@ -3758,6 +3783,34 @@ export function createBoardController(getContext) {
         const isPush = tr.type === "push";
         const isSlide = tr.type === "slide";
         const isLava = tr.type === "lava";
+        const isCheck = tr.type === "skill_check";
+        if (isCheck) {
+          if (!isGmRender) continue;
+          const tCells = Array.isArray(tr.cells) && tr.cells.length > 0 ? tr.cells : [tr.cell];
+          for (const tc of tCells) {
+            const tq = Number(tc.q) || 0;
+            const trr = Number(tc.r) || 0;
+            if (!cellSet.has(`${tq},${trr}`)) continue;
+            drawElevatedTilePoly(tq, trr, "rgba(136, 114, 240, 0.22)", "rgba(174, 156, 255, 0.78)", 1.4);
+          }
+          const cp = cellToPlane(cq, cr, map);
+          const cw = planeToWorld(cp.x, cp.y, map);
+          const isI = isIsoMode(map);
+          const effT = isI ? getEffectiveCamAngles(map).tilt : 1;
+          const eP = isI ? Math.sqrt(Math.max(0, 1 - effT * effT)) / Math.sqrt(0.75) : 0;
+          const cH = isI ? getCellTerrainHeight(map, cq, cr) : 0;
+          const cy = cw.y - cH * ELEV_STEP_PX * eP;
+          ctx.save();
+          ctx.font = "700 12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("🔎", cw.x, cy - 3);
+          ctx.font = "700 8px ui-monospace, monospace";
+          ctx.fillStyle = "#e0d6ff";
+          ctx.fillText(String(tr.name || "Teste").slice(0, 18), cw.x, cy + 9);
+          ctx.restore();
+          continue;
+        }
         const fillCol = isHeal
           ? "rgba(72, 214, 134, 0.30)"
           : isTele
@@ -4249,6 +4302,42 @@ export function createBoardController(getContext) {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    // Guias fixas das layers anteriores (ex.: caminho percorrido em L1 enquanto planeja em L2)
+    if (pathModeTokenId && pathLayerSegments.length > 0) {
+      const curFloorIdx = Number(map.floorIndex) || 0;
+      const curFloors = getFloorsForMap(map);
+      for (const seg of pathLayerSegments) {
+        if (!seg || !Array.isArray(seg.cells) || seg.cells.length < 2) continue;
+        const segMap = maps[seg.mapId] ? { id: seg.mapId, ...maps[seg.mapId] } : null;
+        if (!segMap) continue;
+        const segFloorIdx = Number(segMap.floorIndex) || 0;
+        let layerYOff = 0;
+        if (isIso && segFloorIdx !== curFloorIdx) {
+          const gap = segFloorIdx < curFloorIdx
+            ? getSingleLayerGap(map, curFloors)
+            : getSingleLayerGap(segMap, curFloors);
+          layerYOff = (curFloorIdx - segFloorIdx) * gap * ELEV_STEP_PX * elevProjHi;
+        }
+        ctx.save();
+        ctx.globalAlpha = segFloorIdx === curFloorIdx ? 0.8 : 0.58;
+        ctx.strokeStyle = "#f0be96";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        seg.cells.forEach((step, idx) => {
+          const pPos = cellToPlane(step.q, step.r, segMap);
+          const wPos = planeToWorld(pPos.x, pPos.y, segMap);
+          const th = getCellTerrainHeight(segMap, step.q, step.r);
+          const py = wPos.y + (isIso ? -th * ELEV_STEP_PX * elevProjHi : 0) + layerYOff;
+          if (idx === 0) ctx.moveTo(wPos.x, py);
+          else ctx.lineTo(wPos.x, py);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
     }
 
     // Linha de caminho animada (sempre contorna paredes e sobe junto do terreno) + custo de PA
@@ -4844,6 +4933,7 @@ export function createBoardController(getContext) {
     pathModeTokenId = null;
     pathWaypoints = [];
     pathPreview = [];
+    pathLayerSegments = [];
     pathHoverCell = null;
     scheduleRender();
   }
@@ -4878,11 +4968,14 @@ export function createBoardController(getContext) {
     if (!pathModeTokenId || !tokens[pathModeTokenId] || !map || !hoverCell) return;
     const tok = tokens[pathModeTokenId];
     const { cellSet } = getMapCells(map);
-    const points = [
-      { q: Number(tok.q) || 0, r: Number(tok.r) || 0 },
-      ...pathWaypoints,
-      hoverCell
-    ];
+    const onOtherLayer = pathLayerSegments.length > 0 && pathWaypoints.length > 0;
+    const points = onOtherLayer
+      ? [...pathWaypoints, hoverCell]
+      : [
+          { q: Number(tok.q) || 0, r: Number(tok.r) || 0 },
+          ...pathWaypoints,
+          hoverCell
+        ];
     const full = [];
     for (let i = 0; i < points.length - 1; i++) {
       const seg = findCellPath(points[i], points[i + 1], cellSet, map);
@@ -6168,10 +6261,93 @@ export function createBoardController(getContext) {
     });
   }
 
+  function populateTrapSkillSelect() {
+    if (!trapSkillEl || trapSkillEl.options.length > 0) return;
+    for (const grp of SKILL_GROUPS) {
+      const og = document.createElement("optgroup");
+      og.label = grp.cat;
+      for (const sk of grp.items) {
+        const o = document.createElement("option");
+        o.value = sk.key;
+        o.textContent = sk.name;
+        if (sk.key === "investigacao") o.selected = true;
+        og.appendChild(o);
+      }
+      trapSkillEl.appendChild(og);
+    }
+  }
+
+  function refreshTrapRevealLists() {
+    const map = getActiveMap();
+    if (trapRevealTrapsEl) {
+      const prev = new Set([...trapRevealTrapsEl.querySelectorAll("input:checked")].map((i) => i.value));
+      trapRevealTrapsEl.textContent = "";
+      const trObj = map && map.triggers && typeof map.triggers === "object" ? map.triggers : {};
+      const entries = Object.entries(trObj).filter(([, tr]) => tr && tr.cell && tr.type !== "skill_check");
+      if (entries.length === 0) {
+        const s = document.createElement("span");
+        s.className = "btp-empty";
+        s.textContent = "Nenhuma outra trap no mapa.";
+        trapRevealTrapsEl.appendChild(s);
+      } else {
+        for (const [tid, tr] of entries) {
+          const lbl = document.createElement("label");
+          lbl.className = "btp-check-row";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.value = tid;
+          cb.checked = prev.has(tid);
+          const txt = document.createElement("span");
+          txt.textContent = `${tr.type} (${tr.cell.q},${tr.cell.r})${tr.revealed ? "" : " · oculta"}`;
+          lbl.append(cb, txt);
+          trapRevealTrapsEl.appendChild(lbl);
+        }
+      }
+    }
+    if (trapRevealTokensEl) {
+      const prev = new Set([...trapRevealTokensEl.querySelectorAll("input:checked")].map((i) => i.value));
+      trapRevealTokensEl.textContent = "";
+      const tokEntries = map ? Object.entries(tokens).filter(([, t]) => t && (t.mapId || activeMapId) === map.id) : [];
+      if (tokEntries.length === 0) {
+        const s = document.createElement("span");
+        s.className = "btp-empty";
+        s.textContent = "Nenhum token neste mapa.";
+        trapRevealTokensEl.appendChild(s);
+      } else {
+        for (const [id, t] of tokEntries) {
+          const lbl = document.createElement("label");
+          lbl.className = "btp-check-row";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.value = id;
+          cb.checked = prev.has(id);
+          const txt = document.createElement("span");
+          txt.textContent = `${t.name || "Token"}${t.visible === false ? " · oculto" : ""}`;
+          lbl.append(cb, txt);
+          trapRevealTokensEl.appendChild(lbl);
+        }
+      }
+    }
+  }
+
+  function getSkillLabelByKey(key) {
+    for (const grp of SKILL_GROUPS) {
+      const f = grp.items.find((i) => i.key === key);
+      if (f) return f.name;
+    }
+    return key || "Perícia";
+  }
+
   function syncTrapFormUi() {
+    populateTrapSkillSelect();
     const tType = trapTypeEl ? trapTypeEl.value : "arrow_trap";
+    const isCheck = tType === "skill_check";
     const noDt = ["heal", "teleport", "push", "slide", "lava"].includes(tType);
     if (trapDtWrapEl) trapDtWrapEl.hidden = noDt;
+    if (trapValWrapEl) trapValWrapEl.hidden = isCheck;
+    if (trapSkillWrapEl) trapSkillWrapEl.hidden = !isCheck;
+    if (trapShapeSizeWrapEl) trapShapeSizeWrapEl.hidden = !isCheck || (trapShapeEl?.value !== "circle");
+    if (isCheck) refreshTrapRevealLists();
     if (trapRadiusWrapEl) trapRadiusWrapEl.hidden = tType !== "on_hit_fire";
     if (trapDistWrapEl) trapDistWrapEl.hidden = tType !== "push";
     if (trapCancelPlaceBtn) trapCancelPlaceBtn.hidden = !trapPlaceStep;
@@ -6179,7 +6355,14 @@ export function createBoardController(getContext) {
     if (trapPlaceHintEl) {
       if (trapPlaceStep === "cell") {
         trapPlaceHintEl.hidden = false;
-        if (tType === "on_hit_fire") trapPlaceHintEl.textContent = "Clique no tile da estátua/token que vai disparar Bola de Fogo ao ser atingido.";
+        if (isCheck) {
+          const sh = trapShapeEl?.value || "tile";
+          trapPlaceHintEl.textContent = sh === "line"
+            ? "Passo 1/2: Clique no início da linha de teste."
+            : sh === "circle"
+              ? "Clique no centro do círculo de teste."
+              : "Clique no tile do gatilho de teste.";
+        } else if (tType === "on_hit_fire") trapPlaceHintEl.textContent = "Clique no tile da estátua/token que vai disparar Bola de Fogo ao ser atingido.";
         else if (tType === "teleport") trapPlaceHintEl.textContent = "Passo 1/2: Clique no tile do portal de entrada (A).";
         else if (tType === "push") trapPlaceHintEl.textContent = "Passo 1/2: Clique no tile onde o vento atinge (A).";
         else if (tType === "trapdoor") trapPlaceHintEl.textContent = "Clique no tile do alçapão (em L2+ derruba para a layer abaixo).";
@@ -6188,7 +6371,8 @@ export function createBoardController(getContext) {
         else trapPlaceHintEl.textContent = "Clique no tile gatilho no mapa (onde o token vai pisar).";
       } else if (trapPlaceStep === "origin") {
         trapPlaceHintEl.hidden = false;
-        if (tType === "teleport") trapPlaceHintEl.textContent = "Passo 2/2: Clique no tile de destino (B) — pode trocar de layer L1/L2 antes!";
+        if (isCheck) trapPlaceHintEl.textContent = "Passo 2/2: Clique no fim da linha de teste.";
+        else if (tType === "teleport") trapPlaceHintEl.textContent = "Passo 2/2: Clique no tile de destino (B) — pode trocar de layer L1/L2 antes!";
         else if (tType === "push") trapPlaceHintEl.textContent = "Passo 2/2: Clique em um tile na direção para onde o vento empurra.";
         else trapPlaceHintEl.textContent = "Agora clique no tile da parede (origem de onde a flecha voa).";
       } else {
@@ -6239,10 +6423,11 @@ export function createBoardController(getContext) {
         push: "💨 Vento",
         slide: "❄ Gelo",
         lava: "🌋 Lava",
+        skill_check: "🔎 Teste",
         damage: "⚠ Dano"
       };
-      const ico = icoMap[tr.type] || "⚠ Dano";
-      const valTxt = ["teleport", "push", "slide"].includes(tr.type)
+      const ico = tr.type === "skill_check" ? `🔎 ${tr.name || "Teste"}` : (icoMap[tr.type] || "⚠ Dano");
+      const valTxt = ["teleport", "push", "slide", "skill_check"].includes(tr.type)
         ? (tr.type === "push" ? ` · ${Number(tr.dist) || 2}t` : "")
         : ` · ${tr.type === "heal" ? "+" : "-"}${Number(tr.value) || 0} PV`;
       ttl.textContent = `${ico}${valTxt}`;
@@ -6308,6 +6493,7 @@ export function createBoardController(getContext) {
     });
   }
   if (trapTypeEl) trapTypeEl.addEventListener("change", syncTrapFormUi);
+  if (trapShapeEl) trapShapeEl.addEventListener("change", syncTrapFormUi);
   if (trapPlaceBtn) {
     trapPlaceBtn.addEventListener("click", () => {
       trapPlaceStep = "cell";
@@ -6754,14 +6940,16 @@ export function createBoardController(getContext) {
           const usesRaw = trapUsesEl ? trapUsesEl.value : "1";
           const uses = usesRaw === "infinite" ? "infinite" : Math.max(1, Number(usesRaw) || 1);
           if (trapPlaceStep === "cell") {
-            if (findAnyTrapAtCell(map, cell.q, cell.r)) {
+            const isCheckPlace = tType === "skill_check";
+            const checkShape = isCheckPlace ? (trapShapeEl?.value || "tile") : "tile";
+            if (!isCheckPlace && findAnyTrapAtCell(map, cell.q, cell.r)) {
               if (trapPlaceHintEl) {
                 trapPlaceHintEl.hidden = false;
                 trapPlaceHintEl.textContent = "Já existe uma trap neste tile! Remova-a antes de colocar outra.";
               }
               return;
             }
-            if (tType === "arrow_trap" || tType === "teleport" || tType === "push") {
+            if (tType === "arrow_trap" || tType === "teleport" || tType === "push" || (isCheckPlace && checkShape === "line")) {
               pendingTrapCell = { q: cell.q, r: cell.r, mapId: map.id };
               trapPlaceStep = "origin";
               syncTrapFormUi();
@@ -6770,6 +6958,37 @@ export function createBoardController(getContext) {
             }
             const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
             const next = { ...(map.triggers || {}) };
+            if (isCheckPlace) {
+              const { cells: mapCells } = getMapCells(map);
+              const rad = Math.max(1, Math.min(10, Math.round(Number(trapShapeSizeEl?.value) || 2)));
+              const checkCells = checkShape === "circle"
+                ? mapCells.filter((c) => cellDistance({ q: cell.q, r: cell.r }, c, map) <= rad).map((c) => ({ q: c.q, r: c.r }))
+                : [{ q: cell.q, r: cell.r }];
+              const revealTrapIds = trapRevealTrapsEl ? [...trapRevealTrapsEl.querySelectorAll("input:checked")].map((i) => i.value) : [];
+              const revealTokenIds = trapRevealTokensEl ? [...trapRevealTokensEl.querySelectorAll("input:checked")].map((i) => i.value) : [];
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "skill_check",
+                name: String(trapNameEl?.value || "Teste Secreto").trim().slice(0, 40),
+                skillKey: String(trapSkillEl?.value || "investigacao"),
+                cell: { q: cell.q, r: cell.r },
+                cells: checkCells,
+                revealTrapIds,
+                revealTokenIds,
+                dt,
+                value: 0,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: false
+              };
+              saveMapTriggers(map, next);
+              trapPlaceStep = null;
+              canvas.style.cursor = "default";
+              syncTrapFormUi();
+              return;
+            }
             const isFire = tType === "on_hit_fire";
             const radius = Math.max(1, Math.min(8, Math.round(Number(trapRadiusEl?.value) || 2)));
             const alwaysVis = tType === "lava" || tType === "slide";
@@ -6798,7 +7017,30 @@ export function createBoardController(getContext) {
             const srcMap = maps[srcMapId] ? { id: srcMapId, ...maps[srcMapId] } : map;
             const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
             const next = { ...(srcMap.triggers || {}) };
-            if (tType === "teleport") {
+            if (tType === "skill_check") {
+              const { cellSet: lCellSet } = getMapCells(srcMap);
+              const lineCells = getTerrainShapeCells({ q: pendingTrapCell.q, r: pendingTrapCell.r }, { q: cell.q, r: cell.r }, "line", lCellSet, srcMap)
+                .map((c) => ({ q: c.q, r: c.r }));
+              const revealTrapIds = trapRevealTrapsEl ? [...trapRevealTrapsEl.querySelectorAll("input:checked")].map((i) => i.value) : [];
+              const revealTokenIds = trapRevealTokensEl ? [...trapRevealTokensEl.querySelectorAll("input:checked")].map((i) => i.value) : [];
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "skill_check",
+                name: String(trapNameEl?.value || "Teste Secreto").trim().slice(0, 40),
+                skillKey: String(trapSkillEl?.value || "investigacao"),
+                cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+                cells: lineCells.length > 0 ? lineCells : [{ q: pendingTrapCell.q, r: pendingTrapCell.r }, { q: cell.q, r: cell.r }],
+                revealTrapIds,
+                revealTokenIds,
+                dt,
+                value: 0,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: false
+              };
+            } else if (tType === "teleport") {
               next[tid] = {
                 id: tid,
                 scope: "tile",
@@ -7429,14 +7671,16 @@ export function createBoardController(getContext) {
           const usesRaw = trapUsesEl ? trapUsesEl.value : "1";
           const uses = usesRaw === "infinite" ? "infinite" : Math.max(1, Number(usesRaw) || 1);
           if (trapPlaceStep === "cell") {
-            if (findAnyTrapAtCell(map, cell.q, cell.r)) {
+            const isCheckPlace = tType === "skill_check";
+            const checkShape = isCheckPlace ? (trapShapeEl?.value || "tile") : "tile";
+            if (!isCheckPlace && findAnyTrapAtCell(map, cell.q, cell.r)) {
               if (trapPlaceHintEl) {
                 trapPlaceHintEl.hidden = false;
                 trapPlaceHintEl.textContent = "Já existe uma trap neste tile! Remova-a antes de colocar outra.";
               }
               return;
             }
-            if (tType === "arrow_trap" || tType === "teleport" || tType === "push") {
+            if (tType === "arrow_trap" || tType === "teleport" || tType === "push" || (isCheckPlace && checkShape === "line")) {
               pendingTrapCell = { q: cell.q, r: cell.r, mapId: map.id };
               trapPlaceStep = "origin";
               syncTrapFormUi();
@@ -7445,6 +7689,37 @@ export function createBoardController(getContext) {
             }
             const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
             const next = { ...(map.triggers || {}) };
+            if (isCheckPlace) {
+              const { cells: mapCells } = getMapCells(map);
+              const rad = Math.max(1, Math.min(10, Math.round(Number(trapShapeSizeEl?.value) || 2)));
+              const checkCells = checkShape === "circle"
+                ? mapCells.filter((c) => cellDistance({ q: cell.q, r: cell.r }, c, map) <= rad).map((c) => ({ q: c.q, r: c.r }))
+                : [{ q: cell.q, r: cell.r }];
+              const revealTrapIds = trapRevealTrapsEl ? [...trapRevealTrapsEl.querySelectorAll("input:checked")].map((i) => i.value) : [];
+              const revealTokenIds = trapRevealTokensEl ? [...trapRevealTokensEl.querySelectorAll("input:checked")].map((i) => i.value) : [];
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "skill_check",
+                name: String(trapNameEl?.value || "Teste Secreto").trim().slice(0, 40),
+                skillKey: String(trapSkillEl?.value || "investigacao"),
+                cell: { q: cell.q, r: cell.r },
+                cells: checkCells,
+                revealTrapIds,
+                revealTokenIds,
+                dt,
+                value: 0,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: false
+              };
+              saveMapTriggers(map, next);
+              trapPlaceStep = null;
+              canvas.style.cursor = "default";
+              syncTrapFormUi();
+              return;
+            }
             const isFire = tType === "on_hit_fire";
             const radius = Math.max(1, Math.min(8, Math.round(Number(trapRadiusEl?.value) || 2)));
             const alwaysVis = tType === "lava" || tType === "slide";
@@ -7473,7 +7748,30 @@ export function createBoardController(getContext) {
             const srcMap = maps[srcMapId] ? { id: srcMapId, ...maps[srcMapId] } : map;
             const tid = `trp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
             const next = { ...(srcMap.triggers || {}) };
-            if (tType === "teleport") {
+            if (tType === "skill_check") {
+              const { cellSet: lCellSet } = getMapCells(srcMap);
+              const lineCells = getTerrainShapeCells({ q: pendingTrapCell.q, r: pendingTrapCell.r }, { q: cell.q, r: cell.r }, "line", lCellSet, srcMap)
+                .map((c) => ({ q: c.q, r: c.r }));
+              const revealTrapIds = trapRevealTrapsEl ? [...trapRevealTrapsEl.querySelectorAll("input:checked")].map((i) => i.value) : [];
+              const revealTokenIds = trapRevealTokensEl ? [...trapRevealTokensEl.querySelectorAll("input:checked")].map((i) => i.value) : [];
+              next[tid] = {
+                id: tid,
+                scope: "tile",
+                triggerOn: "enter",
+                type: "skill_check",
+                name: String(trapNameEl?.value || "Teste Secreto").trim().slice(0, 40),
+                skillKey: String(trapSkillEl?.value || "investigacao"),
+                cell: { q: pendingTrapCell.q, r: pendingTrapCell.r },
+                cells: lineCells.length > 0 ? lineCells : [{ q: pendingTrapCell.q, r: pendingTrapCell.r }, { q: cell.q, r: cell.r }],
+                revealTrapIds,
+                revealTokenIds,
+                dt,
+                value: 0,
+                uses,
+                usesLeft: uses === "infinite" ? -1 : uses,
+                revealed: false
+              };
+            } else if (tType === "teleport") {
               next[tid] = {
                 id: tid,
                 scope: "tile",
@@ -8040,13 +8338,18 @@ export function createBoardController(getContext) {
         const { cellSet } = getMapCells(map);
 
         if ((event.shiftKey || event.ctrlKey) && cellSet.has(key) && !isCellBlocked(map, cell.q, cell.r)) {
-          pathWaypoints.push({ q: cell.q, r: cell.r });
           const wpProbe = resolveAutoLayerMove(map, cell.q, cell.r, tokens[pathModeTokenId]);
           if (wpProbe.mapId && wpProbe.mapId !== map.id) {
+            // Fixa o caminho desenhado na layer atual como guia visual antes de trocar de layer!
+            if (pathPreview.length > 0) {
+              pathLayerSegments.push({ mapId: map.id, cells: [...pathPreview] });
+            }
+            pathWaypoints = [{ q: cell.q, r: cell.r, mapId: wpProbe.mapId }];
+            pathPreview = [{ q: cell.q, r: cell.r }];
+            pathHoverCell = cell;
             switchToMapFloor(wpProbe.mapId);
-            const nextMapWp = maps[wpProbe.mapId];
-            if (nextMapWp) rebuildPathPreview(cell, nextMapWp);
           } else {
+            pathWaypoints.push({ q: cell.q, r: cell.r, mapId: map.id });
             rebuildPathPreview(cell, map);
           }
           scheduleRender();
@@ -8056,7 +8359,10 @@ export function createBoardController(getContext) {
         const movingId = pathModeTokenId;
         const movingTok = tokens[movingId];
         if (cellSet.has(key) && !isCellBlocked(map, cell.q, cell.r) && !isHexOccupied(map.id, cell.q, cell.r, movingId)) {
-          rebuildPathPreview(cell, map);
+          const tail = pathPreview.length > 0 ? pathPreview[pathPreview.length - 1] : null;
+          if (!tail || tail.q !== cell.q || tail.r !== cell.r) {
+            rebuildPathPreview(cell, map);
+          }
           if (pathPreview.length > 1) {
             const { totalMeters } = computePathDistanceMeters(pathPreview, map);
             const paCost = computePaForMeters(totalMeters, map);
@@ -8131,7 +8437,26 @@ export function createBoardController(getContext) {
                 return;
               }
 
-              const trapHit = findFirstTrapOnPath(walkPath, map);
+              const trapHit = findFirstTrapOnPath(walkPath, map, movingId);
+              const climbHit = findFirstClimbOnPath(walkPath, map);
+              if (climbHit && (!trapHit || climbHit.index < trapHit.index)) {
+                const { index: cIdx, fromCell } = climbHit;
+                if (cIdx > 0) {
+                  startTokenWalk(movingId, walkPath.slice(0, cIdx + 1));
+                  applyTokenMoveWithLayer(movingId, movingTok, map, fromCell.q, fromCell.r, paAfterMove);
+                }
+                if (enforcePa) spendPlayerActionPoint(map, paCost);
+                pendingClimbMove = {
+                  tokenId: movingId,
+                  map,
+                  remainingPath: walkPath.slice(cIdx + 1),
+                  paAfterMove
+                };
+                window.setTimeout(() => openClimbModal(movingId, climbHit, map), cIdx > 0 ? 280 : 120);
+                render();
+                return;
+              }
+
               if (trapHit) {
                 const { trapId, trap, index: tIdx } = trapHit;
                 const tCell = walkPath[tIdx];
@@ -8235,7 +8560,7 @@ export function createBoardController(getContext) {
             render();
             return;
           }
-          const blueTrapHit = findTrapAtCell(map, cell.q, cell.r);
+          const blueTrapHit = findTrapAtCell(map, cell.q, cell.r, "enter", mvId);
           if (blueTrapHit) {
             const { trapId, trap } = blueTrapHit;
             applyTokenMoveWithLayer(mvId, mvTok, map, cell.q, cell.r, paAfterBlueMove);
@@ -8355,7 +8680,52 @@ export function createBoardController(getContext) {
       const cell = pickCellAtWorld(world.x, world.y, map);
       if (!pathHoverCell || pathHoverCell.q !== cell.q || pathHoverCell.r !== cell.r) {
         pathHoverCell = cell;
-        rebuildPathPreview(cell, map);
+        const { cellSet: hCellSet } = getMapCells(map);
+        const hKey = `${cell.q},${cell.r}`;
+        const tok = tokens[pathModeTokenId];
+        if (tok && hCellSet.has(hKey) && !isCellBlocked(map, cell.q, cell.r)) {
+          const anchor = pathWaypoints.length > 0
+            ? pathWaypoints[pathWaypoints.length - 1]
+            : { q: Number(tok.q) || 0, r: Number(tok.r) || 0 };
+          // Encontra onde começa o trecho livre (após o último waypoint fixado com Ctrl)
+          const anchorIdx = pathWaypoints.length > 0
+            ? pathPreview.findIndex((p) => p.q === anchor.q && p.r === anchor.r)
+            : 0;
+          if (pathPreview.length === 0 || anchorIdx < 0) {
+            rebuildPathPreview(cell, map);
+          } else {
+            const backIdx = pathPreview.findIndex((p, idx) => idx >= anchorIdx && p.q === cell.q && p.r === cell.r);
+            if (backIdx >= 0) {
+              pathPreview = pathPreview.slice(0, backIdx + 1);
+            } else {
+              const last = pathPreview[pathPreview.length - 1];
+              const neighs = getNeighbors(last.q, last.r, map);
+              const isAdj = neighs.some((n) => n.q === cell.q && n.r === cell.r);
+              const stepDh = Math.abs(getCellTerrainHeight(map, cell.q, cell.r) - getCellTerrainHeight(map, last.q, last.r));
+              if (isAdj && stepDh <= 1 && !isStepBlockedByLosWall(map, last, cell) && !isHexOccupied(map.id, cell.q, cell.r, pathModeTokenId)) {
+                pathPreview = [...pathPreview, { q: cell.q, r: cell.r }];
+              } else {
+                const seg = findCellPath(last, cell, hCellSet, map);
+                if (seg && seg.length > 1) {
+                  // Mantém a curva desenhada intacta e evita ciclos caso o segmento cruze a própria linha
+                  const merged = [...pathPreview];
+                  for (let si = 1; si < seg.length; si++) {
+                    const st = seg[si];
+                    const dup = merged.findIndex((p, idx) => idx >= anchorIdx && p.q === st.q && p.r === st.r);
+                    if (dup >= 0) {
+                      merged.length = dup + 1;
+                    } else {
+                      merged.push(st);
+                    }
+                  }
+                  pathPreview = merged;
+                }
+              }
+            }
+          }
+        } else if (pathPreview.length === 0) {
+          rebuildPathPreview(cell, map);
+        }
         scheduleRender();
       }
     }
@@ -9102,7 +9472,7 @@ export function createBoardController(getContext) {
     }
   }
 
-  function findTrapAtCell(map, q, r, triggerOn = "enter") {
+  function findTrapAtCell(map, q, r, triggerOn = "enter", tokenId = null) {
     if (!map || !map.triggers || typeof map.triggers !== "object") return null;
     for (const [trapId, tr] of Object.entries(map.triggers)) {
       if (!tr || !tr.cell) continue;
@@ -9110,7 +9480,11 @@ export function createBoardController(getContext) {
         const trOn = tr.triggerOn || (tr.type === "on_hit_fire" ? "on_hit" : "enter");
         if (trOn !== triggerOn) continue;
       }
-      if (Number(tr.cell.q) === Number(q) && Number(tr.cell.r) === Number(r)) {
+      if (tr.type === "skill_check" && tokenId && tr.testedBy && tr.testedBy[tokenId]) continue;
+      const matchesCell = (Array.isArray(tr.cells) && tr.cells.length > 0)
+        ? tr.cells.some((c) => Number(c.q) === Number(q) && Number(c.r) === Number(r))
+        : (Number(tr.cell.q) === Number(q) && Number(tr.cell.r) === Number(r));
+      if (matchesCell) {
         if (tr.uses === "infinite" || Number(tr.usesLeft) > 0) {
           return { trapId, trap: tr };
         }
@@ -9307,10 +9681,10 @@ export function createBoardController(getContext) {
     window.setTimeout(() => openDefenseQueue(fakeAttacker, [atkLive], fakeRoll, dt), 420);
   }
 
-  function findFirstTrapOnPath(walkPath, map) {
+  function findFirstTrapOnPath(walkPath, map, tokenId = null) {
     if (!Array.isArray(walkPath) || walkPath.length < 2) return null;
     for (let i = 1; i < walkPath.length; i++) {
-      const hit = findTrapAtCell(map, walkPath[i].q, walkPath[i].r);
+      const hit = findTrapAtCell(map, walkPath[i].q, walkPath[i].r, "enter", tokenId);
       if (hit) return { ...hit, index: i };
     }
     return null;
@@ -9391,6 +9765,87 @@ export function createBoardController(getContext) {
       const el = isI ? clampElevation(elev) + th : 0;
       return { x: w.x, y: w.y - el * ELEV_STEP_PX * eP - (isI ? 14 : 0) };
     };
+    // 🔎 TESTE DE PERÍCIA SECRETO (se falhar: silencioso; se passar: revela traps e tokens!)
+    if (trap.type === "skill_check") {
+      const nextTested = { ...(trap.testedBy || {}), [targetTok.id]: true };
+      const nextAll = { ...(map.triggers || {}) };
+      nextAll[trapId] = { ...trap, testedBy: nextTested, revealed: false };
+      saveMapTriggers(map, nextAll);
+
+      const skillKey = String(trap.skillKey || "investigacao");
+      const skillName = getSkillLabelByKey(skillKey);
+      const sh = targetTok.sheetId && typeof getSheetById === "function" ? getSheetById(targetTok.sheetId) : null;
+      const skRow = sh?.skills?.[skillKey];
+      const skBonus = skRow ? Math.max(0, (Number(skRow.base) || 0) + (Number(skRow.mod) || 0)) : 0;
+      const formula = skBonus > 0 ? `2d10+${skBonus}` : "2d10";
+      const dt = Math.max(1, Number(trap.dt) || 15);
+
+      const bar = ensureTrapBar();
+      bar.textContent = "";
+      const ttl = document.createElement("strong");
+      ttl.style.cssText = "color:#c9baff;font-size:13px;";
+      ttl.textContent = "🔎 TESTE DE PERÍCIA";
+      const sub = document.createElement("div");
+      sub.style.cssText = "color:#d9cbbd;font-size:11px;";
+      sub.textContent = `${targetTok.name || "Token"} — ${skillName} (${formula}) vs DT ${dt}`;
+      const rollBtn = document.createElement("button");
+      rollBtn.type = "button";
+      rollBtn.className = "btn btn-primary sheets-mini-btn";
+      rollBtn.textContent = `Rolar ${skillName} (${formula})`;
+      rollBtn.addEventListener("click", () => {
+        bar.hidden = true;
+        const finishCheck = (total) => {
+          window.setTimeout(() => {
+            if (Number(total) >= dt) {
+              const revealedThings = [];
+              const trNext = { ...(map.triggers || {}) };
+              let trChanged = false;
+              for (const rid of (Array.isArray(trap.revealTrapIds) ? trap.revealTrapIds : [])) {
+                if (trNext[rid]) {
+                  trNext[rid] = { ...trNext[rid], revealed: true };
+                  trChanged = true;
+                  revealedThings.push(trNext[rid].type);
+                }
+              }
+              if (trChanged) saveMapTriggers(map, trNext);
+              for (const tid of (Array.isArray(trap.revealTokenIds) ? trap.revealTokenIds : [])) {
+                const tk = tokens[tid];
+                if (tk) {
+                  tk.visible = true;
+                  saveTokenPatch(tid, { visible: true });
+                  revealedThings.push(tk.name || "Token");
+                }
+              }
+              triggerTokenPopup(targetTok.id, "PERCEBEU!", "#7ce89d", 2400);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`✅ ${targetTok.name || "Token"} [${skillName} ${total} vs DT ${dt}] → SUCESSO!${revealedThings.length ? ` Revelado: ${revealedThings.join(", ")}.` : ""}`);
+              }
+            } else if (typeof onCombatLog === "function") {
+              onCombatLog(`🔎 ${targetTok.name || "Token"} [${skillName} ${total} vs DT ${dt}] → Nada notado.`);
+            }
+            window.setTimeout(() => resumePendingTrapMove(false), 500);
+          }, 1100);
+        };
+        if (typeof onExecuteTokenRoll === "function") {
+          const p = onExecuteTokenRoll({
+            tokenName: targetTok.name,
+            title: `${skillName} (DT ${dt})`,
+            formula
+          });
+          if (p && typeof p.then === "function") {
+            p.then((res) => finishCheck(typeof res === "number" ? res : Number(res?.total) || 0)).catch(() => finishCheck(0));
+          } else {
+            finishCheck(0);
+          }
+        } else {
+          finishCheck(0);
+        }
+      });
+      bar.append(ttl, sub, rollBtn);
+      bar.hidden = false;
+      return;
+    }
+
     const wasHiddenTrap = !trap.revealed;
     const val = Math.max(1, Math.round(Number(trap.value) || 8));
     consumeOrRevealTrap(map, trapId, trap);
@@ -9726,6 +10181,252 @@ export function createBoardController(getContext) {
       db: val
     };
     window.setTimeout(() => openDefenseQueue(fakeAttacker, [targetTok], fakeRoll, dt), isArrow ? 360 : 200);
+  }
+
+  // ===== Teste de Escalada (subida direta >= 3m) =====
+  let pendingClimbMove = null;
+  let climbModalEl = null;
+
+  function findFirstClimbOnPath(walkPath, map) {
+    if (!Array.isArray(walkPath) || walkPath.length < 2 || !map) return null;
+    for (let i = 0; i < walkPath.length - 1; i++) {
+      const a = walkPath[i];
+      const b = walkPath[i + 1];
+      const hA = getCellTerrainHeight(map, a.q, a.r);
+      const hB = getCellTerrainHeight(map, b.q, b.r);
+      const rise = Math.round(hB - hA);
+      if (rise >= 3) {
+        return { index: i, fromCell: a, toCell: b, hA, hB, rise };
+      }
+    }
+    return null;
+  }
+
+  function openClimbModal(tokenId, climbHit, map) {
+    const tok = tokens[tokenId];
+    if (!tok || !climbHit) {
+      pendingClimbMove = null;
+      return;
+    }
+    const { getSheetById, onExecuteTokenRoll, onCombatLog } = getContext();
+    const sh = tok.sheetId && typeof getSheetById === "function" ? getSheetById(tok.sheetId) : null;
+    const atlRow = sh?.skills?.atletismo;
+    const atlVal = atlRow ? Math.max(0, (Number(atlRow.base) || 0) + (Number(atlRow.mod) || 0)) : 0;
+    const forRow = sh?.attrs?.for;
+    const forVal = forRow ? Math.max(0, (Number(forRow.base) || 0) + (Number(forRow.mod) || 0)) : 0;
+    const totalBonus = atlVal + forVal;
+    const formula = totalBonus > 0 ? `2d10+${totalBonus}` : "2d10";
+    const suggestedDt = climbHit.rise <= 3 ? 10 : climbHit.rise <= 5 ? 15 : climbHit.rise <= 7 ? 20 : 25;
+
+    if (!climbModalEl) {
+      const bd = document.createElement("div");
+      bd.id = "climb-modal";
+      bd.hidden = true;
+      bd.style.cssText = [
+        "position:fixed",
+        "inset:0",
+        "z-index:3010",
+        "display:flex",
+        "align-items:center",
+        "justify-content:center",
+        "background:rgba(0,0,0,0.52)",
+        "backdrop-filter:blur(4px)"
+      ].join(";");
+      document.body.appendChild(bd);
+      climbModalEl = bd;
+    }
+
+    climbModalEl.textContent = "";
+    const card = document.createElement("div");
+    card.style.cssText = [
+      "width:min(420px,94vw)",
+      "display:flex",
+      "flex-direction:column",
+      "gap:11px",
+      "padding:16px 18px",
+      "background:linear-gradient(180deg,rgba(30,23,18,0.98) 0%,rgba(17,13,10,0.99) 100%)",
+      "border:1px solid rgba(224,160,96,0.65)",
+      "border-radius:12px",
+      "box-shadow:0 20px 54px rgba(0,0,0,0.8)",
+      "color:#f4ebe1",
+      "font-size:13px"
+    ].join(";");
+
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.08);padding-bottom:8px;";
+    const ttl = document.createElement("h3");
+    ttl.style.cssText = "margin:0;font-size:16px;font-weight:800;letter-spacing:0.03em;text-transform:uppercase;color:#fff1df;";
+    ttl.textContent = "🧗 Teste de Escalada";
+    const closeX = document.createElement("button");
+    closeX.type = "button";
+    closeX.className = "btn btn-ghost";
+    closeX.textContent = "×";
+    closeX.addEventListener("click", () => {
+      climbModalEl.hidden = true;
+      pendingClimbMove = null;
+    });
+    head.append(ttl, closeX);
+
+    const summary = document.createElement("div");
+    summary.style.cssText = "font-size:12.5px;font-weight:600;color:#fce2a6;background:rgba(245,182,66,0.09);border:1px solid rgba(245,182,66,0.25);border-left:3px solid #f5b642;border-radius:6px;padding:8px 11px;";
+    summary.textContent = `${tok.name || "Token"} precisa escalar +${climbHit.rise}m (de ${climbHit.hA}m para ${climbHit.hB}m). Se falhar, cai e sofre ${climbHit.rise} PV de dano (1 PV/m).`;
+
+    const formulaBox = document.createElement("div");
+    formulaBox.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:7px;font-size:12px;";
+    const fLbl = document.createElement("span");
+    fLbl.style.color = "#d6c8b8";
+    fLbl.textContent = `Atletismo (+${atlVal}) + Força (+${forVal})`;
+    const fVal = document.createElement("strong");
+    fVal.style.cssText = "font-family:ui-monospace,monospace;font-size:15px;color:#f7be45;";
+    fVal.textContent = formula;
+    formulaBox.append(fLbl, fVal);
+
+    const dtWrap = document.createElement("div");
+    dtWrap.style.cssText = "display:flex;flex-direction:column;gap:6px;";
+    const dtLabel = document.createElement("span");
+    dtLabel.style.cssText = "font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#bcae9f;";
+    dtLabel.textContent = "Dificuldade (DT definida pelo Mestre)";
+    const dtRow = document.createElement("div");
+    dtRow.style.cssText = "display:grid;grid-template-columns:repeat(4,1fr);gap:6px;";
+    const dtInput = document.createElement("input");
+    dtInput.type = "number";
+    dtInput.min = "1";
+    dtInput.max = "99";
+    dtInput.value = String(suggestedDt);
+    dtInput.style.cssText = "height:30px;text-align:center;font-size:14px;font-weight:800;font-family:ui-monospace,monospace;background:#120e0b;color:#fff2e0;border:1px solid rgba(247,190,69,0.45);border-radius:6px;";
+    const presetBtns = [];
+    const syncDtBtns = () => {
+      const cur = Number(dtInput.value) || 0;
+      for (const pb of presetBtns) {
+        pb.btn.style.background = cur === pb.val ? "linear-gradient(180deg,#cf8a4a 0%,#a56430 100%)" : "rgba(255,255,255,0.06)";
+        pb.btn.style.borderColor = cur === pb.val ? "#ffd3a3" : "rgba(255,255,255,0.16)";
+      }
+    };
+    for (const [lbl, val] of [["Fácil", 10], ["Média", 15], ["Difícil", 20], ["Extrema", 25]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.style.cssText = "padding:6px 4px;border:1px solid rgba(255,255,255,0.16);border-radius:6px;background:rgba(255,255,255,0.06);color:#fff;font-size:11px;font-weight:700;cursor:pointer;";
+      b.textContent = `${lbl} (${val})`;
+      b.addEventListener("click", () => {
+        dtInput.value = String(val);
+        syncDtBtns();
+      });
+      presetBtns.push({ btn: b, val });
+      dtRow.appendChild(b);
+    }
+    dtInput.addEventListener("input", syncDtBtns);
+    syncDtBtns();
+    dtWrap.append(dtLabel, dtRow, dtInput);
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;gap:8px;margin-top:2px;";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-ghost";
+    cancelBtn.textContent = "Cancelar";
+    cancelBtn.addEventListener("click", () => {
+      climbModalEl.hidden = true;
+      pendingClimbMove = null;
+    });
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "btn btn-primary";
+    okBtn.style.cssText = "flex:1;padding:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;border-radius:8px;box-shadow:0 4px 16px rgba(214,134,64,0.45);";
+    okBtn.textContent = `OK · Rolar Escalada (${formula})`;
+    okBtn.addEventListener("click", () => {
+      const dt = Math.max(1, Math.round(Number(dtInput.value) || suggestedDt));
+      climbModalEl.hidden = true;
+      const finishClimb = (total) => {
+        window.setTimeout(() => {
+          const liveTok = tokens[tokenId];
+          if (!liveTok) { pendingClimbMove = null; return; }
+          if (Number(total) >= dt) {
+            // Sucesso! Sobe para toCell e continua o restante da rota (se houver outro paredão >= 3m, dispara novamente)
+            const mv = pendingClimbMove;
+            pendingClimbMove = null;
+            triggerTokenPopup(tokenId, "ESCALOU!", "#7ce89d", 2200);
+            if (typeof onCombatLog === "function") {
+              onCombatLog(`🧗 ✅ ${liveTok.name || "Token"} [Escalada ${total} vs DT ${dt}] → SUCESSO! Subiu +${climbHit.rise}m!`);
+            }
+            const rem = mv?.remainingPath || [climbHit.toCell];
+            startTokenWalk(tokenId, [climbHit.fromCell, climbHit.toCell]);
+            applyTokenMoveWithLayer(tokenId, liveTok, map, climbHit.toCell.q, climbHit.toCell.r, mv?.paAfterMove ?? null);
+            if (rem.length > 1) {
+              const nextClimb = findFirstClimbOnPath(rem, map);
+              if (nextClimb) {
+                window.setTimeout(() => {
+                  const subIdx = nextClimb.index;
+                  const subFrom = rem[subIdx];
+                  if (subIdx > 0) {
+                    startTokenWalk(tokenId, rem.slice(0, subIdx + 1));
+                    applyTokenMoveWithLayer(tokenId, tokens[tokenId] || liveTok, map, subFrom.q, subFrom.r, mv?.paAfterMove ?? null);
+                  }
+                  pendingClimbMove = {
+                    tokenId,
+                    map,
+                    remainingPath: rem.slice(subIdx + 1),
+                    paAfterMove: mv?.paAfterMove ?? null
+                  };
+                  openClimbModal(tokenId, nextClimb, map);
+                }, 420);
+              } else {
+                const dest = rem[rem.length - 1];
+                window.setTimeout(() => {
+                  startTokenWalk(tokenId, rem);
+                  applyTokenMoveWithLayer(tokenId, tokens[tokenId] || liveTok, map, dest.q, dest.r, mv?.paAfterMove ?? null);
+                }, 380);
+              }
+            }
+          } else {
+            // Falha! Cai de volta pro chão e toma 1 PV/m de dano de queda
+            pendingClimbMove = null;
+            const dmg = Math.max(1, climbHit.rise);
+            triggerTokenFall(tokenId, Math.max(24, dmg * ELEV_STEP_PX * 0.65), 480);
+            window.setTimeout(() => {
+              const bars = getNpcBars(liveTok);
+              let died = false;
+              if (bars.pvMax > 0) {
+                const nextPv = Math.max(0, bars.pvCur - dmg);
+                const nextBars = { ...(liveTok.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
+                const patch = { bars: nextBars };
+                liveTok.bars = nextBars;
+                if (nextPv <= 0) {
+                  died = true;
+                  const curSt = Array.isArray(liveTok.statuses) ? [...liveTok.statuses] : [];
+                  if (!curSt.includes("down")) { curSt.push("down"); liveTok.statuses = curSt; patch.statuses = curSt; }
+                }
+                saveTokenPatch(tokenId, patch);
+              }
+              triggerTokenShake([tokenId], died ? 650 : 480);
+              triggerTokenPopup(tokenId, died ? `-${dmg} PV · CAÍDO` : `-${dmg} PV (QUEDA)`, died ? "#ff5252" : "#ff8585", died ? 3400 : 2600);
+              if (typeof onCombatLog === "function") {
+                onCombatLog(`🧗 ❌ ${liveTok.name || "Token"} [Escalada ${total} vs DT ${dt}] → FALHOU! Caiu ${dmg}m e sofreu ${dmg} PV de dano${died ? " · CAÍDO (X)" : ""}!`);
+              }
+            }, 480);
+          }
+          scheduleRender();
+        }, 1100);
+      };
+      if (typeof onExecuteTokenRoll === "function") {
+        const p = onExecuteTokenRoll({
+          tokenName: tok.name,
+          title: `Escalada (+${climbHit.rise}m · DT ${dt})`,
+          formula
+        });
+        if (p && typeof p.then === "function") {
+          p.then((res) => finishClimb(typeof res === "number" ? res : Number(res?.total) || 0)).catch(() => finishClimb(0));
+        } else {
+          finishClimb(0);
+        }
+      } else {
+        finishClimb(0);
+      }
+    });
+    actions.append(cancelBtn, okBtn);
+
+    card.append(head, summary, formulaBox, dtWrap, actions);
+    climbModalEl.appendChild(card);
+    climbModalEl.hidden = false;
   }
 
   // ===== Ataque de Oportunidade (quando um token sai de 1m com Move normal) =====

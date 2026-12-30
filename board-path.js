@@ -3,7 +3,7 @@
 import { getMapCells, getNeighbors } from "./board-grid.js?v=20261229o";
 import { isStepBlockedByLosWall } from "./board-fog.js?v=20261229o";
 
-export function findCellPathPure(origin, target, cellSet, map, isBlockedFn) {
+export function findCellPathPure(origin, target, cellSet, map, isBlockedFn, getHeightFn = null) {
   const targetKey = `${target.q},${target.r}`;
   if (!cellSet.has(targetKey) || isBlockedFn(map, target.q, target.r)) {
     return null;
@@ -13,32 +13,87 @@ export function findCellPathPure(origin, target, cellSet, map, isBlockedFn) {
     return [{ q: origin.q, r: origin.r }];
   }
 
-  const queue = [{ q: origin.q, r: origin.r }];
-  const cameFrom = new Map();
-  cameFrom.set(startKey, null);
+  const heightOf = (q, r) => (typeof getHeightFn === "function" ? Number(getHeightFn(map, q, r)) || 0 : 0);
+  const isStairCell = (q, r) => {
+    const t = map?.terrain?.[`${q},${r}`];
+    return Boolean(t && t.stair);
+  };
 
-  let head = 0;
-  while (head < queue.length) {
-    const current = queue[head++];
+  // Min-heap Dijkstra que prioriza caminho lógico (escadas e degraus de 1m) e evita penhascos verticais (|dh| >= 2)
+  const cameFrom = new Map([[startKey, null]]);
+  const best = new Map([[startKey, 0]]);
+  const heap = [{ q: origin.q, r: origin.r, d: 0 }];
+
+  const pushHeap = (node) => {
+    heap.push(node);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p].d <= heap[i].d) break;
+      const tmp = heap[p]; heap[p] = heap[i]; heap[i] = tmp;
+      i = p;
+    }
+  };
+  const popHeap = () => {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      while (true) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let sm = i;
+        if (l < heap.length && heap[l].d < heap[sm].d) sm = l;
+        if (r < heap.length && heap[r].d < heap[sm].d) sm = r;
+        if (sm === i) break;
+        const tmp = heap[sm]; heap[sm] = heap[i]; heap[i] = tmp;
+        i = sm;
+      }
+    }
+    return top;
+  };
+
+  while (heap.length > 0) {
+    const current = popHeap();
     const curKey = `${current.q},${current.r}`;
+    if (current.d > (best.get(curKey) ?? Infinity)) continue;
     if (curKey === targetKey) {
       const path = [];
       let node = current;
       while (node) {
-        path.push(node);
+        path.push({ q: node.q, r: node.r });
         node = cameFrom.get(`${node.q},${node.r}`);
       }
       path.reverse();
       return path;
     }
 
+    const curH = heightOf(current.q, current.r);
     for (const next of getNeighbors(current.q, current.r, map)) {
       const nextKey = `${next.q},${next.r}`;
-      if (!cellSet.has(nextKey) || cameFrom.has(nextKey)) continue;
+      if (!cellSet.has(nextKey)) continue;
       if (isBlockedFn(map, next.q, next.r)) continue;
       if (isStepBlockedByLosWall(map, current, next)) continue;
-      cameFrom.set(nextKey, current);
-      queue.push(next);
+
+      const nextH = heightOf(next.q, next.r);
+      const dh = Math.abs(nextH - curH);
+      let stepCost = 1;
+      if (dh === 1) {
+        stepCost = isStairCell(next.q, next.r) || isStairCell(current.q, current.r) ? 1.1 : 1.35;
+      } else if (dh >= 2) {
+        // Penalidade forte para subir/descer paredão: incentiva contornar pelas escadas/rampas
+        stepCost = 1 + dh * 6;
+      } else if (isStairCell(next.q, next.r)) {
+        stepCost = 0.9;
+      }
+
+      const nextDist = current.d + stepCost;
+      if (nextDist < (best.get(nextKey) ?? Infinity)) {
+        best.set(nextKey, nextDist);
+        cameFrom.set(nextKey, current);
+        pushHeap({ q: next.q, r: next.r, d: nextDist });
+      }
     }
   }
 

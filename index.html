@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261228v">
   <link rel="stylesheet" href="base.css?v=20261228v">
   <link rel="stylesheet" href="chat.css?v=20261228v">
-  <link rel="stylesheet" href="board.css?v=20261231o">
+  <link rel="stylesheet" href="board.css?v=20261231s">
   <link rel="stylesheet" href="sheets.css?v=20261230x">
 </head>
 <body>
@@ -314,8 +314,34 @@
                     <option value="push">💨 Vento / Empurrão</option>
                     <option value="slide">❄ Gelo Escorregadio</option>
                     <option value="lava">🌋 Chão de Lava</option>
+                    <option value="skill_check">🔎 Teste de Perícia (Revelar)</option>
                   </select>
                 </label>
+                <div id="trap-skill-wrap" class="btp-skill-wrap" hidden>
+                  <label class="btp-lbl">Nome secreto (só GM vê)
+                    <input id="trap-name" type="text" maxlength="40" placeholder="Ex.: Notar alçapão falso">
+                  </label>
+                  <div class="btp-row">
+                    <label class="btp-lbl">Área
+                      <select id="trap-shape">
+                        <option value="tile">1 tile</option>
+                        <option value="line">Linha (2 cliques)</option>
+                        <option value="circle">Círculo</option>
+                      </select>
+                    </label>
+                    <label id="trap-shape-size-wrap" class="btp-lbl" hidden>Raio
+                      <input id="trap-shape-size" type="number" min="1" max="10" value="2">
+                    </label>
+                  </div>
+                  <label class="btp-lbl">Perícia do teste
+                    <select id="trap-skill"></select>
+                  </label>
+                  <div class="btp-checks-title">Revelar ao passar:</div>
+                  <div class="btp-checks-sub">Traps</div>
+                  <div id="trap-reveal-traps" class="btp-checks"></div>
+                  <div class="btp-checks-sub">Tokens</div>
+                  <div id="trap-reveal-tokens" class="btp-checks"></div>
+                </div>
                 <label id="trap-radius-wrap" class="btp-lbl" hidden>Raio da Explosão (tiles)
                   <input id="trap-radius" type="number" min="1" max="8" value="2">
                 </label>
@@ -330,7 +356,7 @@
                       <option value="20">Difícil (20)</option>
                     </select>
                   </label>
-                  <label class="btp-lbl">PV
+                  <label id="trap-val-wrap" class="btp-lbl">PV
                     <input id="trap-val" type="number" min="1" max="999" value="8">
                   </label>
                 </div>
@@ -1494,6 +1520,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261231r"></script>
+  <script type="module" src="app.js?v=20261231z"></script>
 </body>
 </html>
