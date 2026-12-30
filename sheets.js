@@ -749,6 +749,7 @@ export function createSheetsController(getContext) {
     if (vitalsListEl && vitalRefs.size === 0) {
       vitalsListEl.innerHTML = "";
       for (const def of VITAL_ATTR_DEFS) {
+        if (def.key === "pv") continue;
         const row = document.createElement("div");
         row.className = "sheet-vital-row";
         row.title = def.desc;
@@ -2994,6 +2995,42 @@ export function createSheetsController(getContext) {
     },
     getSheetById(id) {
       return id && items[id] ? { id, ...items[id] } : null;
+    },
+    canEditSheetById(id) {
+      const item = id && items[id] ? items[id] : null;
+      return Boolean(item && canEditSheet(item));
+    },
+    updateSheetHealthPart(sheetId, partKey, pvCur, pvMax) {
+      const item = sheetId && items[sheetId] ? items[sheetId] : null;
+      if (!item || !canEditSheet(item)) return false;
+      const validKeys = ["head", "body", "armLeft", "armRight", "legLeft", "legRight"];
+      if (!validKeys.includes(partKey)) return false;
+      const h = item.health && typeof item.health === "object" ? { ...item.health } : {};
+      const parts = h.parts && typeof h.parts === "object" ? { ...h.parts } : {};
+      const prevPart = parts[partKey] && typeof parts[partKey] === "object" ? parts[partKey] : {};
+      const nextPart = {
+        ...prevPart,
+        pvCur: toInt(pvCur, 0),
+        pvMax: Math.max(0, toInt(pvMax !== undefined ? pvMax : prevPart.pvMax, 0)),
+        rdBase: toInt(prevPart.rdBase, 0)
+      };
+      parts[partKey] = nextPart;
+      h.parts = parts;
+      item.health = h;
+      const { db } = getContext();
+      if (db) {
+        update(ref(db, getRoomPath(`items/${sheetId}/health/parts/${partKey}`)), {
+          pvCur: nextPart.pvCur,
+          pvMax: nextPart.pvMax,
+          rdBase: nextPart.rdBase
+        }).catch(() => {});
+        update(ref(db, getRoomPath(`items/${sheetId}`)), { updatedAt: Date.now() }).catch(() => {});
+      }
+      if (selectedId === sheetId) {
+        syncHealthDisplay(item, true);
+      }
+      emitSheetSync(sheetId, item, false);
+      return true;
     },
     getSheetStatsById(id) {
       return id && items[id] ? computeSheetStats(items[id]) : null;

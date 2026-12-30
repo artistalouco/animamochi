@@ -298,10 +298,32 @@ export function createBoardController(getContext) {
   const rollConfirmBoostWrap = document.getElementById("roll-confirm-boost-wrap");
   const rollConfirmBoostCheck = document.getElementById("roll-confirm-boost-check");
   const rollConfirmBoostText = document.getElementById("roll-confirm-boost-text");
+  const rollConfirmPartWrap = document.getElementById("roll-confirm-part-wrap");
+  const rollConfirmPartsEl = document.getElementById("roll-confirm-parts");
   const rollConfirmOkBtn = document.getElementById("roll-confirm-ok-btn");
   const rollConfirmCancelBtn = document.getElementById("roll-confirm-cancel-btn");
   const rollConfirmCancelX = document.getElementById("roll-confirm-cancel-x");
   let activeRollConfirmHandler = null;
+  let selectedRollConfirmPart = "body";
+  const BODY_PART_LABELS = {
+    head: "Cabeça",
+    body: "Corpo",
+    armLeft: "Braço E.",
+    armRight: "Braço D.",
+    legLeft: "Perna E.",
+    legRight: "Perna D."
+  };
+
+  if (rollConfirmPartsEl) {
+    rollConfirmPartsEl.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-part]");
+      if (!btn) return;
+      selectedRollConfirmPart = btn.dataset.part || "body";
+      rollConfirmPartsEl.querySelectorAll("button[data-part]").forEach((b) => {
+        b.classList.toggle("is-active", b === btn);
+      });
+    });
+  }
 
   const vfx = createVfxController();
   const tokenShakes = new Map();
@@ -476,6 +498,8 @@ export function createBoardController(getContext) {
   const npcDcMaxInput = document.getElementById("npc-dc-max");
   let editingBarsTokenId = null;
   const npcBarHitboxes = [];
+  const npcBodyHitboxes = [];
+  let tokenBodyPopoverEl = null;
 
   const ctx = canvas.getContext("2d");
   const fogCanvas = document.createElement("canvas");
@@ -1140,11 +1164,199 @@ export function createBoardController(getContext) {
     };
   }
 
+  let tokenBodyPopoverState = null;
+
+  function buildTokenBodySvg(parts) {
+    const partInfo = (key, label) => {
+      const p = parts[key] || {};
+      const cur = Number(p.pvCur) || 0;
+      const max = Math.max(0, Number(p.pvMax) || 0);
+      const rd = Number(p.rdBase) || 0;
+      const pct = max > 0 ? Math.max(0, Math.min(1, cur / max)) : 1;
+      const color = max <= 0 ? "#8a8078" : pct <= 0 ? "#5c5754" : pct < 0.35 ? "#ff6b6b" : pct < 0.7 ? "#f5c84c" : "#5ad484";
+      return { key, label, cur, max, rd, color };
+    };
+    const head = partInfo("head", "Cabeça");
+    const body = partInfo("body", "Corpo");
+    const armL = partInfo("armLeft", "Braço E.");
+    const armR = partInfo("armRight", "Braço D.");
+    const legL = partInfo("legLeft", "Perna E.");
+    const legR = partInfo("legRight", "Perna D.");
+
+    return {
+      list: [head, body, armL, armR, legL, legR],
+      svg: `
+      <svg viewBox="0 0 238 128" width="340" height="183" style="display:block;max-width:100%;height:auto;margin:4px auto 0;">
+        <!-- Linhas guia coloridas -->
+        <line x1="119" y1="21" x2="152" y2="14" stroke="${head.color}" stroke-width="1.3" stroke-dasharray="2,2"/>
+        <line x1="119" y1="54" x2="152" y2="48" stroke="${body.color}" stroke-width="1.3" stroke-dasharray="2,2"/>
+        <line x1="94" y1="50" x2="66" y2="44" stroke="${armL.color}" stroke-width="1.3" stroke-dasharray="2,2"/>
+        <line x1="144" y1="50" x2="156" y2="74" stroke="${armR.color}" stroke-width="1.3" stroke-dasharray="2,2"/>
+        <line x1="109" y1="98" x2="66" y2="96" stroke="${legL.color}" stroke-width="1.3" stroke-dasharray="2,2"/>
+        <line x1="129" y1="98" x2="156" y2="108" stroke="${legR.color}" stroke-width="1.3" stroke-dasharray="2,2"/>
+        <!-- Silhueta do boneco -->
+        <circle cx="119" cy="21" r="11" fill="${head.color}" fill-opacity="0.32" stroke="${head.color}" stroke-width="2"/>
+        <rect x="105" y="35" width="28" height="38" rx="6" fill="${body.color}" fill-opacity="0.32" stroke="${body.color}" stroke-width="2"/>
+        <rect x="90" y="38" width="12" height="34" rx="5" fill="${armL.color}" fill-opacity="0.32" stroke="${armL.color}" stroke-width="2"/>
+        <rect x="136" y="38" width="12" height="34" rx="5" fill="${armR.color}" fill-opacity="0.32" stroke="${armR.color}" stroke-width="2"/>
+        <rect x="104" y="76" width="13" height="44" rx="5" fill="${legL.color}" fill-opacity="0.32" stroke="${legL.color}" stroke-width="2"/>
+        <rect x="121" y="76" width="13" height="44" rx="5" fill="${legR.color}" fill-opacity="0.32" stroke="${legR.color}" stroke-width="2"/>
+        <!-- Textos -->
+        <text x="156" y="13" fill="${head.color}" font-size="9" font-weight="800">${head.label}</text>
+        <text x="156" y="23" fill="#fff" font-size="9.5" font-family="ui-monospace,monospace">${head.cur}/${head.max}${head.rd ? ` RD${head.rd}` : ""}</text>
+        <text x="156" y="47" fill="${body.color}" font-size="9" font-weight="800">${body.label}</text>
+        <text x="156" y="57" fill="#fff" font-size="9.5" font-family="ui-monospace,monospace">${body.cur}/${body.max}${body.rd ? ` RD${body.rd}` : ""}</text>
+        <text x="4" y="43" fill="${armL.color}" font-size="9" font-weight="800">${armL.label}</text>
+        <text x="4" y="53" fill="#fff" font-size="9.5" font-family="ui-monospace,monospace">${armL.cur}/${armL.max}${armL.rd ? ` RD${armL.rd}` : ""}</text>
+        <text x="160" y="75" fill="${armR.color}" font-size="9" font-weight="800">${armR.label}</text>
+        <text x="160" y="85" fill="#fff" font-size="9.5" font-family="ui-monospace,monospace">${armR.cur}/${armR.max}${armR.rd ? ` RD${armR.rd}` : ""}</text>
+        <text x="4" y="95" fill="${legL.color}" font-size="9" font-weight="800">${legL.label}</text>
+        <text x="4" y="105" fill="#fff" font-size="9.5" font-family="ui-monospace,monospace">${legL.cur}/${legL.max}${legL.rd ? ` RD${legL.rd}` : ""}</text>
+        <text x="160" y="109" fill="${legR.color}" font-size="9" font-weight="800">${legR.label}</text>
+        <text x="160" y="119" fill="#fff" font-size="9.5" font-family="ui-monospace,monospace">${legR.cur}/${legR.max}${legR.rd ? ` RD${legR.rd}` : ""}</text>
+      </svg>
+    `
+    };
+  }
+
+  function refreshTokenBodyPopoverFromSheet(sheetId, partsOverride = null) {
+    if (!tokenBodyPopoverEl || tokenBodyPopoverEl.hidden || !tokenBodyPopoverState) return;
+    if (tokenBodyPopoverState.sheetId !== sheetId) return;
+    const { getSheetById: getShRef } = getContext();
+    const sh = typeof getShRef === "function" ? getShRef(sheetId) : null;
+    const parts = partsOverride || (sh?.health?.parts && typeof sh.health.parts === "object" ? sh.health.parts : {});
+    const built = buildTokenBodySvg(parts);
+    const svgWrap = tokenBodyPopoverEl.querySelector("#tbp-svg-wrap");
+    if (svgWrap) svgWrap.innerHTML = built.svg;
+    for (const p of built.list) {
+      const curInp = tokenBodyPopoverEl.querySelector(`input[data-tbp-cur="${p.key}"]`);
+      const maxInp = tokenBodyPopoverEl.querySelector(`input[data-tbp-max="${p.key}"]`);
+      const dot = tokenBodyPopoverEl.querySelector(`[data-tbp-dot="${p.key}"]`);
+      if (curInp && document.activeElement !== curInp) curInp.value = String(p.cur);
+      if (maxInp && document.activeElement !== maxInp) maxInp.value = String(p.max);
+      if (dot) dot.style.background = p.color;
+    }
+  }
+
+  function openTokenBodyPopover(token, clientX, clientY) {
+    if (!token || !token.sheetId) return;
+    const { getSheetById: getShPop, canEditSheetById, onUpdateSheetHealthPart, isGm: gmNow } = getContext();
+    const sh = typeof getShPop === "function" ? getShPop(token.sheetId) : null;
+    const parts = sh?.health?.parts && typeof sh.health.parts === "object" ? sh.health.parts : {};
+    const canEdit = Boolean(gmNow || (typeof canEditSheetById === "function" && canEditSheetById(token.sheetId)));
+
+    if (!tokenBodyPopoverEl) {
+      const pop = document.createElement("div");
+      pop.id = "token-body-popover";
+      pop.hidden = true;
+      pop.style.cssText = [
+        "position:fixed",
+        "z-index:2700",
+        "box-sizing:border-box",
+        "width:500px",
+        "max-width:calc(100vw - 20px)",
+        "max-height:calc(100vh - 20px)",
+        "overflow-x:hidden",
+        "overflow-y:auto",
+        "padding:14px 16px",
+        "background:linear-gradient(180deg,rgba(28,22,18,0.98) 0%,rgba(16,13,10,0.99) 100%)",
+        "border:1px solid rgba(218,156,96,0.62)",
+        "border-radius:12px",
+        "box-shadow:0 16px 40px rgba(0,0,0,0.8)",
+        "color:#f4ebe1",
+        "font-size:12px"
+      ].join(";");
+      document.body.appendChild(pop);
+      document.addEventListener("pointerdown", (ev) => {
+        if (!tokenBodyPopoverEl || tokenBodyPopoverEl.hidden) return;
+        if (performance.now() - Number(tokenBodyPopoverEl.dataset.openedAt || 0) < 120) return;
+        if (!tokenBodyPopoverEl.contains(ev.target)) {
+          tokenBodyPopoverEl.hidden = true;
+        }
+      });
+      tokenBodyPopoverEl = pop;
+    }
+
+    tokenBodyPopoverState = { tokenId: token.id, sheetId: token.sheetId };
+    const built = buildTokenBodySvg(parts);
+
+    const editRowsHtml = canEdit
+      ? `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.1);">
+          ${built.list.map((p) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;box-sizing:border-box;background:rgba(255,255,255,0.045);border:1px solid rgba(255,255,255,0.09);border-radius:7px;padding:6px 8px;">
+              <span style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;">
+                <span data-tbp-dot="${p.key}" style="width:8px;height:8px;border-radius:50%;background:${p.color};flex-shrink:0;"></span>
+                <span style="font-size:11.5px;font-weight:700;color:#e6d6c7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.label}</span>
+              </span>
+              <div style="display:flex;align-items:center;gap:3px;flex-shrink:0;">
+                <button type="button" data-tbp-step="-1" data-tbp-key="${p.key}" style="width:22px;height:24px;padding:0;line-height:1;font-size:14px;font-weight:700;border:1px solid rgba(255,255,255,0.18);background:#1b1512;color:#f3dfd0;border-radius:4px;cursor:pointer;">−</button>
+                <input type="number" data-tbp-cur="${p.key}" value="${p.cur}" style="width:36px;height:24px;padding:0 2px;font-size:12px;font-weight:700;text-align:center;font-family:ui-monospace,monospace;background:#120e0c;color:#fff;border:1px solid rgba(218,156,96,0.45);border-radius:4px;">
+                <span style="font-size:11px;opacity:0.6;">/</span>
+                <input type="number" min="0" data-tbp-max="${p.key}" value="${p.max}" style="width:36px;height:24px;padding:0 2px;font-size:12px;text-align:center;font-family:ui-monospace,monospace;background:#120e0c;color:#c9b8aa;border:1px solid rgba(255,255,255,0.16);border-radius:4px;">
+                <button type="button" data-tbp-step="1" data-tbp-key="${p.key}" style="width:22px;height:24px;padding:0;line-height:1;font-size:14px;font-weight:700;border:1px solid rgba(255,255,255,0.18);background:#1b1512;color:#f3dfd0;border-radius:4px;cursor:pointer;">+</button>
+              </div>
+            </div>
+          `).join("")}
+        </div>`
+      : "";
+
+    tokenBodyPopoverEl.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:7px;margin-bottom:6px;">
+        <strong style="font-size:14px;color:#f6cfa8;text-transform:uppercase;letter-spacing:0.04em;">${token.name || "Token"} · Saúde</strong>
+        <button type="button" id="tbp-close" class="btn btn-ghost sheets-mini-btn" style="font-size:15px;padding:2px 8px;">×</button>
+      </div>
+      <div id="tbp-svg-wrap">${built.svg}</div>
+      ${editRowsHtml}
+    `;
+    const closeBtn = tokenBodyPopoverEl.querySelector("#tbp-close");
+    if (closeBtn) closeBtn.addEventListener("click", () => { tokenBodyPopoverEl.hidden = true; });
+
+    if (canEdit && typeof onUpdateSheetHealthPart === "function") {
+      const applyPartEdit = (partKey) => {
+        const curEl = tokenBodyPopoverEl.querySelector(`input[data-tbp-cur="${partKey}"]`);
+        const maxEl = tokenBodyPopoverEl.querySelector(`input[data-tbp-max="${partKey}"]`);
+        const nextCur = Math.round(Number(curEl?.value) || 0);
+        const nextMax = Math.max(0, Math.round(Number(maxEl?.value) || 0));
+        onUpdateSheetHealthPart(token.sheetId, partKey, nextCur, nextMax);
+        const liveSh = typeof getShPop === "function" ? getShPop(token.sheetId) : null;
+        const liveParts = liveSh?.health?.parts && typeof liveSh.health.parts === "object" ? { ...liveSh.health.parts } : { ...parts };
+        liveParts[partKey] = { ...(liveParts[partKey] || {}), pvCur: nextCur, pvMax: nextMax };
+        refreshTokenBodyPopoverFromSheet(token.sheetId, liveParts);
+        scheduleRender();
+      };
+      tokenBodyPopoverEl.querySelectorAll("input[data-tbp-cur], input[data-tbp-max]").forEach((inp) => {
+        const partKey = inp.dataset.tbpCur || inp.dataset.tbpMax;
+        inp.addEventListener("input", () => applyPartEdit(partKey));
+        inp.addEventListener("change", () => applyPartEdit(partKey));
+      });
+      tokenBodyPopoverEl.querySelectorAll("button[data-tbp-step]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const partKey = btn.dataset.tbpKey;
+          const delta = Number(btn.dataset.tbpStep) || 0;
+          const curEl = tokenBodyPopoverEl.querySelector(`input[data-tbp-cur="${partKey}"]`);
+          if (!curEl) return;
+          curEl.value = String((Math.round(Number(curEl.value) || 0)) + delta);
+          applyPartEdit(partKey);
+        });
+      });
+    }
+
+    const left = Math.max(10, Math.min(window.innerWidth - 514, (Number(clientX) || 200) + 12));
+    const top = Math.max(10, Math.min(window.innerHeight - (canEdit ? 380 : 265), (Number(clientY) || 200) - 60));
+    tokenBodyPopoverEl.style.left = `${left}px`;
+    tokenBodyPopoverEl.style.top = `${top}px`;
+    tokenBodyPopoverEl.dataset.openedAt = String(performance.now());
+    tokenBodyPopoverEl.hidden = false;
+  }
+
   function openTokenBarsModal(token) {
     if (!token || !tokenBarsModal || (token.kind !== "npc" && token.kind !== "prop")) return;
     editingBarsTokenId = token.id;
     const bars = getNpcBars(token);
-    tokenBarsTitle.textContent = `Barras — ${token.name || "NPC"}`;
+    const isPropTok = token.kind === "prop";
+    const pvRowEl = document.getElementById("token-bars-pv-row");
+    if (pvRowEl) pvRowEl.hidden = !isPropTok;
+    tokenBarsTitle.textContent = isPropTok ? `PV — ${token.name || "Objeto"}` : `Barras (PM/PE/DC) — ${token.name || "NPC"}`;
     npcPvCurInput.value = String(bars.pvCur);
     npcPvMaxInput.value = String(bars.pvMax);
     npcPmCurInput.value = String(bars.pmCur);
@@ -1154,7 +1366,7 @@ export function createBoardController(getContext) {
     if (npcDcCurInput) npcDcCurInput.value = String(bars.dcCur);
     if (npcDcMaxInput) npcDcMaxInput.value = String(bars.dcMax);
     tokenBarsModal.hidden = false;
-    npcPvCurInput.focus();
+    (isPropTok ? npcPvCurInput : npcPmCurInput).focus();
   }
 
   function getTokenScale(token) {
@@ -2775,9 +2987,9 @@ export function createBoardController(getContext) {
     activeRollConfirmHandler = null;
   }
 
-  function openRollConfirmModal({ title, summary, targetsText, costsText, canBoost, dcCur, dcMax, onConfirm }) {
+  function openRollConfirmModal({ title, summary, targetsText, costsText, canBoost, dcCur, dcMax, showPartPicker = false, defaultPart = "body", onConfirm }) {
     if (!rollConfirmModal) {
-      if (typeof onConfirm === "function") onConfirm(false);
+      if (typeof onConfirm === "function") onConfirm(false, defaultPart);
       return;
     }
     if (rollConfirmTitleEl) rollConfirmTitleEl.textContent = title || "Confirmar ataque";
@@ -2786,6 +2998,15 @@ export function createBoardController(getContext) {
     if (rollConfirmCostsEl) {
       rollConfirmCostsEl.textContent = costsText || "";
       rollConfirmCostsEl.hidden = !costsText;
+    }
+    selectedRollConfirmPart = BODY_PART_LABELS[defaultPart] ? defaultPart : "body";
+    if (rollConfirmPartWrap) {
+      rollConfirmPartWrap.hidden = !showPartPicker;
+      if (rollConfirmPartsEl) {
+        rollConfirmPartsEl.querySelectorAll("button[data-part]").forEach((b) => {
+          b.classList.toggle("is-active", b.dataset.part === selectedRollConfirmPart);
+        });
+      }
     }
     if (rollConfirmBoostWrap) {
       rollConfirmBoostWrap.hidden = !canBoost;
@@ -3473,15 +3694,28 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
-    // Barras compactas de PV / PM / PE acima de tokens NPC
+    // Barras compactas acima dos tokens: PM / PE / DC para NPCs e Jogadores (sem PV, que fica na silhueta); apenas PV para props
     let barsExtraY = 0;
-    if (token.kind === "npc" || token.kind === "prop") {
+    if (token.kind === "npc" || token.kind === "player" || token.kind === "prop") {
       const b = getNpcBars(token);
       const activeBars = [];
-      if (b.pvMax > 0) activeBars.push({ cur: b.pvCur, max: b.pvMax, color: "#c95a5a" });
-      if (b.pmMax > 0) activeBars.push({ cur: b.pmCur, max: b.pmMax, color: "#5a8ec9" });
-      if (b.peMax > 0) activeBars.push({ cur: b.peCur, max: b.peMax, color: "#c9ab4f" });
-      if (b.dcMax > 0) activeBars.push({ cur: b.dcCur, max: b.dcMax, color: "#e6b94c" });
+      if (token.kind === "prop") {
+        if (b.pvMax > 0) activeBars.push({ cur: b.pvCur, max: b.pvMax, color: "#c95a5a" });
+      } else {
+        const { getSheetById: getShBar, getSheetStatsById: getStBar } = getContext();
+        const shBar = token.sheetId && typeof getShBar === "function" ? getShBar(token.sheetId) : null;
+        const stBar = token.sheetId && typeof getStBar === "function" ? getStBar(token.sheetId) : null;
+        const curBars = shBar?.currentBars || {};
+        const pmMax = b.pmMax > 0 ? b.pmMax : Math.max(0, Number(curBars.pmMax) || Number(stBar?.pmMax) || 0);
+        const pmCur = b.pmMax > 0 ? b.pmCur : (curBars.pmMax > 0 ? Number(curBars.pmCur) || 0 : pmMax);
+        const peMax = b.peMax > 0 ? b.peMax : Math.max(0, Number(curBars.peMax) || Number(stBar?.peMax) || 0);
+        const peCur = b.peMax > 0 ? b.peCur : (curBars.peMax > 0 ? Number(curBars.peCur) || 0 : peMax);
+        const dcMax = b.dcMax > 0 ? b.dcMax : Math.max(0, Number(stBar?.dcMax) || 0);
+        const dcCur = b.dcMax > 0 ? b.dcCur : (token.dcCur !== undefined ? Math.max(0, Number(token.dcCur) || 0) : dcMax);
+        if (pmMax > 0) activeBars.push({ cur: pmCur, max: pmMax, color: "#5a8ec9" });
+        if (peMax > 0) activeBars.push({ cur: peCur, max: peMax, color: "#c9ab4f" });
+        if (dcMax > 0) activeBars.push({ cur: dcCur, max: dcMax, color: "#e6b94c" });
+      }
 
       if (activeBars.length > 0) {
         const bw = Math.max(46, Math.min(88, radius * 1.8));
@@ -3502,15 +3736,73 @@ export function createBoardController(getContext) {
         });
         ctx.restore();
 
-        npcBarHitboxes.push({
-          tokenId: token.id,
-          x1: bx - 3,
-          y1: by - 3,
-          x2: bx + bw + 3,
-          y2: by + totalH + 3
-        });
+        if (token.kind === "npc" || token.kind === "prop") {
+          npcBarHitboxes.push({
+            tokenId: token.id,
+            x1: bx - 3,
+            y1: by - 3,
+            x2: bx + bw + 3,
+            y2: by + totalH + 3
+          });
+        }
         barsExtraY = totalH + 4;
       }
+    }
+
+    // Mini-botão de Silhueta (Cabeça, Corpo, Braços, Pernas) para todo token com ficha vinculada
+    if (token.sheetId && token.kind !== "info" && token.kind !== "prop") {
+      const { getSheetById: getShMini } = getContext();
+      const shMini = typeof getShMini === "function" ? getShMini(token.sheetId) : null;
+      const partsObj = shMini?.health?.parts || {};
+      let worstPct = 1;
+      let hasAnyMax = false;
+      for (const pk of ["head", "body", "armLeft", "armRight", "legLeft", "legRight"]) {
+        const p = partsObj[pk];
+        if (p && Number(p.pvMax) > 0) {
+          hasAnyMax = true;
+          worstPct = Math.min(worstPct, Math.max(0, Number(p.pvCur) || 0) / Number(p.pvMax));
+        }
+      }
+      if (!hasAnyMax && token.kind === "npc") {
+        const nb = getNpcBars(token);
+        if (nb.pvMax > 0) worstPct = Math.max(0, nb.pvCur) / nb.pvMax;
+      }
+      const badgeCol = worstPct <= 0 ? "#66615d" : worstPct < 0.35 ? "#ff6b6b" : worstPct < 0.7 ? "#f5c84c" : "#5ad484";
+      const bs = 14;
+      const mbx = x + Math.max(23, Math.min(44, radius * 0.9)) + 4;
+      const mby = drawY - radius - (badgeItems.length > 0 ? 22 : 6) - bs;
+      ctx.save();
+      ctx.fillStyle = "rgba(18, 14, 12, 0.92)";
+      ctx.strokeStyle = badgeCol;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(mbx, mby, bs, bs, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = badgeCol;
+      ctx.beginPath();
+      ctx.arc(mbx + 7, mby + 4, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = badgeCol;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(mbx + 7, mby + 6);
+      ctx.lineTo(mbx + 7, mby + 10);
+      ctx.moveTo(mbx + 4, mby + 7.5);
+      ctx.lineTo(mbx + 10, mby + 7.5);
+      ctx.moveTo(mbx + 7, mby + 10);
+      ctx.lineTo(mbx + 5, mby + 12.5);
+      ctx.moveTo(mbx + 7, mby + 10);
+      ctx.lineTo(mbx + 9, mby + 12.5);
+      ctx.stroke();
+      ctx.restore();
+      npcBodyHitboxes.push({
+        tokenId: token.id,
+        x1: mbx - 6,
+        y1: mby - 6,
+        x2: mbx + bs + 6,
+        y2: mby + bs + 6
+      });
     }
 
     const activeTurnCombat = getActiveCombat();
@@ -4217,6 +4509,7 @@ export function createBoardController(getContext) {
     }
 
     npcBarHitboxes.length = 0;
+    npcBodyHitboxes.length = 0;
     const list = getVisibleMapTokens()
       .map((token) => ({
         token,
@@ -6250,7 +6543,7 @@ export function createBoardController(getContext) {
       const barsBtn = document.createElement("button");
       barsBtn.type = "button";
       barsBtn.className = "ctx-item";
-      barsBtn.textContent = "Barras (PV/PM/PE)";
+      barsBtn.textContent = token.kind === "prop" ? "Barras (PV)" : "Barras (PM/PE/DC)";
       barsBtn.addEventListener("click", () => {
         closeContextMenu();
         openTokenBarsModal(token);
@@ -8671,7 +8964,11 @@ export function createBoardController(getContext) {
               canBoost,
               dcCur: cDcCur,
               dcMax: cDcMax,
-              onConfirm: (wantBoost) => {
+              showPartPicker: !r.isPushManeuver && !r.isGrappleAttempt,
+              defaultPart: "body",
+              onConfirm: (wantBoost, targetPart = "body") => {
+                const effTargetPart = (!r.isPushManeuver && !r.isGrappleAttempt && BODY_PART_LABELS[targetPart]) ? targetPart : "body";
+                const partTag = (!r.isPushManeuver && !r.isGrappleAttempt) ? ` [${BODY_PART_LABELS[effTargetPart]}]` : "";
                 let formulaFinal = String(r.formula || "");
                 if (totalHitPen > 0) formulaFinal = `${formulaFinal}-${totalHitPen}`;
                 let dcCost = Math.max(0, Number(r.costDc) || 0);
@@ -8812,7 +9109,7 @@ export function createBoardController(getContext) {
                   if (typeof onExecuteTokenRoll === "function") {
                     const rollPromise = onExecuteTokenRoll({
                       tokenName: frozenCasterTok.name,
-                      title: `${r.title}${boostedLabel} → ${names}`,
+                      title: `${r.title}${boostedLabel}${partTag} → ${names}`,
                       formula: formulaFinal,
                       costPm: Math.max(0, Number(r.costPm) || 0),
                       costPe: Math.max(0, Number(r.costPe) || 0),
@@ -8835,7 +9132,7 @@ export function createBoardController(getContext) {
                           const acVal = Number(res.total);
                           // Aguarda 0.55s para o efeito congelar no meio do caminho antes do modal de Defesa
                           window.setTimeout(() => {
-                            openDefenseQueue(frozenCasterTok, hitTargetTokens, r, acVal);
+                            openDefenseQueue(frozenCasterTok, hitTargetTokens, r, acVal, effTargetPart);
                           }, 550);
                         }
                       }).catch(() => {});
@@ -8845,6 +9142,21 @@ export function createBoardController(getContext) {
               }
             });
             return;
+          }
+        }
+      }
+
+      if (event.button === 0 && npcBodyHitboxes.length > 0) {
+        for (let i = npcBodyHitboxes.length - 1; i >= 0; i--) {
+          const hb = npcBodyHitboxes[i];
+          if (world.x >= hb.x1 && world.x <= hb.x2 && world.y >= hb.y1 && world.y <= hb.y2) {
+            const t = tokens[hb.tokenId];
+            if (t) {
+              event.stopPropagation();
+              event.preventDefault();
+              openTokenBodyPopover({ id: hb.tokenId, ...t }, event.clientX, event.clientY);
+              return;
+            }
           }
         }
       }
@@ -8879,8 +9191,26 @@ export function createBoardController(getContext) {
             pathHoverCell = cell;
             switchToMapFloor(wpProbe.mapId);
           } else {
-            pathWaypoints.push({ q: cell.q, r: cell.r, mapId: map.id });
-            rebuildPathPreview(cell, map);
+            const lastWp = pathWaypoints.length > 0 ? pathWaypoints[pathWaypoints.length - 1] : null;
+            if (!lastWp || lastWp.q !== cell.q || lastWp.r !== cell.r || lastWp.mapId !== map.id) {
+              pathWaypoints.push({ q: cell.q, r: cell.r, mapId: map.id });
+            }
+            if (pathPreview.length === 0) {
+              rebuildPathPreview(cell, map);
+            } else {
+              const tail = pathPreview[pathPreview.length - 1];
+              if (tail.q !== cell.q || tail.r !== cell.r) {
+                const seg = findCellPath(tail, cell, cellSet, map);
+                if (seg && seg.length > 1) {
+                  const merged = [...pathPreview];
+                  for (let si = 1; si < seg.length; si++) {
+                    merged.push(seg[si]);
+                  }
+                  pathPreview = merged;
+                }
+              }
+            }
+            pathHoverCell = cell;
           }
           scheduleRender();
           return;
@@ -9290,10 +9620,17 @@ export function createBoardController(getContext) {
           const anchor = pathWaypoints.length > 0
             ? pathWaypoints[pathWaypoints.length - 1]
             : { q: Number(tok.q) || 0, r: Number(tok.r) || 0 };
-          // Encontra onde começa o trecho livre (após o último waypoint fixado com Ctrl)
-          const anchorIdx = pathWaypoints.length > 0
-            ? pathPreview.findIndex((p) => p.q === anchor.q && p.r === anchor.r)
-            : 0;
+          // Encontra onde começa o trecho livre (última ocorrência do waypoint fixado com Ctrl)
+          let anchorIdx = 0;
+          if (pathWaypoints.length > 0) {
+            anchorIdx = -1;
+            for (let pi = pathPreview.length - 1; pi >= 0; pi--) {
+              if (pathPreview[pi].q === anchor.q && pathPreview[pi].r === anchor.r) {
+                anchorIdx = pi;
+                break;
+              }
+            }
+          }
           if (pathPreview.length === 0 || anchorIdx < 0) {
             rebuildPathPreview(cell, map);
           } else {
@@ -9963,8 +10300,9 @@ export function createBoardController(getContext) {
     rollConfirmOkBtn.addEventListener("click", () => {
       const fn = activeRollConfirmHandler;
       const wantBoost = Boolean(rollConfirmBoostCheck && rollConfirmBoostCheck.checked);
+      const chosenPart = selectedRollConfirmPart || "body";
       closeRollConfirmModal();
-      if (typeof fn === "function") fn(wantBoost);
+      if (typeof fn === "function") fn(wantBoost, chosenPart);
     });
   }
   if (rollConfirmCancelBtn) rollConfirmCancelBtn.addEventListener("click", closeRollConfirmModal);
@@ -9977,6 +10315,9 @@ export function createBoardController(getContext) {
 
   function syncTokenFromSheet(sheetId, sheetData, stats, isInitialLoad = false) {
     if (!sheetId || !sheetData) return;
+    if (sheetData.health && typeof sheetData.health.parts === "object") {
+      refreshTokenBodyPopoverFromSheet(sheetId, sheetData.health.parts);
+    }
     const { db } = getContext();
     if (isInitialLoad && db && Object.keys(tokens).length === 0) return;
     const tokenId = `sh_${sheetId}`;
@@ -11175,9 +11516,25 @@ export function createBoardController(getContext) {
   let activeDefenseCtx = null;
   let selectedDefAction = "dodge";
 
-  function openDefenseQueue(attackerTok, targetList, rollDef, acTotal) {
+  function applySheetPartDamage(targetTok, partKey, dmgAmt) {
+    const amt = Math.max(0, Math.round(Number(dmgAmt) || 0));
+    if (!targetTok || !targetTok.sheetId || amt <= 0) return;
+    const effPart = BODY_PART_LABELS[partKey] ? partKey : "body";
+    const { getSheetById, onUpdateSheetHealthPart } = getContext();
+    if (typeof getSheetById !== "function" || typeof onUpdateSheetHealthPart !== "function") return;
+    const sh = getSheetById(targetTok.sheetId);
+    const curPart = sh?.health?.parts?.[effPart] || {};
+    const curMax = Math.max(0, Math.round(Number(curPart.pvMax) || 0));
+    if (curMax <= 0) return;
+    const nextCur = Math.max(0, Math.round(Number(curPart.pvCur) || 0) - amt);
+    onUpdateSheetHealthPart(targetTok.sheetId, effPart, nextCur, curMax);
+    refreshTokenBodyPopoverFromSheet(targetTok.sheetId);
+  }
+
+  function openDefenseQueue(attackerTok, targetList, rollDef, acTotal, targetPart = "body") {
     if (!defenseModal || !Array.isArray(targetList) || targetList.length === 0) return;
-    defenseQueue = targetList.map((t) => ({ attackerTok, targetTok: t, rollDef, acTotal }));
+    const effPart = BODY_PART_LABELS[targetPart] ? targetPart : (BODY_PART_LABELS[rollDef?.targetPart] ? rollDef.targetPart : "body");
+    defenseQueue = targetList.map((t) => ({ attackerTok, targetTok: t, rollDef, acTotal, targetPart: effPart }));
     showNextDefensePrompt();
   }
 
@@ -11222,7 +11579,8 @@ export function createBoardController(getContext) {
     }
     const ctxDef = defenseQueue.shift();
     activeDefenseCtx = ctxDef;
-    const { attackerTok, targetTok, rollDef, acTotal } = ctxDef;
+    const { attackerTok, targetTok, rollDef, acTotal, targetPart = "body" } = ctxDef;
+    const partLabel = BODY_PART_LABELS[targetPart] || "Corpo";
     const { getSheetById, getSheetStatsById } = getContext();
     const atkSheet = attackerTok.sheetId && typeof getSheetById === "function" ? getSheetById(attackerTok.sheetId) : null;
     const atkStats = attackerTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(attackerTok.sheetId) : null;
@@ -11258,7 +11616,10 @@ export function createBoardController(getContext) {
     } else if (estDb <= 0 && allowDn) {
       estDb = atkStats ? Math.max(0, Number(atkStats.dn) || 0) : 6;
     }
-    const estRd = defStats ? Math.max(0, Number(defStats.rd) || 0) : 0;
+    const partObjRd = defSheet?.health?.parts?.[targetPart];
+    const estRd = partObjRd && partObjRd.rdBase !== undefined
+      ? Math.max(0, (Number(partObjRd.rdBase) || 0) + (Number(defSheet?.health?.rdMod) || 0))
+      : (defStats ? Math.max(0, Number(defStats.rd) || 0) : 0);
     const estEq = defSheet?.health ? Math.max(0, Number(defSheet.health.eqBase) || 0) + (Number(defSheet.health.eqMod) || 0) : 0;
     const defBars = (targetTok.kind === "npc" || targetTok.kind === "prop") ? getNpcBars(targetTok) : null;
     const dcCur = targetTok.kind === "prop"
@@ -11268,12 +11629,14 @@ export function createBoardController(getContext) {
         : (targetTok.dcCur !== undefined ? Math.max(0, Number(targetTok.dcCur) || 0) : (defStats ? Number(defStats.dcMax) || 1 : 1)));
     const hasDc = targetTok.kind === "prop" ? false : dcCur > 0;
 
-    defenseTitleEl.textContent = `Defesa · ${targetTok.name}`;
+    defenseTitleEl.textContent = (!rollDef?.isPushManeuver && !rollDef?.isGrappleAttempt)
+      ? `Defesa · ${targetTok.name} [${partLabel}]`
+      : `Defesa · ${targetTok.name}`;
     defenseSummaryEl.textContent = rollDef?.isGrappleAttempt
       ? `${attackerTok.name} tentou Agarrar — Acerto: ${acTotal} (sem dano · se acertar, Teste Resistido Desarmado + Força ± Tamanho)`
       : rollDef?.isPushManeuver
         ? `${attackerTok.name} tentou Empurrar — Acerto: ${acTotal} (sem dano · empurra pela diferença de Força, mín. 1m)`
-        : `${attackerTok.name} usou ${rollDef?.title || "Acerto"} — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}`;
+        : `${attackerTok.name} usou ${rollDef?.title || "Acerto"} [${partLabel}] — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}`;
     if (defDbInput) defDbInput.value = String(estDb);
     if (defRdInput) defRdInput.value = String(estRd);
     if (defEqInput) defEqInput.value = String(estEq);
@@ -11605,7 +11968,8 @@ export function createBoardController(getContext) {
       scheduleRender();
       return;
     }
-    const { attackerTok, targetTok, acTotal, rollDef } = activeDefenseCtx;
+    const { attackerTok, targetTok, acTotal, rollDef, targetPart = "body" } = activeDefenseCtx;
+    const partLabel = BODY_PART_LABELS[targetPart] || "Corpo";
     const isPush = Boolean(rollDef?.isPushManeuver);
     const isGrab = Boolean(rollDef?.isGrappleAttempt);
     const { onCombatLog } = getContext();
@@ -11622,6 +11986,7 @@ export function createBoardController(getContext) {
     const patch = {};
     let died = false;
     if (dbAdj > 0 && tokRef) {
+      if (!isPush && !isGrab) applySheetPartDamage(targetTok, targetPart, dbAdj);
       const bars = getNpcBars(tokRef);
       if (bars.pvMax > 0) {
         const nextPv = Math.max(0, bars.pvCur - dbAdj);
@@ -11648,7 +12013,7 @@ export function createBoardController(getContext) {
         onCombatLog(`💨 ${attackerTok.name} acertou Empurrar em ${targetTok.name} (sem dano)!`);
       } else {
         const reasonTag = isBareDefense ? "Defesa Nua · 0 DC" : "sem defesa";
-        onCombatLog(`${targetTok.name} [${reasonTag}] · Acerto ${acTotal} · Dano Base ${db} − Redução de Dano ${rd} = Dano Efetivo ${dbAdj} PV${died ? " · CAÍDO (X)" : ""}`);
+        onCombatLog(`${targetTok.name} [${reasonTag} · ${partLabel}] · Acerto ${acTotal} · Dano Base ${db} − Redução de Dano ${rd} = Dano Efetivo ${dbAdj} PV${died ? " · CAÍDO (X)" : ""}`);
       }
     }
 
@@ -11701,7 +12066,8 @@ export function createBoardController(getContext) {
   if (defenseRollBtn) {
     defenseRollBtn.addEventListener("click", () => {
       if (!activeDefenseCtx) return;
-      const { attackerTok, targetTok, acTotal, rollDef } = activeDefenseCtx;
+      const { attackerTok, targetTok, acTotal, rollDef, targetPart = "body" } = activeDefenseCtx;
+    const partLabel = BODY_PART_LABELS[targetPart] || "Corpo";
       const isPush = Boolean(rollDef?.isPushManeuver);
       const isGrab = Boolean(rollDef?.isGrappleAttempt);
       const { rollExpr, onCombatLog, onExecuteTokenRoll } = getContext();
@@ -11753,6 +12119,7 @@ export function createBoardController(getContext) {
           const patch = {};
           let died = false;
           if (dmg.de > 0 && tokRef) {
+            if (!isPush && !isGrab) applySheetPartDamage(targetTok, targetPart, dmg.de);
             const bars = getNpcBars(tokRef);
             if (bars.pvMax > 0) {
               const nextPv = Math.max(0, bars.pvCur - dmg.de);
@@ -11790,7 +12157,7 @@ export function createBoardController(getContext) {
           if (Object.keys(patch).length > 0) saveTokenPatch(targetTok.id, patch);
 
           const verdict = success ? `SUCESSO! (${defWordMap[actDef.key] || "DEFENDEU!"})` : `FALHOU! (Dano Efetivo ${dmg.de} PV)`;
-          const summary = `${targetTok.name} [${actDef.label}] · Defesa ${dfTotal} vs Acerto ${acTotal} · Margem de Sucesso ${dmg.ms >= 0 ? `+${dmg.ms}` : dmg.ms} · Dano Base ${db} − Redução de Dano ${rd} = ${dmg.dbAdj} → ${verdict}${extras.length ? ` · ${extras.join(" · ")}` : ""}`;
+          const summary = `${targetTok.name} [${actDef.label} · ${partLabel}] · Defesa ${dfTotal} vs Acerto ${acTotal} · Margem de Sucesso ${dmg.ms >= 0 ? `+${dmg.ms}` : dmg.ms} · Dano Base ${db} − Redução de Dano ${rd} = ${dmg.dbAdj} → ${verdict}${extras.length ? ` · ${extras.join(" · ")}` : ""}`;
           if (typeof onCombatLog === "function") onCombatLog(summary);
 
           // Libera o efeito visual congelado para terminar de chegar no alvo!

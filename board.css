@@ -2240,3 +2240,60 @@
   font-weight: 800;
   color: #ff9c92;
 }
+
+.roll-confirm-part-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(218, 156, 96, 0.28);
+}
+
+.roll-confirm-part-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f3d2b0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.roll-confirm-part-label small {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: rgba(244, 235, 225, 0.58);
+  margin-left: 4px;
+}
+
+.roll-confirm-parts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.rc-part-btn {
+  padding: 5px 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(22, 18, 15, 0.92);
+  color: #dfd2c6;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.rc-part-btn:hover {
+  border-color: rgba(240, 190, 150, 0.55);
+  color: #fff;
+}
+
+.rc-part-btn.is-active {
+  background: rgba(218, 156, 96, 0.24);
+  border-color: rgba(240, 190, 150, 0.9);
+  color: #ffe3c4;
+  box-shadow: 0 0 0 1px rgba(240, 190, 150, 0.25) inset;
+}

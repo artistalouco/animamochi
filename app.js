@@ -17,11 +17,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261232r";
+import { createBoardController } from "./board.js?v=20261233b";
 import { createWhispersController } from "./whispers.js?v=20261227be";
 import { createLogsController } from "./logs.js?v=20261227be";
 import { createSfx } from "./sfx.js?v=20261227be";
-import { createSheetsController } from "./sheets.js?v=20261232e";
+import { createSheetsController } from "./sheets.js?v=20261232v";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -327,6 +327,12 @@ const boardController = createBoardController(() => ({
   rollExpr: rollExpression,
   getSheetById: (id) => (sheetsController && typeof sheetsController.getSheetById === "function" ? sheetsController.getSheetById(id) : null),
   getSheetStatsById: (id) => (sheetsController && typeof sheetsController.getSheetStatsById === "function" ? sheetsController.getSheetStatsById(id) : null),
+  canEditSheetById: (id) => (sheetsController && typeof sheetsController.canEditSheetById === "function" ? sheetsController.canEditSheetById(id) : false),
+  onUpdateSheetHealthPart: (sheetId, partKey, pvCur, pvMax) => (
+    sheetsController && typeof sheetsController.updateSheetHealthPart === "function"
+      ? sheetsController.updateSheetHealthPart(sheetId, partKey, pvCur, pvMax)
+      : false
+  ),
   onCombatLog: (msg) => appendNotice(msg),
   onSyncTokenBarsToSheet: (sheetId, bars) => {
     if (sheetsController && typeof sheetsController.syncVitalsToSheet === "function") {
@@ -1388,7 +1394,7 @@ if (bodySvg) {
 
 if (bodyCloseBtn) {
   bodyCloseBtn.addEventListener("click", () => {
-    bodyModal.hidden = true;
+    if (bodyModal) bodyModal.hidden = true;
   });
 }
 
@@ -1402,7 +1408,7 @@ if (bodyForm) {
   bodyForm.addEventListener("submit", (ev) => {
     ev.preventDefault();
     persistBodyDraft();
-    bodyModal.hidden = true;
+    if (bodyModal) bodyModal.hidden = true;
   });
 }
 
@@ -1449,44 +1455,7 @@ if (statForm) {
 
 function buildStatRow(def, sheet, isSelf, user = null) {
   if (def.curKey === "pvCur") {
-    const pvRow = document.createElement("div");
-    pvRow.className = "stat-pv-row";
-
-    const pvBtn = document.createElement("button");
-    pvBtn.type = "button";
-    pvBtn.className = "stat-pv-btn";
-    pvBtn.textContent = "Pontos de Vida";
-    pvBtn.title = isSelf ? "Abrir Pontos de Vida & RD" : `Ver Pontos de Vida de ${user?.name || "jogador"}`;
-    pvBtn.addEventListener("click", () => openBodyModal(user, isSelf));
-
-    const movWrap = document.createElement("label");
-    movWrap.className = "stat-mov-wrap";
-    movWrap.title = "Deslocamento por ação (em metros/unidade do mapa)";
-    const movTag = document.createElement("span");
-    movTag.className = "stat-mov-tag";
-    movTag.textContent = "Mov";
-    if (isSelf) {
-      const movInput = document.createElement("input");
-      movInput.type = "text";
-      movInput.inputMode = "numeric";
-      movInput.maxLength = 5;
-      movInput.className = "stat-mov-input";
-      movInput.value = sheet.mov ?? "4";
-      movInput.addEventListener("input", () => {
-        if (!currentSession) return;
-        currentSession.sheet.mov = movInput.value.trim().slice(0, 5) || "0";
-        scheduleSheetSave();
-      });
-      movWrap.append(movTag, movInput);
-    } else {
-      const movVal = document.createElement("span");
-      movVal.className = "stat-mov-readonly";
-      movVal.textContent = `${sheet.mov ?? "4"}`;
-      movWrap.append(movTag, movVal);
-    }
-
-    pvRow.append(pvBtn, movWrap);
-    return pvRow;
+    return null;
   }
 
   const wrap = document.createElement("div");
@@ -1610,7 +1579,8 @@ function renderUsers(users) {
     const stats = document.createElement("div");
     stats.className = "user-stats";
     for (const def of STAT_BARS) {
-      stats.appendChild(buildStatRow(def, sheet, isSelf, user));
+      const statRow = buildStatRow(def, sheet, isSelf, user);
+      if (statRow) stats.appendChild(statRow);
     }
 
     mainRow.append(avatar, stats);
@@ -3517,7 +3487,7 @@ document.addEventListener("keydown", (event) => {
     pinModal.hidden = true;
     logsController.close();
     statModal.hidden = true;
-    bodyModal.hidden = true;
+    if (bodyModal) bodyModal.hidden = true;
   }
 });
 
