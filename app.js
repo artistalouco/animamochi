@@ -17,7 +17,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261231z";
+import { createBoardController } from "./board.js?v=20261232b";
 import { createWhispersController } from "./whispers.js?v=20261227be";
 import { createLogsController } from "./logs.js?v=20261227be";
 import { createSfx } from "./sfx.js?v=20261227be";

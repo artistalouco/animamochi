@@ -60,7 +60,7 @@ import {
   computePathDistanceMetersPure,
   computePaForMetersPure,
   computeReachableCellsPure
-} from "./board-path.js?v=20261231t";
+} from "./board-path.js?v=20261232a";
 import {
   getRangePreviewCellsPure,
   getRollsArray,
@@ -138,6 +138,9 @@ export function createBoardController(getContext) {
   const terrainHDecBtn = document.getElementById("terrain-h-dec");
   const terrainHValEl = document.getElementById("terrain-h-val");
   const terrainHIncBtn = document.getElementById("terrain-h-inc");
+  const terrainDiffWaterBtn = document.getElementById("terrain-diff-water-btn");
+  const terrainDiffSnowBtn = document.getElementById("terrain-diff-snow-btn");
+  const terrainDiffCrackedBtn = document.getElementById("terrain-diff-cracked-btn");
   const floorsBarEl = document.getElementById("board-floors-bar");
   const terrainClearBtn = document.getElementById("terrain-clear-btn");
   const terrainGenOpenBtn = document.getElementById("terrain-gen-open-btn");
@@ -546,6 +549,7 @@ export function createBoardController(getContext) {
   let pendingTrapMove = null;
   let trapBarEl = null;
   let terrainColor = "grass";
+  let terrainDiffBrush = null; // null | "water" | "snow" | "cracked"
   let terrainHeight = 0;
   let isPaintingTerrain = false;
   let terrainPaintAdd = true;
@@ -1963,6 +1967,17 @@ export function createBoardController(getContext) {
     if (terrainEraseMode) return null;
     const map = getActiveMap();
     if (terrainEditMode === "height") {
+      if (terrainDiffBrush) {
+        if (!add) {
+          if (!cur) return null;
+          const copy = { ...cur };
+          delete copy.diff;
+          return copy;
+        }
+        const base = cur && TERRAIN_PALETTE[cur.c] ? { ...cur } : { c: terrainColor, h: terrainHeight };
+        base.diff = terrainDiffBrush;
+        return base;
+      }
       if (!add) return null;
       if (cur && TERRAIN_PALETTE[cur.c]) {
         return { ...cur, c: terrainColor, h: terrainHeight };
@@ -2008,6 +2023,9 @@ export function createBoardController(getContext) {
         const item = { c: v.c, h };
         if (Number.isInteger(Number(v.stair)) && Number(v.stair) >= 0 && Number(v.stair) <= 3) {
           item.stair = Number(v.stair);
+        }
+        if (v.diff === "water" || v.diff === "snow" || v.diff === "cracked") {
+          item.diff = v.diff;
         }
         if (Number.isInteger(Number(v.tx)) && Number.isInteger(Number(v.ty)) && Number(v.tx) >= 0 && Number(v.ty) >= 0) {
           item.tx = Number(v.tx);
@@ -2323,6 +2341,7 @@ export function createBoardController(getContext) {
         c: val.c,
         h: clampElevation(val.h),
         stair: Number.isInteger(Number(val.stair)) && Number(val.stair) >= 0 && Number(val.stair) <= 3 ? Number(val.stair) : null,
+        diff: (val.diff === "water" || val.diff === "snow" || val.diff === "cracked") ? val.diff : null,
         tx,
         ty,
         ts: val.ts || "",
@@ -2538,6 +2557,51 @@ export function createBoardController(getContext) {
         ctx.strokeStyle = pal.stroke;
         ctx.lineWidth = 1;
         ctx.stroke();
+        if (e.diff === "water") {
+          ctx.save();
+          ctx.beginPath();
+          topPts.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y + 5);
+            else ctx.lineTo(pt.x, pt.y + 5);
+          });
+          ctx.closePath();
+          ctx.fillStyle = "rgba(42, 138, 212, 0.50)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(150, 220, 255, 0.55)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.restore();
+        } else if (e.diff === "snow") {
+          ctx.save();
+          ctx.beginPath();
+          topPts.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y - 5);
+            else ctx.lineTo(pt.x, pt.y - 5);
+          });
+          ctx.closePath();
+          ctx.fillStyle = "rgba(240, 248, 255, 0.90)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(190, 215, 238, 0.78)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.restore();
+        } else if (e.diff === "cracked") {
+          const cx = topPts.reduce((s, p) => s + p.x, 0) / topPts.length;
+          const cy = topPts.reduce((s, p) => s + p.y, 0) / topPts.length;
+          ctx.save();
+          ctx.strokeStyle = "rgba(18, 14, 10, 0.65)";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(cx - 10, cy - 5);
+          ctx.lineTo(cx - 2, cy + 1);
+          ctx.lineTo(cx + 8, cy - 4);
+          ctx.moveTo(cx - 2, cy + 1);
+          ctx.lineTo(cx + 5, cy + 7);
+          ctx.moveTo(cx + 2, cy - 1);
+          ctx.lineTo(cx - 6, cy + 6);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (e.c === "none" && bgImg && !bgFlat && bounds) {
         // Puxa o recorte da imagem de fundo do mapa para o topo do bloco elevado
         ctx.save();
@@ -3206,10 +3270,12 @@ export function createBoardController(getContext) {
     ctx.globalAlpha = alpha;
     const isFallingPending = Boolean(token.fallingTo && token.fallingTo.mapId);
     const fallAnimY = token.id ? getTokenFallOffset(token.id) : 0;
+    const curCellDiff = curMapForSize?.terrain?.[`${Number(token.q) || 0},${Number(token.r) || 0}`]?.diff || null;
+    const diffSinkY = curCellDiff === "snow" ? 5 : (curCellDiff === "water" ? 3 : 0);
     const halfDropY = isFallingPending ? Math.max(18, getLayerViewGap(curMapForSize) * ELEV_STEP_PX * 0.45) : 0;
     const shake = token.id ? getTokenShakeOffset(token.id) : { dx: 0, dy: 0 };
-    if (shake.dx !== 0 || shake.dy !== 0 || fallAnimY !== 0 || halfDropY !== 0) {
-      ctx.translate(shake.dx, shake.dy + fallAnimY + halfDropY);
+    if (shake.dx !== 0 || shake.dy !== 0 || fallAnimY !== 0 || halfDropY !== 0 || diffSinkY !== 0) {
+      ctx.translate(shake.dx, shake.dy + fallAnimY + halfDropY + diffSinkY);
     }
 
     if (isIso && token.kind !== "info" && tokenElev > 0) {
@@ -5409,6 +5475,9 @@ export function createBoardController(getContext) {
       terrainModePaintBtn.classList.toggle("is-active", terrainEditMode === "paint" && canTileset);
     }
     if (terrainToolTileBtn) terrainToolTileBtn.classList.toggle("is-active", terrainBrushTool === "tile");
+    if (terrainDiffWaterBtn) terrainDiffWaterBtn.classList.toggle("is-active", terrainDiffBrush === "water");
+    if (terrainDiffSnowBtn) terrainDiffSnowBtn.classList.toggle("is-active", terrainDiffBrush === "snow");
+    if (terrainDiffCrackedBtn) terrainDiffCrackedBtn.classList.toggle("is-active", terrainDiffBrush === "cracked");
     if (terrainToolLineBtn) terrainToolLineBtn.classList.toggle("is-active", terrainBrushTool === "line");
     if (terrainToolRectBtn) terrainToolRectBtn.classList.toggle("is-active", terrainBrushTool === "rect");
     if (terrainToolStairBtn) terrainToolStairBtn.classList.toggle("is-active", terrainBrushTool === "stair" && !terrainEraseMode);
@@ -6541,8 +6610,26 @@ export function createBoardController(getContext) {
     });
   }
 
+  for (const [btn, kind] of [
+    [terrainDiffWaterBtn, "water"],
+    [terrainDiffSnowBtn, "snow"],
+    [terrainDiffCrackedBtn, "cracked"]
+  ]) {
+    if (!btn) continue;
+    btn.addEventListener("click", () => {
+      terrainDiffBrush = terrainDiffBrush === kind ? null : kind;
+      if (terrainDiffBrush) {
+        terrainEraseMode = false;
+        stairPlaceCell = null;
+      }
+      syncTerrainControls();
+      scheduleRender();
+    });
+  }
+
   document.querySelectorAll(".terrain-swatch[data-terrain]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      terrainDiffBrush = null;
       terrainColor = btn.dataset.terrain || "grass";
       useTilesetBrush = false;
       document.querySelectorAll(".terrain-swatch[data-terrain]").forEach((b) => {
