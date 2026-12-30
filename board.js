@@ -400,11 +400,48 @@ export function createBoardController(getContext) {
     scheduleRender();
   }
 
+  function isTokenVitalDown(tok) {
+    if (!tok) return false;
+    if (tok.sheetId && tok.kind !== "prop") {
+      const { getSheetById } = getContext();
+      const sh = typeof getSheetById === "function" ? getSheetById(tok.sheetId) : null;
+      const parts = sh?.health?.parts;
+      if (parts && typeof parts === "object") {
+        const head = parts.head;
+        const body = parts.body;
+        const hasVitalMax = (Number(head?.pvMax) > 0) || (Number(body?.pvMax) > 0);
+        if (hasVitalMax) {
+          return (Number(head?.pvMax) > 0 && Number(head?.pvCur) <= 0) ||
+                 (Number(body?.pvMax) > 0 && Number(body?.pvCur) <= 0);
+        }
+      }
+    }
+    const b = getNpcBars(tok);
+    return b.pvMax > 0 && b.pvCur <= 0;
+  }
+
+  function pickRandomFallPart(tok) {
+    const keys = ["head", "body", "armLeft", "armRight", "legLeft", "legRight"];
+    if (tok && tok.sheetId) {
+      const { getSheetById } = getContext();
+      const sh = typeof getSheetById === "function" ? getSheetById(tok.sheetId) : null;
+      const parts = sh?.health?.parts;
+      if (parts && typeof parts === "object") {
+        const valid = keys.filter((k) => Number(parts[k]?.pvMax) > 0);
+        if (valid.length > 0) return valid[Math.floor(Math.random() * valid.length)];
+      }
+    }
+    return keys[Math.floor(Math.random() * keys.length)];
+  }
+
   function applyFallDamage(tokenId, dropMeters) {
     const dmg = Math.max(1, Math.round(Number(dropMeters) || 0));
     if (dmg < 2 || !tokenId) return;
     const tok = tokens[tokenId];
     if (!tok) return;
+    const partKey = pickRandomFallPart(tok);
+    const partLabel = BODY_PART_LABELS[partKey] || "Corpo";
+    applySheetPartDamage(tok, partKey, dmg);
     const bars = getNpcBars(tok);
     const patch = {};
     let died = false;
@@ -413,7 +450,7 @@ export function createBoardController(getContext) {
       const nextBars = { ...(tok.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
       tok.bars = nextBars;
       patch.bars = nextBars;
-      if (nextPv <= 0) {
+      if ((tok.sheetId && tok.kind !== "prop") ? isTokenVitalDown(tok) : (nextPv <= 0)) {
         died = true;
         const curSt = Array.isArray(tok.statuses) ? [...tok.statuses] : [];
         if (!curSt.includes("down")) {
@@ -423,12 +460,24 @@ export function createBoardController(getContext) {
         }
       }
       saveTokenPatch(tokenId, patch);
+    } else if (tok.sheetId && tok.kind !== "prop" && isTokenVitalDown(tok)) {
+      died = true;
+      const curSt = Array.isArray(tok.statuses) ? [...tok.statuses] : [];
+      if (!curSt.includes("down")) {
+        curSt.push("down");
+        tok.statuses = curSt;
+        saveTokenPatch(tokenId, { statuses: curSt });
+      }
+    }
+    const { onCombatLog } = getContext();
+    if (typeof onCombatLog === "function") {
+      onCombatLog(`💥 ${tok.name || "Token"} sofreu ${dmg} PV de queda em ${partLabel}${died ? " · CAÍDO (X)" : ""}!`);
     }
     if (died) {
       triggerTokenShake([tokenId], 650);
-      triggerTokenPopup(tokenId, `-${dmg} PV · CAÍDO`, "#ff5252", 3200);
+      triggerTokenPopup(tokenId, `-${dmg} PV · ${partLabel} · CAÍDO`, "#ff5252", 3200);
     } else {
-      triggerTokenPopup(tokenId, `-${dmg} PV (Queda)`, "#ff8585", 2600);
+      triggerTokenPopup(tokenId, `-${dmg} PV · ${partLabel} (Queda)`, "#ff8585", 2800);
     }
   }
 
@@ -3612,8 +3661,7 @@ export function createBoardController(getContext) {
       }
 
       const activeCombat = getActiveCombat();
-      const npcBars = token.kind === "npc" ? getNpcBars(token) : null;
-      const isPvZero = Boolean(npcBars && npcBars.pvMax > 0 && npcBars.pvCur <= 0);
+      const isPvZero = isTokenVitalDown(token);
       const isMarkedDown =
         isPvZero ||
         Boolean(activeCombat && activeCombat.skipped && activeCombat.skipped[token.id]) ||
@@ -11297,6 +11345,9 @@ export function createBoardController(getContext) {
             const dmg = Math.max(1, climbHit.rise);
             triggerTokenFall(tokenId, Math.max(24, dmg * ELEV_STEP_PX * 0.65), 480);
             window.setTimeout(() => {
+              const partKey = pickRandomFallPart(liveTok);
+              const partLabel = BODY_PART_LABELS[partKey] || "Corpo";
+              applySheetPartDamage(liveTok, partKey, dmg);
               const bars = getNpcBars(liveTok);
               let died = false;
               if (bars.pvMax > 0) {
@@ -11304,17 +11355,21 @@ export function createBoardController(getContext) {
                 const nextBars = { ...(liveTok.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
                 const patch = { bars: nextBars };
                 liveTok.bars = nextBars;
-                if (nextPv <= 0) {
+                if ((liveTok.sheetId && liveTok.kind !== "prop") ? isTokenVitalDown(liveTok) : (nextPv <= 0)) {
                   died = true;
                   const curSt = Array.isArray(liveTok.statuses) ? [...liveTok.statuses] : [];
                   if (!curSt.includes("down")) { curSt.push("down"); liveTok.statuses = curSt; patch.statuses = curSt; }
                 }
                 saveTokenPatch(tokenId, patch);
+              } else if (liveTok.sheetId && liveTok.kind !== "prop" && isTokenVitalDown(liveTok)) {
+                died = true;
+                const curSt = Array.isArray(liveTok.statuses) ? [...liveTok.statuses] : [];
+                if (!curSt.includes("down")) { curSt.push("down"); liveTok.statuses = curSt; saveTokenPatch(tokenId, { statuses: curSt }); }
               }
               triggerTokenShake([tokenId], died ? 650 : 480);
-              triggerTokenPopup(tokenId, died ? `-${dmg} PV · CAÍDO` : `-${dmg} PV (QUEDA)`, died ? "#ff5252" : "#ff8585", died ? 3400 : 2600);
+              triggerTokenPopup(tokenId, died ? `-${dmg} PV · ${partLabel} · CAÍDO` : `-${dmg} PV · ${partLabel} (QUEDA)`, died ? "#ff5252" : "#ff8585", died ? 3400 : 2800);
               if (typeof onCombatLog === "function") {
-                onCombatLog(`🧗 ❌ ${liveTok.name || "Token"} [Escalada ${total} vs DT ${dt}] → FALHOU! Caiu ${dmg}m e sofreu ${dmg} PV de dano${died ? " · CAÍDO (X)" : ""}!`);
+                onCombatLog(`🧗 ❌ ${liveTok.name || "Token"} [Escalada ${total} vs DT ${dt}] → FALHOU! Caiu ${dmg}m e sofreu ${dmg} PV de dano em ${partLabel}${died ? " · CAÍDO (X)" : ""}!`);
               }
             }, 480);
           }
@@ -12015,7 +12070,7 @@ export function createBoardController(getContext) {
         const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
         tokRef.bars = nextBars;
         patch.bars = nextBars;
-        if (nextPv <= 0) {
+        if ((tokRef.sheetId && tokRef.kind !== "prop") ? isTokenVitalDown(tokRef) : (nextPv <= 0)) {
           died = true;
           const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
           if (!curSt.includes("down")) {
@@ -12023,6 +12078,14 @@ export function createBoardController(getContext) {
             tokRef.statuses = curSt;
             patch.statuses = curSt;
           }
+        }
+      } else if (tokRef.sheetId && tokRef.kind !== "prop" && isTokenVitalDown(tokRef)) {
+        died = true;
+        const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+        if (!curSt.includes("down")) {
+          curSt.push("down");
+          tokRef.statuses = curSt;
+          patch.statuses = curSt;
         }
       }
     }
@@ -12148,7 +12211,7 @@ export function createBoardController(getContext) {
               const nextBars = { ...(tokRef.bars || {}), pvCur: nextPv, pvMax: bars.pvMax };
               tokRef.bars = nextBars;
               patch.bars = nextBars;
-              if (nextPv <= 0) {
+              if ((tokRef.sheetId && tokRef.kind !== "prop") ? isTokenVitalDown(tokRef) : (nextPv <= 0)) {
                 died = true;
                 const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
                 if (!curSt.includes("down")) {
@@ -12156,6 +12219,14 @@ export function createBoardController(getContext) {
                   tokRef.statuses = curSt;
                   patch.statuses = curSt;
                 }
+              }
+            } else if (tokRef.sheetId && tokRef.kind !== "prop" && isTokenVitalDown(tokRef)) {
+              died = true;
+              const curSt = Array.isArray(tokRef.statuses) ? [...tokRef.statuses] : [];
+              if (!curSt.includes("down")) {
+                curSt.push("down");
+                tokRef.statuses = curSt;
+                patch.statuses = curSt;
               }
             }
           }
