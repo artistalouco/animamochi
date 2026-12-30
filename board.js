@@ -3704,6 +3704,35 @@ export function createBoardController(getContext) {
       ctx.restore();
     }
 
+    const isFlankedNow = token.kind !== "info" && token.kind !== "prop" && isTokenFlanked(token, getActiveMap()).flanked;
+    if (isFlankedNow) {
+      ctx.save();
+      traceTokenShape(token.kind, x, drawY, radius + 6);
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = "#ff9638";
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const flLabel = "⚔ FLANQUEADO";
+      ctx.font = "800 9.5px ui-monospace, monospace";
+      const flW = ctx.measureText(flLabel).width + 10;
+      const flH = 15;
+      const flX = x - flW / 2;
+      const flY = drawY + radius + 3;
+      ctx.fillStyle = "rgba(44, 18, 8, 0.94)";
+      ctx.strokeStyle = "#ff9638";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(flX, flY, flW, flH, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffd6a0";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(flLabel, x, flY + flH / 2 + 0.5);
+      ctx.restore();
+    }
+
     const badgeItems = [];
     if (hiddenForPlayers && isGm) badgeItems.push({ emoji: "🙈", dur: "" });
     const statusList = Array.isArray(token.statuses) ? token.statuses : [];
@@ -5361,6 +5390,26 @@ export function createBoardController(getContext) {
     return tokA.kind === "npc" && tokB.kind === "npc";
   }
 
+  function getTokenEffectiveDc(tok) {
+    if (!tok || tok.kind === "info" || tok.kind === "prop") return { dcCur: 0, dcMax: 0, hasZoc: false };
+    if ((Array.isArray(tok.statuses) && tok.statuses.includes("down")) || isTokenVitalDown(tok)) {
+      return { dcCur: 0, dcMax: 0, hasZoc: false };
+    }
+    const { getSheetStatsById } = getContext();
+    const st = tok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(tok.sheetId) : null;
+    if (tok.kind === "npc") {
+      const b = getNpcBars(tok);
+      const max = b.dcMax > 0 ? b.dcMax : Math.max(0, Math.round(Number(st?.dcMax) || 0));
+      const cur = b.dcMax > 0 ? Math.max(0, b.dcCur) : max;
+      if (max > 0 && cur <= 0) return { dcCur: 0, dcMax: max, hasZoc: false };
+      return { dcCur: cur, dcMax: max, hasZoc: true };
+    }
+    const max = Math.max(0, Math.round(Number(st?.dcMax) || 0));
+    const cur = tok.dcCur !== undefined ? Math.max(0, Math.round(Number(tok.dcCur) || 0)) : max;
+    if (max > 0 && cur <= 0) return { dcCur: 0, dcMax: max, hasZoc: false };
+    return { dcCur: cur, dcMax: max, hasZoc: true };
+  }
+
   function computeEnemyZocInfo(moverTok, map) {
     const zocCells = new Set();
     const adjacentEnemies = [];
@@ -5370,6 +5419,8 @@ export function createBoardController(getContext) {
     const allTokens = getVisibleMapTokens();
     for (const t of allTokens) {
       if (!isTokenEnemyOf(moverTok, t)) continue;
+      // Personagem com 0 DC (ou caído) não tem Zona de Controle!
+      if (!getTokenEffectiveDc(t).hasZoc) continue;
       const ePos = { q: Number(t.q) || 0, r: Number(t.r) || 0 };
       if (cellDistance(moverPos, ePos, map) <= 1) {
         adjacentEnemies.push(t);
@@ -5381,6 +5432,69 @@ export function createBoardController(getContext) {
       }
     }
     return { cells: zocCells, adjacentEnemies };
+  }
+
+  function isTokenFlanked(targetTok, map = getActiveMap()) {
+    if (!targetTok || !map || targetTok.kind === "info" || targetTok.kind === "prop") {
+      return { flanked: false, flankers: [] };
+    }
+    if ((Array.isArray(targetTok.statuses) && targetTok.statuses.includes("down")) || isTokenVitalDown(targetTok)) {
+      return { flanked: false, flankers: [] };
+    }
+    const tPos = { q: Number(targetTok.q) || 0, r: Number(targetTok.r) || 0 };
+    const allTokens = getVisibleMapTokens();
+    const adjEnemies = allTokens.filter((e) => {
+      if (!e || String(e.id) === String(targetTok.id)) return false;
+      if (!isTokenEnemyOf(targetTok, e)) return false;
+      if (!getTokenEffectiveDc(e).hasZoc) return false;
+      return cellDistance(tPos, { q: Number(e.q) || 0, r: Number(e.r) || 0 }, map) <= 1;
+    });
+    if (adjEnemies.length < 2) return { flanked: false, flankers: [] };
+    for (let i = 0; i < adjEnemies.length; i++) {
+      for (let j = i + 1; j < adjEnemies.length; j++) {
+        const a = adjEnemies[i];
+        const b = adjEnemies[j];
+        const d = cellDistance(
+          { q: Number(a.q) || 0, r: Number(a.r) || 0 },
+          { q: Number(b.q) || 0, r: Number(b.r) || 0 },
+          map
+        );
+        if (d > 1) {
+          return { flanked: true, flankers: [a, b] };
+        }
+      }
+    }
+    return { flanked: false, flankers: [] };
+  }
+
+  function findFirstZocPassThrough(walkPath, moverTok, map, excludeEnemyIds = []) {
+    if (!Array.isArray(walkPath) || walkPath.length < 3 || !moverTok || !map) return null;
+    const excl = new Set((excludeEnemyIds || []).map(String));
+    const finalCell = walkPath[walkPath.length - 1];
+    const startCell = walkPath[0];
+    const allTokens = getVisibleMapTokens();
+    const eligibleEnemies = allTokens.filter((t) => {
+      if (!isTokenEnemyOf(moverTok, t)) return false;
+      if (String(t.id) === String(moverTok.id) || excl.has(String(t.id))) return false;
+      const dcInfo = getTokenEffectiveDc(t);
+      if (!dcInfo.hasZoc) return false;
+      const ePos = { q: Number(t.q) || 0, r: Number(t.r) || 0 };
+      // Só conta como "passar pela ZoC" se NÃO começou já colado nele e NÃO terminou parado colado nele
+      if (cellDistance(startCell, ePos, map) <= 1) return false;
+      if (cellDistance(finalCell, ePos, map) <= 1) return false;
+      return true;
+    });
+    if (eligibleEnemies.length === 0) return null;
+    for (let i = 1; i < walkPath.length - 1; i++) {
+      const pt = walkPath[i];
+      const hitting = eligibleEnemies.filter((e) =>
+        cellDistance(pt, { q: Number(e.q) || 0, r: Number(e.r) || 0 }, map) <= 1
+      );
+      if (hitting.length > 0) {
+        return { index: i, entryCell: pt, enemies: hitting };
+      }
+    }
+    return null;
   }
 
   function clearPlayerMoveMode() {
@@ -9367,8 +9481,41 @@ export function createBoardController(getContext) {
                 return;
               }
 
+              const zocPassHit = (enforcePa && !wasTactical)
+                ? findFirstZocPassThrough(walkPath, movingTokWithId, map)
+                : null;
               const trapHit = (Number(movingTok?.elevation) || 0) > 0 ? null : findFirstTrapOnPath(walkPath, map, movingId);
               const climbHit = findFirstClimbOnPath(walkPath, map);
+
+              if (zocPassHit && (!trapHit || zocPassHit.index <= trapHit.index) && (!climbHit || zocPassHit.index <= climbHit.index)) {
+                const { index: zIdx, entryCell, enemies: zEnemies } = zocPassHit;
+                startTokenWalk(movingId, walkPath.slice(0, zIdx + 1));
+                applyTokenMoveWithLayer(movingId, movingTok, map, entryCell.q, entryCell.r, paAfterMove);
+                if (enforcePa) spendPlayerActionPoint(map, paCost);
+                playerMoveCombo = true;
+                pendingZocStopMove = {
+                  tokenId: movingId,
+                  map,
+                  finalQ: cell.q,
+                  finalR: cell.r,
+                  paAfterMove,
+                  remainingPath: walkPath.slice(zIdx),
+                  entryCell
+                };
+                const eNames = zEnemies.map((e) => e.name || "inimigo").join(", ");
+                for (const ze of zEnemies) {
+                  triggerTokenPopup(ze.id, "Parar? (1 DC)", "#f5b841", 2400);
+                }
+                const { onCombatLog } = getContext();
+                if (typeof onCombatLog === "function") {
+                  onCombatLog(`🛑 ${movingTok.name || "Token"} entrou na Zona de Controle de ${eNames} tentando passar direto — escolha se tenta Parar (1 DC)!`);
+                }
+                const pausedMover = { id: movingId, ...movingTok, q: entryCell.q, r: entryCell.r };
+                window.setTimeout(() => openZocStopQueue(zEnemies, pausedMover, map), 260);
+                render();
+                return;
+              }
+
               if (climbHit && (!trapHit || climbHit.index < trapHit.index)) {
                 const { index: cIdx, fromCell } = climbHit;
                 if (cIdx > 0) {
@@ -11398,6 +11545,224 @@ export function createBoardController(getContext) {
     climbModalEl.hidden = false;
   }
 
+  // ===== Parar Movimento na Zona de Controle (passar direto por inimigo com >= 1 DC) =====
+  let zocStopQueue = [];
+  let zocStopBarEl = null;
+  let pendingZocStopMove = null;
+
+  function resumePendingZocStopMove() {
+    if (!pendingZocStopMove) return;
+    if (zocStopQueue.length > 0) return;
+    const mv = pendingZocStopMove;
+    pendingZocStopMove = null;
+    const tok = tokens[mv.tokenId];
+    if (!tok || (Array.isArray(tok.statuses) && tok.statuses.includes("down"))) return;
+    if (Array.isArray(mv.remainingPath) && mv.remainingPath.length >= 2) {
+      startTokenWalk(mv.tokenId, mv.remainingPath);
+    } else {
+      startTokenWalk(mv.tokenId, [{ q: Number(tok.q) || 0, r: Number(tok.r) || 0 }, { q: mv.finalQ, r: mv.finalR }]);
+    }
+    applyTokenMoveWithLayer(mv.tokenId, tok, mv.map, mv.finalQ, mv.finalR, mv.paAfterMove);
+    scheduleRender();
+  }
+
+  function ensureZocStopBar() {
+    if (zocStopBarEl) return zocStopBarEl;
+    const host = canvas?.parentElement || document.body;
+    const el = document.createElement("div");
+    el.id = "zoc-stop-bar";
+    el.hidden = true;
+    el.style.cssText = [
+      "position:absolute",
+      "bottom:18px",
+      "left:50%",
+      "transform:translateX(-50%)",
+      "z-index:2610",
+      "display:flex",
+      "flex-direction:column",
+      "gap:6px",
+      "min-width:290px",
+      "max-width:92%",
+      "padding:10px 14px",
+      "background:linear-gradient(180deg,#2d1f18 0%,#19120e 100%)",
+      "border:1px solid #e6a944",
+      "border-radius:8px",
+      "box-shadow:0 8px 28px rgba(0,0,0,0.7)",
+      "color:#f7ece0",
+      "font-size:12px"
+    ].join(";");
+    host.appendChild(el);
+    zocStopBarEl = el;
+    return el;
+  }
+
+  function closeZocStopBar() {
+    if (zocStopBarEl) zocStopBarEl.hidden = true;
+  }
+
+  function openZocStopQueue(enemies, moverTok, map) {
+    if (!Array.isArray(enemies) || enemies.length === 0 || !moverTok) return;
+    const filtered = enemies.filter((e) => e && String(e.id) !== String(moverTok.id) && getTokenEffectiveDc(e).hasZoc);
+    if (filtered.length === 0) {
+      resumePendingZocStopMove();
+      return;
+    }
+    zocStopQueue = filtered.map((e) => ({ enemyTok: e, moverTok, map }));
+    showNextZocStop();
+  }
+
+  function showNextZocStop() {
+    if (zocStopQueue.length === 0) {
+      closeZocStopBar();
+      resumePendingZocStopMove();
+      return;
+    }
+    const { enemyTok, moverTok } = zocStopQueue.shift();
+    const liveEnemy = tokens[enemyTok.id] ? { id: enemyTok.id, ...tokens[enemyTok.id] } : enemyTok;
+    const liveMover = tokens[moverTok.id] ? { id: moverTok.id, ...tokens[moverTok.id] } : moverTok;
+    if (!liveEnemy || !liveMover || !getTokenEffectiveDc(liveEnemy).hasZoc) {
+      showNextZocStop();
+      return;
+    }
+
+    const { getSheetById, onExecuteTokenRoll, onCombatLog, rollExpr } = getContext();
+    const readSkill = (sh, k) => {
+      const s = sh?.skills?.[k];
+      return s ? (Number(s.base) || 0) + (Number(s.mod) || 0) : 0;
+    };
+    const readAttr = (sh, k) => {
+      const a = sh?.attrs?.[k];
+      return a ? (Number(a.base) || 0) + (Number(a.mod) || 0) : 0;
+    };
+    const enemySh = liveEnemy.sheetId && typeof getSheetById === "function" ? getSheetById(liveEnemy.sheetId) : null;
+    const moverSh = liveMover.sheetId && typeof getSheetById === "function" ? getSheetById(liveMover.sheetId) : null;
+    const desBonus = readSkill(enemySh, "desarmado");
+    const enemyAtlAgi = readSkill(enemySh, "atletismo") + readAttr(enemySh, "agi");
+    const moverAtlAgi = readSkill(moverSh, "atletismo") + readAttr(moverSh, "agi");
+
+    const fmtBonus = (n) => (n >= 0 ? `+${n}` : String(n));
+    const bar = ensureZocStopBar();
+    bar.textContent = "";
+
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;";
+    const title = document.createElement("strong");
+    title.style.cssText = "color:#f7be45;font-size:13px;letter-spacing:0.03em;";
+    title.textContent = "🛑 PARAR MOVIMENTO (1 DC)";
+    const skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    skipBtn.className = "btn btn-ghost sheets-mini-btn";
+    skipBtn.textContent = "× Deixar passar";
+    skipBtn.addEventListener("click", () => {
+      closeZocStopBar();
+      if (zocStopQueue.length > 0) window.setTimeout(() => showNextZocStop(), 120);
+      else resumePendingZocStopMove();
+    });
+    head.append(title, skipBtn);
+
+    const sub = document.createElement("div");
+    sub.style.cssText = "color:#d9cbbd;font-size:11px;";
+    sub.textContent = `${liveEnemy.name || "Inimigo"} pode gastar 1 DC para tentar interromper ${liveMover.name || "alvo"} na entrada da Zona de Controle (vs Atletismo+Agi ${fmtBonus(moverAtlAgi)}).`;
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;";
+
+    const runContest = async (mode) => {
+      closeZocStopBar();
+      // Desconta 1 DC do personagem que tenta parar
+      const dcInfo = getTokenEffectiveDc(liveEnemy);
+      if (dcInfo.dcMax > 0) {
+        const nextDc = Math.max(0, dcInfo.dcCur - 1);
+        if (liveEnemy.kind === "npc") {
+          const nextBars = { ...(liveEnemy.bars || {}), dcCur: nextDc, dcMax: dcInfo.dcMax };
+          if (tokens[liveEnemy.id]) tokens[liveEnemy.id].bars = nextBars;
+          saveTokenPatch(liveEnemy.id, { bars: nextBars });
+        } else if (tokens[liveEnemy.id]) {
+          tokens[liveEnemy.id].dcCur = nextDc;
+          saveTokenPatch(liveEnemy.id, { dcCur: nextDc });
+        }
+        triggerTokenPopup(liveEnemy.id, "-1 DC", "#e6b94c", 1400);
+      }
+
+      const bBonus = mode === "desarmado" ? desBonus : enemyAtlAgi;
+      const bLabel = mode === "desarmado" ? "Acerto Desarmado" : "Atletismo + Agi";
+      const bExpr = bBonus !== 0 ? `2d10${fmtBonus(bBonus)}` : "2d10";
+      const mExpr = moverAtlAgi !== 0 ? `2d10${fmtBonus(moverAtlAgi)}` : "2d10";
+
+      let bTotal = null;
+      let mTotal = null;
+      if (typeof onExecuteTokenRoll === "function") {
+        const pB = onExecuteTokenRoll({
+          tokenName: liveEnemy.name,
+          title: `Parar Movimento (${bLabel}) → ${liveMover.name}`,
+          formula: bExpr,
+          costPm: 0,
+          costPe: 0,
+          costDc: liveEnemy.kind === "player" ? 1 : 0,
+          costPa: 0
+        });
+        const pM = onExecuteTokenRoll({
+          tokenName: liveMover.name,
+          title: `Resistir Parada (Atletismo + Agi) vs ${liveEnemy.name}`,
+          formula: mExpr,
+          costPm: 0,
+          costPe: 0,
+          costDc: 0,
+          costPa: 0
+        });
+        const [resB, resM] = await Promise.all([
+          pB && typeof pB.then === "function" ? pB.catch(() => null) : null,
+          pM && typeof pM.then === "function" ? pM.catch(() => null) : null
+        ]);
+        if (resB && Number.isFinite(Number(resB.total))) bTotal = Number(resB.total);
+        if (resM && Number.isFinite(Number(resM.total))) mTotal = Number(resM.total);
+      }
+      if (bTotal === null && typeof rollExpr === "function") bTotal = Number(rollExpr(bExpr)?.total);
+      if (mTotal === null && typeof rollExpr === "function") mTotal = Number(rollExpr(mExpr)?.total);
+      if (!Number.isFinite(bTotal)) bTotal = 10 + bBonus;
+      if (!Number.isFinite(mTotal)) mTotal = 10 + moverAtlAgi;
+
+      window.setTimeout(() => {
+        if (bTotal > mTotal) {
+          // Interrompe o movimento exatamente no ponto de entrada da ZoC!
+          zocStopQueue = [];
+          pendingZocStopMove = null;
+          triggerTokenShake([liveMover.id], 460);
+          triggerTokenPopup(liveMover.id, "🛑 PARADO!", "#ff8a65", 2600);
+          if (typeof onCombatLog === "function") {
+            onCombatLog(`🛑 ${liveEnemy.name || "Inimigo"} [${bLabel}: ${bTotal}] superou ${liveMover.name || "alvo"} [Atletismo+Agi: ${mTotal}] e PAROU o movimento na Zona de Controle!`);
+          }
+        } else {
+          triggerTokenPopup(liveMover.id, "💨 PASSOU!", "#7ce89d", 2000);
+          if (typeof onCombatLog === "function") {
+            onCombatLog(`💨 ${liveMover.name || "Alvo"} [Atletismo+Agi: ${mTotal}] superou ${liveEnemy.name || "inimigo"} [${bLabel}: ${bTotal}] e seguiu movimento!`);
+          }
+          if (zocStopQueue.length > 0) window.setTimeout(() => showNextZocStop(), 180);
+          else resumePendingZocStopMove();
+        }
+        scheduleRender();
+      }, 950);
+    };
+
+    const desBtn = document.createElement("button");
+    desBtn.type = "button";
+    desBtn.className = "btn btn-primary sheets-mini-btn";
+    desBtn.style.cssText = "font-size:11px;padding:4px 9px;";
+    desBtn.textContent = `👊 Desarmado (${fmtBonus(desBonus)}) · 1 DC`;
+    desBtn.addEventListener("click", () => runContest("desarmado"));
+
+    const atlBtn = document.createElement("button");
+    atlBtn.type = "button";
+    atlBtn.className = "btn btn-primary sheets-mini-btn";
+    atlBtn.style.cssText = "font-size:11px;padding:4px 9px;background:#2f6c8a;border-color:#5bb5de;";
+    atlBtn.textContent = `🏃 Atletismo+Agi (${fmtBonus(enemyAtlAgi)}) · 1 DC`;
+    atlBtn.addEventListener("click", () => runContest("atletismo"));
+
+    actions.append(desBtn, atlBtn);
+    bar.append(head, sub, actions);
+    bar.hidden = false;
+  }
+
   // ===== Ataque de Oportunidade (quando um token sai de 1m com Move normal) =====
   let oppQueue = [];
   let oppBarEl = null;
@@ -11658,6 +12023,10 @@ export function createBoardController(getContext) {
     activeDefenseCtx = ctxDef;
     const { attackerTok, targetTok, rollDef, acTotal, targetPart = "body" } = ctxDef;
     const partLabel = BODY_PART_LABELS[targetPart] || "Corpo";
+    const flankInfo = isTokenFlanked(targetTok, getActiveMap());
+    const isFlanked = Boolean(flankInfo.flanked);
+    ctxDef.isFlanked = isFlanked;
+    const baseDefDc = isFlanked ? 2 : 1;
     const { getSheetById, getSheetStatsById } = getContext();
     const atkSheet = attackerTok.sheetId && typeof getSheetById === "function" ? getSheetById(attackerTok.sheetId) : null;
     const atkStats = attackerTok.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(attackerTok.sheetId) : null;
@@ -11706,14 +12075,15 @@ export function createBoardController(getContext) {
         : (targetTok.dcCur !== undefined ? Math.max(0, Number(targetTok.dcCur) || 0) : (defStats ? Number(defStats.dcMax) || 1 : 1)));
     const hasDc = targetTok.kind === "prop" ? false : dcCur > 0;
 
+    const flankTag = isFlanked ? " · FLANQUEADO (+1 DC)" : "";
     defenseTitleEl.textContent = (!rollDef?.isPushManeuver && !rollDef?.isGrappleAttempt)
-      ? `Defesa · ${targetTok.name} [${partLabel}]`
-      : `Defesa · ${targetTok.name}`;
+      ? `Defesa · ${targetTok.name} [${partLabel}]${isFlanked ? " ⚔" : ""}`
+      : `Defesa · ${targetTok.name}${isFlanked ? " ⚔" : ""}`;
     defenseSummaryEl.textContent = rollDef?.isGrappleAttempt
-      ? `${attackerTok.name} tentou Agarrar — Acerto: ${acTotal} (sem dano · se acertar, Teste Resistido Desarmado + Força ± Tamanho)`
+      ? `${attackerTok.name} tentou Agarrar — Acerto: ${acTotal} (sem dano · se acertar, Teste Resistido Desarmado + Força ± Tamanho)${flankTag}`
       : rollDef?.isPushManeuver
-        ? `${attackerTok.name} tentou Empurrar — Acerto: ${acTotal} (sem dano · empurra pela diferença de Força, mín. 1m)`
-        : `${attackerTok.name} usou ${rollDef?.title || "Acerto"} [${partLabel}] — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}`;
+        ? `${attackerTok.name} tentou Empurrar — Acerto: ${acTotal} (sem dano · empurra pela diferença de Força, mín. 1m)${flankTag}`
+        : `${attackerTok.name} usou ${rollDef?.title || "Acerto"} [${partLabel}] — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}${flankTag}`;
     if (defDbInput) defDbInput.value = String(estDb);
     if (defRdInput) defRdInput.value = String(estRd);
     if (defEqInput) defEqInput.value = String(estEq);
@@ -11733,17 +12103,27 @@ export function createBoardController(getContext) {
         b.addEventListener("click", () => {
           selectedDefAction = act.key;
           for (const x of buttons) x.el.classList.toggle("is-active", x.key === selectedDefAction);
-          if (defenseActionNote) defenseActionNote.textContent = act.note;
+          if (defenseActionNote) {
+            const bNote = act.note || "";
+            defenseActionNote.textContent = isFlanked
+              ? `${bNote}${bNote ? " · " : ""}⚔ Flanqueado: Defesa Ativa consome +1 DC (${baseDefDc} DC no total).`
+              : bNote;
+          }
         });
         buttons.push({ key: act.key, el: b });
         defenseActionsGrid.appendChild(b);
       }
       const curDefAct = DEFENSIVE_ACTIONS.find((a) => a.key === selectedDefAction);
-      if (defenseActionNote) defenseActionNote.textContent = curDefAct ? curDefAct.note : "";
+      if (defenseActionNote) {
+        const baseNote = curDefAct ? curDefAct.note : "";
+        defenseActionNote.textContent = isFlanked
+          ? `${baseNote}${baseNote ? " · " : ""}⚔ Flanqueado: Defesa Ativa consome +1 DC (${baseDefDc} DC no total).`
+          : baseNote;
+      }
     }
 
     if (defenseBoostWrap) {
-      const canBoost = hasDc && dcCur >= 2 && selectedDefAction !== "bare";
+      const canBoost = hasDc && dcCur >= (baseDefDc + 1) && selectedDefAction !== "bare";
       defenseBoostWrap.hidden = !canBoost;
       if (defenseBoostCheck) defenseBoostCheck.checked = false;
       if (defenseBoostText && canBoost) defenseBoostText.textContent = `Gastar +1 DC para +1d10 na Defesa (DC: ${dcCur})`;
@@ -11759,6 +12139,9 @@ export function createBoardController(getContext) {
 
     // Primeiro exibe apenas o botão flutuante "Defender?" + "×" acima do efeito paralisado
     defenseModal.hidden = true;
+    if (defensePromptYesBtn) {
+      defensePromptYesBtn.textContent = isFlanked ? "⚔ Defender? (+1 DC)" : "Defender?";
+    }
     if (defensePromptBar) {
       positionDefensePrompt(attackerTok, targetTok);
       defensePromptBar.hidden = false;
@@ -12151,8 +12534,9 @@ export function createBoardController(getContext) {
   if (defenseRollBtn) {
     defenseRollBtn.addEventListener("click", () => {
       if (!activeDefenseCtx) return;
-      const { attackerTok, targetTok, acTotal, rollDef, targetPart = "body" } = activeDefenseCtx;
-    const partLabel = BODY_PART_LABELS[targetPart] || "Corpo";
+      const { attackerTok, targetTok, acTotal, rollDef, targetPart = "body", isFlanked = false } = activeDefenseCtx;
+      const partLabel = BODY_PART_LABELS[targetPart] || "Corpo";
+      const baseDefDc = isFlanked ? 2 : 1;
       const isPush = Boolean(rollDef?.isPushManeuver);
       const isGrab = Boolean(rollDef?.isGrappleAttempt);
       const { rollExpr, onCombatLog, onExecuteTokenRoll } = getContext();
@@ -12191,6 +12575,7 @@ export function createBoardController(getContext) {
           bare: "EVITOU!"
         };
         const extras = [];
+        if (isFlanked && actDef.key !== "bare") extras.push("Flanqueado: +1 DC");
         if (actDef.key === "dodge" && success) extras.push("Recua 1m");
         if (actDef.key === "parry" && success) extras.push("Contra-ataque livre (1 PA)");
         if (actDef.key === "block") {
@@ -12231,11 +12616,11 @@ export function createBoardController(getContext) {
             }
           }
           if (died) extras.push("CAÍDO (X)");
-          // Desconta DC do token NPC ao defender (não desconta em Defesa Nua)
+          // Desconta DC do token NPC/Jogador ao defender (não desconta em Defesa Nua; +1 DC se Flanqueado)
           if (tokRef && tokRef.kind === "npc") {
             const dbars = getNpcBars(tokRef);
             if (dbars.dcMax > 0) {
-              let dcLoss = actDef.key === "bare" ? 0 : 1;
+              let dcLoss = actDef.key === "bare" ? 0 : baseDefDc;
               if (boostDc) dcLoss += 1;
               if (actDef.key === "block") dcLoss += calcBlockDcLoss(db, eq);
               if (dcLoss > 0) {
@@ -12244,7 +12629,18 @@ export function createBoardController(getContext) {
                 const nextBars = { ...baseBars, dcCur: nextDc, dcMax: dbars.dcMax };
                 tokRef.bars = nextBars;
                 patch.bars = nextBars;
+                triggerTokenPopup(targetTok.id, isFlanked ? `-${dcLoss} DC (Flanqueado)` : `-${dcLoss} DC`, "#e6b94c", 1600);
               }
+            }
+          } else if (tokRef && tokRef.kind === "player" && actDef.key !== "bare") {
+            const pdc = getTokenEffectiveDc(tokRef);
+            if (pdc.dcMax > 0) {
+              let dcLoss = baseDefDc + (boostDc ? 1 : 0);
+              if (actDef.key === "block") dcLoss += calcBlockDcLoss(db, eq);
+              const nextDc = Math.max(0, pdc.dcCur - dcLoss);
+              tokRef.dcCur = nextDc;
+              patch.dcCur = nextDc;
+              triggerTokenPopup(targetTok.id, isFlanked ? `-${dcLoss} DC (Flanqueado)` : `-${dcLoss} DC`, "#e6b94c", 1600);
             }
           }
           if (Object.keys(patch).length > 0) saveTokenPatch(targetTok.id, patch);
@@ -12299,11 +12695,11 @@ export function createBoardController(getContext) {
       if (typeof onExecuteTokenRoll === "function") {
         const defPromise = onExecuteTokenRoll({
           tokenName: targetTok.name,
-          title: `Defesa (${actDef.label})${boostDc ? " [+1d10 DC]" : ""}`,
+          title: `Defesa (${actDef.label})${isFlanked ? " [Flanqueado +1 DC]" : ""}${boostDc ? " [+1d10 DC]" : ""}`,
           formula: exprFinal,
           costPm: 0,
           costPe: 0,
-          costDc: 0,
+          costDc: (targetTok.kind === "player" && actDef.key !== "bare") ? (baseDefDc + (boostDc ? 1 : 0)) : 0,
           costPa: 0
         });
         if (defPromise && typeof defPromise.then === "function") {
