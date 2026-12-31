@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="base.css?v=20261228v">
   <link rel="stylesheet" href="chat.css?v=20261228v">
   <link rel="stylesheet" href="board.css?v=20261232w">
-  <link rel="stylesheet" href="sheets.css?v=20261232v">
+  <link rel="stylesheet" href="sheets.css?v=20261233y">
 </head>
 <body>
   <section id="gate-view" class="setup-view">
@@ -733,11 +733,17 @@
             <div class="sheet-health-grid">
               <div class="sheet-health-col">
                 <section class="sheet-ctrl-card" aria-label="Pontos de Vida e RD por parte do corpo">
-                  <div class="sheet-base-title">PONTOS DE VIDA &amp; RD POR PARTE</div>
+                  <div class="sheet-base-title sheet-base-title-flex">
+                    <span>PONTOS DE VIDA &amp; RD POR PARTE</span>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <span id="sh-pv-sum" class="sheet-title-meta">PV: 0/0</span>
+                      <button id="sh-heal-all-btn" type="button" class="btn btn-ghost sheets-mini-btn" style="font-size:10.5px;padding:2px 8px;color:#7ce89d;border-color:rgba(124,232,157,0.45);" title="Restaurar PV Atual = PV Máx em todas as partes">✚ Vida Total</button>
+                    </div>
+                  </div>
                   <div id="sheet-health-parts" class="sheet-health-parts"></div>
                 </section>
-                <section class="sheet-ctrl-card sheet-vitals-card" aria-label="Pontos de Magia e PE">
-                  <div class="sheet-base-title">PONTOS DE MAGIA &amp; PE</div>
+                <section class="sheet-ctrl-card sheet-vitals-card" aria-label="PV, PM e PE">
+                  <div class="sheet-base-title">CÁLCULO DE PV, PM &amp; PE (BASE + MOD + CONDIÇÃO)</div>
                   <div id="sheet-vitals-list" class="sheet-attr-list"></div>
                 </section>
                 <section class="sheet-ctrl-card" aria-label="Defesa, Equilíbrio e Limiares">
@@ -1498,6 +1504,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=20261233m"></script>
+  <script type="module" src="app.js?v=20261234d"></script>
 </body>
 </html>

@@ -362,6 +362,15 @@ export function getClampedTotalsForDerived(rawTotals) {
   };
 }
 
+export function sizeToTokenTiles(sizeRaw) {
+  const sz = toInt(sizeRaw, 0);
+  if (sz <= -1) return 0.5;
+  if (sz === 0) return 1;
+  if (sz === 1) return 2;
+  if (sz === 2) return 3;
+  return 4;
+}
+
 export function computeSheetStats(item) {
   const lvl = Math.max(1, toInt(item?.level, 1));
   const rawTotals = getBaseTotals(item);
@@ -388,7 +397,8 @@ export function computeSheetStats(item) {
     re,
     rd: Math.max(0, rd),
     dn: Math.max(0, dn),
-    defesa: getSizeMods(item?.size).defesa
+    defesa: getSizeMods(item?.size).defesa,
+    sizeTiles: sizeToTokenTiles(item?.size)
   };
 }
 

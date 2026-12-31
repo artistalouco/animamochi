@@ -17,11 +17,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig } from "./config.js?v=20261225b";
 import { rollExpression } from "./dice.js?v=20261225b";
-import { createBoardController } from "./board.js?v=20261233m";
+import { createBoardController } from "./board.js?v=20261234d";
 import { createWhispersController } from "./whispers.js?v=20261227be";
 import { createLogsController } from "./logs.js?v=20261227be";
 import { createSfx } from "./sfx.js?v=20261227be";
-import { createSheetsController } from "./sheets.js?v=20261232v";
+import { createSheetsController } from "./sheets.js?v=20261233z";
 
 const STORAGE_KEY = "mesarpg_profile_v1";
 const PRIVATE_NOTES_KEY = "mesarpg_private_notes_v1";
@@ -328,9 +328,9 @@ const boardController = createBoardController(() => ({
   getSheetById: (id) => (sheetsController && typeof sheetsController.getSheetById === "function" ? sheetsController.getSheetById(id) : null),
   getSheetStatsById: (id) => (sheetsController && typeof sheetsController.getSheetStatsById === "function" ? sheetsController.getSheetStatsById(id) : null),
   canEditSheetById: (id) => (sheetsController && typeof sheetsController.canEditSheetById === "function" ? sheetsController.canEditSheetById(id) : false),
-  onUpdateSheetHealthPart: (sheetId, partKey, pvCur, pvMax) => (
+  onUpdateSheetHealthPart: (sheetId, partKey, pvCur, pvMax, force = false) => (
     sheetsController && typeof sheetsController.updateSheetHealthPart === "function"
-      ? sheetsController.updateSheetHealthPart(sheetId, partKey, pvCur, pvMax)
+      ? sheetsController.updateSheetHealthPart(sheetId, partKey, pvCur, pvMax, force)
       : false
   ),
   onCombatLog: (msg) => appendNotice(msg),

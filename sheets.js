@@ -44,7 +44,7 @@ import {
   computeCargoState,
   getNormalizedSkillTotals,
   skillAllowsNaturalDmg
-} from "./rules.js?v=20261232e";
+} from "./rules.js?v=20261233p";
 import {
   DEFAULT_FOLDERS,
   DEFAULT_FOLDER_IDS,
@@ -166,6 +166,8 @@ export function createSheetsController(getContext) {
   const supPanelEl = document.getElementById("sheet-sup-panel");
 
   const healthPartsEl = document.getElementById("sheet-health-parts");
+const shHealAllBtn = document.getElementById("sh-heal-all-btn");
+const shPvSumEl = document.getElementById("sh-pv-sum");
   const shRdModEl = document.getElementById("sh-rd-mod");
   const shReqForEl = document.getElementById("sh-req-for");
   const shEqBaseEl = document.getElementById("sh-eq-base");
@@ -749,7 +751,6 @@ export function createSheetsController(getContext) {
     if (vitalsListEl && vitalRefs.size === 0) {
       vitalsListEl.innerHTML = "";
       for (const def of VITAL_ATTR_DEFS) {
-        if (def.key === "pv") continue;
         const row = document.createElement("div");
         row.className = "sheet-vital-row";
         row.title = def.desc;
@@ -1276,6 +1277,30 @@ export function createSheetsController(getContext) {
       healthPartRefs.set(def.key, { pvCurInp, pvMaxInp, rdBaseInp, rdArmEl, rdTotEl, fill, txt });
     }
 
+    if (shHealAllBtn) {
+      shHealAllBtn.addEventListener("click", () => {
+        const item = selectedId ? items[selectedId] : null;
+        if (!item || !canEditSheet(item)) return;
+        const stNow = computeSheetStats(item);
+        const calcPv = Math.max(0, toInt(stNow?.pvMax, 0));
+        const h = item.health && typeof item.health === "object" ? { ...item.health } : {};
+        const parts = h.parts && typeof h.parts === "object" ? { ...h.parts } : {};
+        for (const def of HEALTH_PART_DEFS) {
+          const prev = parts[def.key] && typeof parts[def.key] === "object" ? parts[def.key] : {};
+          const prevMax = Math.max(0, toInt(prev.pvMax, 0));
+          const pvMax = prevMax > 0 ? prevMax : calcPv;
+          if (pvMax > 0) {
+            parts[def.key] = { ...prev, pvCur: pvMax, pvMax, rdBase: toInt(prev.rdBase, 0) };
+          }
+        }
+        h.parts = parts;
+        item.health = h;
+        syncHealthDisplay(item, true);
+        queueSave({ health: h });
+        emitSheetSync(selectedId, item, false);
+      });
+    }
+
     const saveHealthMeta = () => {
       const item = selectedId ? items[selectedId] : null;
       if (!item || !canEditSheet(item)) return;
@@ -1315,6 +1340,8 @@ export function createSheetsController(getContext) {
       }
     }
 
+    let sumCur = 0;
+    let sumMax = 0;
     for (const def of HEALTH_PART_DEFS) {
       const refs = healthPartRefs.get(def.key);
       if (!refs) continue;
@@ -1330,10 +1357,14 @@ export function createSheetsController(getContext) {
       refs.rdTotEl.textContent = String(toInt(p.rdBase, 0) + armRd + rdMod);
       const pvMax = Math.max(0, toInt(p.pvMax, 0));
       const pvCur = toInt(p.pvCur, 0);
+      sumCur += pvCur;
+      sumMax += pvMax;
       const pct = pvMax > 0 ? Math.max(0, Math.min(100, (pvCur / pvMax) * 100)) : 0;
       refs.fill.style.width = `${pct}%`;
       refs.txt.textContent = pvMax > 0 ? `${pvCur}/${pvMax}` : "—";
     }
+    if (shPvSumEl) shPvSumEl.textContent = sumMax > 0 ? `PV: ${sumCur}/${sumMax}` : `PV calc.: ${Math.max(0, toInt(computeSheetStats(item)?.pvMax, 0))}`;
+    if (shHealAllBtn) shHealAllBtn.disabled = !editable || (sumMax <= 0 && Math.max(0, toInt(computeSheetStats(item)?.pvMax, 0)) <= 0);
 
     const eqBase = toInt(h.eqBase, 0);
     const eqMod = toInt(h.eqMod, 0);
@@ -3000,9 +3031,9 @@ export function createSheetsController(getContext) {
       const item = id && items[id] ? items[id] : null;
       return Boolean(item && canEditSheet(item));
     },
-    updateSheetHealthPart(sheetId, partKey, pvCur, pvMax) {
+    updateSheetHealthPart(sheetId, partKey, pvCur, pvMax, force = false) {
       const item = sheetId && items[sheetId] ? items[sheetId] : null;
-      if (!item || !canEditSheet(item)) return false;
+      if (!item || (!force && !canEditSheet(item))) return false;
       const validKeys = ["head", "body", "armLeft", "armRight", "legLeft", "legRight"];
       if (!validKeys.includes(partKey)) return false;
       const h = item.health && typeof item.health === "object" ? { ...item.health } : {};
@@ -3027,7 +3058,7 @@ export function createSheetsController(getContext) {
         update(ref(db, getRoomPath(`items/${sheetId}`)), { updatedAt: Date.now() }).catch(() => {});
       }
       if (selectedId === sheetId) {
-        syncHealthDisplay(item, true);
+        syncHealthDisplay(item, canEditSheet(item));
       }
       emitSheetSync(sheetId, item, false);
       return true;

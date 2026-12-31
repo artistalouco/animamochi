@@ -79,8 +79,9 @@ import {
   calcBlockDcLoss,
   skillAllowsNaturalDmg,
   calcRangedPrecisionPenalty,
-  SKILL_GROUPS
-} from "./rules.js?v=20261232e";
+  SKILL_GROUPS,
+  sizeToTokenTiles
+} from "./rules.js?v=20261233p";
 import {
   TRAP_NO_DT_TYPES,
   formatTrapListEntryPure,
@@ -729,6 +730,9 @@ export function createBoardController(getContext) {
   }
 
   let pendingGrapplePick = null; // { kind: "move" | "throw", attackerId, defenderId, maxDist, reachable }
+  let pendingMovingAttack = null; // { tokenId, mapId, maxDist, evalRes }
+  let pendingMovingAttackRun = null; // { attackerId, targetId, map, destCell, passPath, bonus }
+  const tokenDashTrails = []; // [{ color, points: [{x,y}], startedAt, dur }]
   let playerMoveTokenId = null;
   let playerMoveReachable = new Set();
   let playerMoveIsTactical = false;
@@ -737,6 +741,7 @@ export function createBoardController(getContext) {
   let playerPaRemaining = 3;
   let playerPaLocked = false;
   let playerMoveCombo = false;
+  let movingAttackReady = false; // Liberado após 1 PA de Move; travado novamente ao usar Ataque em Movimento
   let lastPaTurnSig = "";
   let autoEndTurnTimer = null;
 
@@ -1131,32 +1136,94 @@ export function createBoardController(getContext) {
   }
 
   function getTokenSizeTiles(token) {
-    const n = Math.round(Number(token?.sizeTiles));
+    const raw = Number(token?.sizeTiles);
+    if (raw === 0.5) return 0.5;
+    const n = Math.round(raw);
     if (n >= 1 && n <= 4) return n;
     return 1;
   }
 
-  function getTokenFootprintCells(token, map) {
-    const q = Number(token?.q) || 0;
-    const r = Number(token?.r) || 0;
+  function getTokenFootprintCells(token, map, overrideQ = null, overrideR = null) {
+    const q = overrideQ !== null ? Number(overrideQ) : (Number(token?.q) || 0);
+    const r = overrideR !== null ? Number(overrideR) : (Number(token?.r) || 0);
     const size = getTokenSizeTiles(token);
     if (size <= 1) return [{ q, r }];
     const out = [];
     if (isSquareGrid(map)) {
+      // Ímpares (3x3) ficam centrados em (q, r); pares (2x2, 4x4) usam (q, r) como canto sup-esq e o centro cai na interseção!
+      const offset = size % 2 === 1 ? -Math.floor(size / 2) : 0;
       for (let dq = 0; dq < size; dq++) {
         for (let dr = 0; dr < size; dr++) {
-          out.push({ q: q + dq, r: r + dr });
+          out.push({ q: q + offset + dq, r: r + offset + dr });
         }
       }
       return out;
     }
     const { cells } = getMapCells(map);
     const origin = { q, r };
-    const radius = Math.max(1, size - 1);
+    const radius = size >= 4 ? 2 : 1;
     for (const c of cells) {
       if (cellDistance(origin, c, map) <= radius) out.push(c);
     }
     return out.length > 0 ? out : [{ q, r }];
+  }
+
+  function tokenToCellDistance(tok, cell, map) {
+    if (!tok || !cell || !map) return Infinity;
+    const foot = getTokenFootprintCells(tok, map);
+    let best = Infinity;
+    for (const fc of foot) {
+      const d = cellDistance(fc, cell, map);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  function tokenToTokenDistance(tokA, tokB, map) {
+    if (!tokA || !tokB || !map) return Infinity;
+    const footA = getTokenFootprintCells(tokA, map);
+    const footB = getTokenFootprintCells(tokB, map);
+    let best = Infinity;
+    for (const fa of footA) {
+      for (const fb of footB) {
+        const d = cellDistance(fa, fb, map);
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  }
+
+  function snapPointerToTokenAnchor(worldX, worldY, token, map) {
+    const plane = worldToPlane(worldX, worldY, map);
+    const size = getTokenSizeTiles(token);
+    if (isSquareGrid(map) && size >= 2 && size % 2 === 0) {
+      const shift = ((size - 1) / 2) * SQUARE_SIZE;
+      return planeToCell(plane.x - shift, plane.y - shift, map);
+    }
+    return planeToCell(plane.x, plane.y, map);
+  }
+
+  function canPlaceTokenAt(token, anchorQ, anchorR, map, ignoreTokenId = null) {
+    if (!token || !map) return false;
+    const { cellSet } = getMapCells(map);
+    const foot = getTokenFootprintCells(token, map, anchorQ, anchorR);
+    const exclId = ignoreTokenId !== null ? ignoreTokenId : token.id;
+    for (const fc of foot) {
+      if (!cellSet.has(`${fc.q},${fc.r}`)) return false;
+      if (isCellBlocked(map, fc.q, fc.r)) return false;
+      if (isHexOccupied(map.id, fc.q, fc.r, exclId)) return false;
+    }
+    return true;
+  }
+
+  function getTokenVisualPlaneOffset(token, map) {
+    if (!token || !map || !isSquareGrid(map)) return { dx: 0, dy: 0 };
+    const size = getTokenSizeTiles(token);
+    if (size >= 2 && size % 2 === 0) {
+      const shift = ((size - 1) / 2) * SQUARE_SIZE;
+      return { dx: shift, dy: shift };
+    }
+    return { dx: 0, dy: 0 };
   }
 
   function getTokenAnchorWorld(token, map) {
@@ -1168,10 +1235,11 @@ export function createBoardController(getContext) {
       const posF = Math.max(0, Math.min(totalSegs, elapsed / anim.stepMs));
       const segIdx = Math.min(totalSegs - 1, Math.floor(posF));
       const frac = posF - segIdx;
+      const vOff = getTokenVisualPlaneOffset(token, map);
       const pA = cellToPlane(anim.path[segIdx].q, anim.path[segIdx].r, map);
       const pB = cellToPlane(anim.path[segIdx + 1].q, anim.path[segIdx + 1].r, map);
-      const ix = pA.x + (pB.x - pA.x) * frac;
-      const iy = pA.y + (pB.y - pA.y) * frac;
+      const ix = pA.x + (pB.x - pA.x) * frac + vOff.dx;
+      const iy = pA.y + (pB.y - pA.y) * frac + vOff.dy;
       if (posF >= totalSegs) {
         tokenWalkAnims.delete(token.id);
       }
@@ -1192,11 +1260,12 @@ export function createBoardController(getContext) {
 
   function getTokenRadius(token, map) {
     const size = getTokenSizeTiles(token);
+    if (size === 0.5) return isSquareGrid(map) ? SQUARE_SIZE * 0.25 : HEX_SIZE * 0.42;
     if (size <= 1) return HEX_SIZE * 0.72;
     if (isSquareGrid(map)) {
       return (size * SQUARE_SIZE) * 0.45;
     }
-    return HEX_SIZE * (0.72 + (size - 1) * 1.35);
+    return HEX_SIZE * (size >= 4 ? 2.45 : size === 3 ? 1.75 : 1.32);
   }
 
   function getNpcBars(token) {
@@ -1420,6 +1489,7 @@ export function createBoardController(getContext) {
 
   function getTokenScale(token) {
     const sz = getTokenSizeTiles(token);
+    if (sz === 0.5) return 0.5;
     if (sz > 1) return sz === 2 ? 1.85 : sz === 3 ? 2.7 : 3.55;
     return 1;
   }
@@ -1620,15 +1690,14 @@ export function createBoardController(getContext) {
   }
 
   function isHexOccupied(mapId, q, r, ignoreTokenId = null) {
-    return Object.entries(tokens).some(
-      ([id, t]) =>
-        t &&
-        id !== ignoreTokenId &&
-        t.mapId === mapId &&
-        t.onMap !== false &&
-        Number(t.q) === q &&
-        Number(t.r) === r
-    );
+    const map = maps[mapId] ? { id: mapId, ...maps[mapId] } : null;
+    return Object.entries(tokens).some(([id, t]) => {
+      if (!t || id === ignoreTokenId || t.mapId !== mapId || t.onMap === false) return false;
+      if (getTokenSizeTiles(t) <= 1 || !map) {
+        return Number(t.q) === q && Number(t.r) === r;
+      }
+      return getTokenFootprintCells(t, map).some((fc) => fc.q === q && fc.r === r);
+    });
   }
 
   function getBlockedCellsObj(map) {
@@ -4430,8 +4499,22 @@ export function createBoardController(getContext) {
     }
 
     if (playerMoveTokenId && playerMoveReachable.size > 0) {
+      const mvTokDraw = tokens[playerMoveTokenId] || null;
+      const expandedKeys = new Set();
       for (const key of playerMoveReachable) {
         if (!cellSet.has(key)) continue;
+        const [qs, rs] = key.split(",");
+        const aq = Number(qs) || 0;
+        const ar = Number(rs) || 0;
+        const foot = (mvTokDraw && getTokenSizeTiles(mvTokDraw) > 1)
+          ? getTokenFootprintCells(mvTokDraw, map, aq, ar)
+          : [{ q: aq, r: ar }];
+        for (const fc of foot) {
+          const fk = `${fc.q},${fc.r}`;
+          if (cellSet.has(fk)) expandedKeys.add(fk);
+        }
+      }
+      for (const key of expandedKeys) {
         const [qs, rs] = key.split(",");
         if (playerMoveIsTactical) {
           drawElevatedTilePoly(Number(qs) || 0, Number(rs) || 0, "rgba(62, 204, 170, 0.36)", "rgba(128, 240, 212, 0.92)", 1.8);
@@ -4838,30 +4921,35 @@ export function createBoardController(getContext) {
       const overPa = !isGm && Boolean(combat) && paCost > availPa;
       const lineColor = overPa ? "#ff6b6b" : "#8cc4ff";
 
+      const pathTok = tokens[pathModeTokenId] || null;
+      const pathOff = getTokenVisualPlaneOffset(pathTok, map);
       const cellTopWorld = (cell) => {
         const pPos = cellToPlane(cell.q, cell.r, map);
-        const wPos = planeToWorld(pPos.x, pPos.y, map);
+        const wPos = planeToWorld(pPos.x + pathOff.dx, pPos.y + pathOff.dy, map);
         const th = getCellTerrainHeight(map, cell.q, cell.r);
         return { x: wPos.x, y: wPos.y + (isIso ? -th * ELEV_STEP_PX * elevProjHi : 0) };
       };
 
-      // Highlight do tile selecionado/destino no topo do terreno
+      // Highlight do footprint completo do token no destino
       const end = pathPreview[pathPreview.length - 1];
-      const endTh = getCellTerrainHeight(map, end.q, end.r);
-      const endYOff = isIso ? -endTh * ELEV_STEP_PX * elevProjHi : 0;
-      const endPts = getCellCornerPlanePoints(end.q, end.r, map).map((p) => planeToWorld(p.x, p.y, map));
+      const destFoot = pathTok ? getTokenFootprintCells(pathTok, map, end.q, end.r) : [end];
       ctx.save();
-      ctx.beginPath();
-      endPts.forEach((pt, idx) => {
-        if (idx === 0) ctx.moveTo(pt.x, pt.y + endYOff);
-        else ctx.lineTo(pt.x, pt.y + endYOff);
-      });
-      ctx.closePath();
       ctx.fillStyle = overPa ? "rgba(255, 107, 107, 0.25)" : "rgba(140, 196, 255, 0.28)";
-      ctx.fill();
       ctx.strokeStyle = lineColor;
       ctx.lineWidth = 2;
-      ctx.stroke();
+      for (const fc of destFoot) {
+        const fcTh = getCellTerrainHeight(map, fc.q, fc.r);
+        const fcYOff = isIso ? -fcTh * ELEV_STEP_PX * elevProjHi : 0;
+        const fcPts = getCellCornerPlanePoints(fc.q, fc.r, map).map((p) => planeToWorld(p.x, p.y, map));
+        ctx.beginPath();
+        fcPts.forEach((pt, idx) => {
+          if (idx === 0) ctx.moveTo(pt.x, pt.y + fcYOff);
+          else ctx.lineTo(pt.x, pt.y + fcYOff);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
 
       ctx.strokeStyle = lineColor;
       ctx.lineWidth = 3;
@@ -4903,6 +4991,105 @@ export function createBoardController(getContext) {
       ctx.textBaseline = "middle";
       ctx.fillText(distLabel, ePos.x, ly + 9.5);
       ctx.restore();
+    }
+
+    if (tokenDashTrails.length > 0) {
+      const nowTr = performance.now();
+      for (let ti = tokenDashTrails.length - 1; ti >= 0; ti--) {
+        const tr = tokenDashTrails[ti];
+        const age = (nowTr - tr.startedAt) / tr.dur;
+        if (age >= 1) {
+          tokenDashTrails.splice(ti, 1);
+          continue;
+        }
+        const alphaTr = Math.max(0, 1 - age);
+        if (tr.points.length >= 2) {
+          ctx.save();
+          // Faixa luminosa de velocidade (rastro)
+          ctx.strokeStyle = tr.color;
+          ctx.globalAlpha = alphaTr * 0.55;
+          ctx.lineWidth = 10 * (1 - age * 0.5);
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          tr.points.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.stroke();
+
+          ctx.strokeStyle = "#fff5d6";
+          ctx.globalAlpha = alphaTr * 0.72;
+          ctx.lineWidth = 3 * (1 - age * 0.4);
+          ctx.stroke();
+
+          // Silhuetas fantasma (afterimages) ao longo do trajeto
+          for (let pi = 0; pi < tr.points.length - 1; pi++) {
+            const pt = tr.points[pi];
+            const frac = (pi + 1) / tr.points.length;
+            ctx.globalAlpha = alphaTr * 0.38 * frac;
+            ctx.fillStyle = tr.color;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, Math.max(6, (tr.radius || 16) * (0.55 + 0.3 * frac)), 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+      if (tokenDashTrails.length > 0) scheduleRender();
+    }
+
+    if (pendingMovingAttack && pendingMovingAttack.mapId === map.id && tokens[pendingMovingAttack.tokenId]) {
+      const maEv = pendingMovingAttack.evalRes;
+      if (maEv && Array.isArray(maEv.line) && maEv.line.length >= 2) {
+        const maAtk = tokens[pendingMovingAttack.tokenId];
+        const maOff = getTokenVisualPlaneOffset(maAtk, map);
+        const maPt = (c) => {
+          const pp = cellToPlane(c.q, c.r, map);
+          const ww = planeToWorld(pp.x + maOff.dx, pp.y + maOff.dy, map);
+          const th = getCellTerrainHeight(map, c.q, c.r);
+          return { x: ww.x, y: ww.y + (isIso ? -th * ELEV_STEP_PX * elevProjHi : 0) };
+        };
+        ctx.save();
+        const maColor = maEv.valid ? "#ffb84d" : "#ff6b6b";
+        ctx.strokeStyle = maColor;
+        ctx.lineWidth = 4;
+        ctx.setLineDash(maEv.valid ? [10, 5] : [5, 5]);
+        ctx.beginPath();
+        maEv.line.forEach((step, idx) => {
+          const wp = maPt(step);
+          if (idx === 0) ctx.moveTo(wp.x, wp.y);
+          else ctx.lineTo(wp.x, wp.y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const endMa = maEv.line[maEv.line.length - 1];
+        const endPt = maPt(endMa);
+        if (maEv.valid && maEv.targetTok) {
+          drawElevatedTilePoly(Number(maEv.targetTok.q) || 0, Number(maEv.targetTok.r) || 0, "rgba(255, 110, 72, 0.36)", "#ffb84d", 2.2);
+          drawElevatedTilePoly(endMa.q, endMa.r, "rgba(255, 184, 77, 0.28)", "#ffe0a3", 2);
+        } else {
+          drawElevatedTilePoly(endMa.q, endMa.r, "rgba(255, 107, 107, 0.22)", "#ff8a8a", 1.5);
+        }
+
+        const maLbl = maEv.valid
+          ? `⚡ Ataque em Mov (${maEv.straightDist}m) · +${maEv.bonus} Dano / −${maEv.bonus} Acerto`
+          : `⚡ ${maEv.reason || "Sem alvo no caminho"}`;
+        ctx.font = "800 11px ui-monospace, monospace";
+        const mtw = ctx.measureText(maLbl).width + 14;
+        const mly = endPt.y - (isIso ? 30 : 26);
+        ctx.fillStyle = "rgba(18, 14, 10, 0.96)";
+        ctx.fillRect(endPt.x - mtw / 2, mly, mtw, 20);
+        ctx.strokeStyle = maColor;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(endPt.x - mtw / 2 + 0.5, mly + 0.5, mtw - 1, 19);
+        ctx.fillStyle = maColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(maLbl, endPt.x, mly + 10);
+        ctx.restore();
+      }
     }
 
     if (tokenWalkAnims.size > 0 || tokenShakes.size > 0 || tokenDodges.size > 0) {
@@ -5066,6 +5253,7 @@ export function createBoardController(getContext) {
       playerPaRemaining = curCombat ? curCombat.pa : 3;
       playerPaLocked = false;
       playerMoveCombo = false;
+      movingAttackReady = false;
       clearPlayerMoveMode();
       clearRangePreview();
       closeActionMenu();
@@ -5410,23 +5598,33 @@ export function createBoardController(getContext) {
     return { dcCur: cur, dcMax: max, hasZoc: true };
   }
 
+  function getTokenZocReach(tok) {
+    return getTokenSizeTiles(tok) >= 3 ? 2 : 1;
+  }
+
+  function getEffectiveRollRange(token, baseRange, rangeType = "circle") {
+    const r = Math.max(0, Number(baseRange) || 0);
+    if (rangeType === "self" || r <= 0) return 0;
+    // A partir de 3x3, dobra o alcance dos ataques/manobras (escala de criatura grande/enorme)
+    return getTokenSizeTiles(token) >= 3 ? Math.min(40, r * 2) : r;
+  }
+
   function computeEnemyZocInfo(moverTok, map) {
     const zocCells = new Set();
     const adjacentEnemies = [];
     if (!moverTok || !map) return { cells: zocCells, adjacentEnemies };
     const { cells: mapCells } = getMapCells(map);
-    const moverPos = { q: Number(moverTok.q) || 0, r: Number(moverTok.r) || 0 };
     const allTokens = getVisibleMapTokens();
     for (const t of allTokens) {
       if (!isTokenEnemyOf(moverTok, t)) continue;
       // Personagem com 0 DC (ou caído) não tem Zona de Controle!
       if (!getTokenEffectiveDc(t).hasZoc) continue;
-      const ePos = { q: Number(t.q) || 0, r: Number(t.r) || 0 };
-      if (cellDistance(moverPos, ePos, map) <= 1) {
+      const zReach = getTokenZocReach(t);
+      if (tokenToTokenDistance(moverTok, t, map) <= zReach) {
         adjacentEnemies.push(t);
       }
       for (const c of mapCells) {
-        if (cellDistance(ePos, c, map) <= 1) {
+        if (tokenToCellDistance(t, c, map) <= zReach) {
           zocCells.add(`${c.q},${c.r}`);
         }
       }
@@ -5441,25 +5639,19 @@ export function createBoardController(getContext) {
     if ((Array.isArray(targetTok.statuses) && targetTok.statuses.includes("down")) || isTokenVitalDown(targetTok)) {
       return { flanked: false, flankers: [] };
     }
-    const tPos = { q: Number(targetTok.q) || 0, r: Number(targetTok.r) || 0 };
     const allTokens = getVisibleMapTokens();
     const adjEnemies = allTokens.filter((e) => {
       if (!e || String(e.id) === String(targetTok.id)) return false;
       if (!isTokenEnemyOf(targetTok, e)) return false;
       if (!getTokenEffectiveDc(e).hasZoc) return false;
-      return cellDistance(tPos, { q: Number(e.q) || 0, r: Number(e.r) || 0 }, map) <= 1;
+      return tokenToTokenDistance(targetTok, e, map) <= getTokenZocReach(e);
     });
     if (adjEnemies.length < 2) return { flanked: false, flankers: [] };
     for (let i = 0; i < adjEnemies.length; i++) {
       for (let j = i + 1; j < adjEnemies.length; j++) {
         const a = adjEnemies[i];
         const b = adjEnemies[j];
-        const d = cellDistance(
-          { q: Number(a.q) || 0, r: Number(a.r) || 0 },
-          { q: Number(b.q) || 0, r: Number(b.r) || 0 },
-          map
-        );
-        if (d > 1) {
+        if (tokenToTokenDistance(a, b, map) > 1) {
           return { flanked: true, flankers: [a, b] };
         }
       }
@@ -5478,18 +5670,16 @@ export function createBoardController(getContext) {
       if (String(t.id) === String(moverTok.id) || excl.has(String(t.id))) return false;
       const dcInfo = getTokenEffectiveDc(t);
       if (!dcInfo.hasZoc) return false;
-      const ePos = { q: Number(t.q) || 0, r: Number(t.r) || 0 };
-      // Só conta como "passar pela ZoC" se NÃO começou já colado nele e NÃO terminou parado colado nele
-      if (cellDistance(startCell, ePos, map) <= 1) return false;
-      if (cellDistance(finalCell, ePos, map) <= 1) return false;
+      const zReach = getTokenZocReach(t);
+      // Só conta como "passar pela ZoC" se NÃO começou já dentro da ZoC e NÃO terminou parado dentro dela
+      if (tokenToCellDistance(t, startCell, map) <= zReach) return false;
+      if (tokenToCellDistance(t, finalCell, map) <= zReach) return false;
       return true;
     });
     if (eligibleEnemies.length === 0) return null;
     for (let i = 1; i < walkPath.length - 1; i++) {
       const pt = walkPath[i];
-      const hitting = eligibleEnemies.filter((e) =>
-        cellDistance(pt, { q: Number(e.q) || 0, r: Number(e.r) || 0 }, map) <= 1
-      );
+      const hitting = eligibleEnemies.filter((e) => tokenToCellDistance(e, pt, map) <= getTokenZocReach(e));
       if (hitting.length > 0) {
         return { index: i, entryCell: pt, enemies: hitting };
       }
@@ -5507,6 +5697,172 @@ export function createBoardController(getContext) {
     pathPreview = [];
     pathLayerSegments = [];
     pathHoverCell = null;
+    scheduleRender();
+  }
+
+  function spawnDashTrail(token, pathCells, map, dur = 720) {
+    if (!token || !map || !Array.isArray(pathCells) || pathCells.length < 2) return;
+    const isIso = isIsoMode(map);
+    const effTilt = isIso ? getEffectiveCamAngles(map).tilt : 1;
+    const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+    const vOff = getTokenVisualPlaneOffset(token, map);
+    const pts = pathCells.map((c) => {
+      const pp = cellToPlane(Number(c.q) || 0, Number(c.r) || 0, map);
+      const ww = planeToWorld(pp.x + vOff.dx, pp.y + vOff.dy, map);
+      const th = getCellTerrainHeight(map, Number(c.q) || 0, Number(c.r) || 0);
+      return { x: ww.x, y: ww.y - (isIso ? th * ELEV_STEP_PX * elevProj + 12 : 0) };
+    });
+    tokenDashTrails.push({
+      color: token.color || "#ffb84d",
+      radius: getTokenRadius(token, map),
+      points: pts,
+      startedAt: performance.now(),
+      dur
+    });
+    scheduleRender();
+  }
+
+  function hasSheetTalent(tok, talentId) {
+    if (!tok || !tok.sheetId || !talentId) return false;
+    const { getSheetById } = getContext();
+    const sh = typeof getSheetById === "function" ? getSheetById(tok.sheetId) : null;
+    const list = sh?.talents;
+    if (!list) return false;
+    if (Array.isArray(list)) return list.some((t) => t && (t.id === talentId || t === talentId));
+    if (typeof list === "object") return Object.values(list).some((t) => t && (t.id === talentId || t === talentId));
+    return false;
+  }
+
+  function evaluateMovingAttackLine(attackerTok, destCell, maxDist, map) {
+    if (!attackerTok || !destCell || !map) return { valid: false, line: [], reason: "Inválido" };
+    const origin = { q: Number(attackerTok.q) || 0, r: Number(attackerTok.r) || 0 };
+    const line = cellLine(origin, destCell, map);
+    const canPassThrough = hasSheetTalent(attackerTok, "hab_assalto_m_vel");
+    if (line.length < 2) return { valid: false, line, reason: "Escolha um alvo em linha reta" };
+    const { cellSet } = getMapCells(map);
+    const dist = Math.max(0, line.length - 1);
+    if (dist > maxDist) return { valid: false, line, reason: `Fora do Mov (${dist}/${maxDist}m)` };
+    for (let i = 1; i < line.length; i++) {
+      const c = line[i];
+      if (!cellSet.has(`${c.q},${c.r}`) || isCellBlocked(map, c.q, c.r)) {
+        return { valid: false, line, reason: "Caminho bloqueado" };
+      }
+      if (i > 0 && isStepBlockedByLosWall(map, line[i - 1], c)) {
+        return { valid: false, line, reason: "Parede no caminho" };
+      }
+    }
+    const visTokens = getVisibleMapTokens();
+    const scanEnd = canPassThrough ? line.length - 1 : line.length;
+    let hitTarget = null;
+    let hitIdx = -1;
+    for (let i = 1; i < scanEnd; i++) {
+      const pt = line[i];
+      const found = visTokens.find((t) => {
+        if (!t || String(t.id) === String(attackerTok.id)) return false;
+        if (t.kind !== "npc" && t.kind !== "player" && t.kind !== "prop") return false;
+        if (Array.isArray(t.statuses) && t.statuses.includes("down")) return false;
+        return getTokenFootprintCells(t, map).some((fc) => fc.q === pt.q && fc.r === pt.r);
+      });
+      if (found) {
+        hitTarget = found;
+        hitIdx = i;
+        break;
+      }
+    }
+    if (!hitTarget) return { valid: false, line, reason: "Sem alvo no caminho" };
+    if (canPassThrough && !canPlaceTokenAt(attackerTok, destCell.q, destCell.r, map, attackerTok.id)) {
+      return { valid: false, line, reason: "Destino ocupado" };
+    }
+    const stopCell = line[hitIdx - 1];
+    const straightDist = hitIdx;
+    const bonus = Math.floor(straightDist / 2);
+    return {
+      valid: true,
+      canPassThrough,
+      line,
+      targetTok: hitTarget,
+      stopCell,
+      destCell: canPassThrough ? { q: destCell.q, r: destCell.r } : { q: stopCell.q, r: stopCell.r },
+      straightDist,
+      bonus,
+      approachPath: line.slice(0, hitIdx),
+      passPath: canPassThrough ? line.slice(hitIdx - 1) : []
+    };
+  }
+
+  function recoverTokenDc(tokId, tokRef, customGain = null) {
+    if (!tokId || !tokRef) return { gained: 0, nextDc: 0, dcMax: 0 };
+    const { isGm, getSheetStatsById, getMyDc, recoverMyDcOnMove } = getContext();
+    if (tokRef.kind === "npc") {
+      const nb = getNpcBars(tokRef);
+      if (nb.dcMax > 0 && nb.dcCur < nb.dcMax) {
+        const rec = customGain !== null ? Math.max(0, customGain) : Math.ceil(nb.dcMax / 2);
+        const nextDc = Math.min(nb.dcMax, nb.dcCur + rec);
+        const gained = nextDc - nb.dcCur;
+        const nextBars = { ...(tokRef.bars || {}), dcCur: nextDc, dcMax: nb.dcMax };
+        tokRef.bars = nextBars;
+        saveTokenPatch(tokId, { bars: nextBars });
+        if (gained > 0) triggerTokenPopup(tokId, `+${gained} DC`, "#e6b94c", 1600);
+        return { gained, nextDc, dcMax: nb.dcMax };
+      }
+      return { gained: 0, nextDc: nb.dcCur, dcMax: nb.dcMax };
+    }
+    if (tokRef.kind === "player") {
+      const st = tokRef.sheetId && typeof getSheetStatsById === "function" ? getSheetStatsById(tokRef.sheetId) : null;
+      const myDcObj = (!isGm && typeof getMyDc === "function") ? getMyDc() : { cur: 0, max: 0 };
+      const dcMax = Math.max(0, Number(st?.dcMax) || Number(myDcObj.max) || 0);
+      const curDc = tokRef.dcCur !== undefined ? Math.max(0, Number(tokRef.dcCur) || 0) : (myDcObj.max > 0 ? myDcObj.cur : dcMax);
+      let gained = 0;
+      let nextDc = curDc;
+      if (dcMax > 0 && curDc < dcMax) {
+        const rec = customGain !== null ? Math.max(0, customGain) : Math.ceil(dcMax / 2);
+        nextDc = Math.min(dcMax, curDc + rec);
+        gained = nextDc - curDc;
+        tokRef.dcCur = nextDc;
+        saveTokenPatch(tokId, { dcCur: nextDc });
+        triggerTokenPopup(tokId, `+${gained} DC`, "#e6b94c", 1600);
+      }
+      if (!isGm && typeof recoverMyDcOnMove === "function") {
+        recoverMyDcOnMove();
+      }
+      return { gained, nextDc, dcMax };
+    }
+    return { gained: 0, nextDc: 0, dcMax: 0 };
+  }
+
+  function completeMovingAttackAfterDefense(hitLanded, targetId, stoppedByBar = false) {
+    if (!pendingMovingAttackRun) return;
+    if (String(pendingMovingAttackRun.targetId) !== String(targetId)) return;
+    const run = pendingMovingAttackRun;
+    pendingMovingAttackRun = null;
+    const atkRef = tokens[run.attackerId];
+    const tgtRef = tokens[run.targetId];
+    if (!atkRef || !run.map) return;
+
+    if (stoppedByBar) {
+      triggerTokenPopup(run.attackerId, "BARRADO!", "#ff9c92", 1800);
+      scheduleRender();
+      return;
+    }
+
+    if (hitLanded && tgtRef) {
+      // Splash VFX no alvo quando causa dano
+      const isIso = isIsoMode(run.map);
+      const effTilt = isIso ? getEffectiveCamAngles(run.map).tilt : 1;
+      const elevProj = isIso ? Math.sqrt(Math.max(0, 1 - effTilt * effTilt)) / Math.sqrt(0.75) : 0;
+      const pp = cellToPlane(Number(tgtRef.q) || 0, Number(tgtRef.r) || 0, run.map);
+      const ww = planeToWorld(pp.x, pp.y, run.map);
+      const th = getCellTerrainHeight(run.map, Number(tgtRef.q) || 0, Number(tgtRef.r) || 0);
+      const tp = { x: ww.x, y: ww.y - (isIso ? th * ELEV_STEP_PX * elevProj + 14 : 0) };
+      vfx.spawn("slam", tp, tp);
+    }
+
+    // Só prossegue após o alvo se tiver o talento Assalto Móvel (hab_assalto_m_vel) e não for Barrado!
+    if (run.canPassThrough && Array.isArray(run.passPath) && run.passPath.length >= 2) {
+      spawnDashTrail(atkRef, run.passPath, run.map, 760);
+      startTokenWalk(run.attackerId, run.passPath);
+      applyTokenMoveWithLayer(run.attackerId, atkRef, run.map, run.destCell.q, run.destCell.r, null);
+    }
     scheduleRender();
   }
 
@@ -5612,6 +5968,7 @@ export function createBoardController(getContext) {
     const activeTokenId = combat.order[combat.turnIndex];
     if (activeTokenId && activeTokenId === activeRollsTokenId && tokens[activeTokenId] && (isGm || canMoveToken({ id: activeTokenId, ...tokens[activeTokenId] }))) {
       playerMoveCombo = false;
+      movingAttackReady = false;
       const amt = Math.max(0, Math.round(Number(costPa) || 0));
       if (amt > 0) spendPlayerActionPoint(map, amt);
     }
@@ -5775,9 +6132,10 @@ export function createBoardController(getContext) {
           e2.stopPropagation();
           closeActionMenu();
           if (rType === "self" || rRange > 0) {
-            pendingTargetRoll = { tokenId: token.id, roll: r, range: rType === "self" ? 0 : rRange, rangeType: rType };
+            const effRange = getEffectiveRollRange(token, rRange, rType);
+            pendingTargetRoll = { tokenId: token.id, roll: r, range: effRange, rangeType: rType };
             activeRollsTokenId = token.id;
-            setRangePreview(token, rRange, rType);
+            setRangePreview(token, effRange, rType);
             rangeClearBtn.textContent = rType === "self"
               ? `Alvo: ${r.title} (Self) — clique no próprio token · ×`
               : `Alvo: ${r.title} (${formatDistance(rRange, map)}) — clique no alvo · ×`;
@@ -5811,6 +6169,7 @@ export function createBoardController(getContext) {
       clearPlayerMoveMode();
       clearRangePreview();
       playerMoveCombo = false;
+      movingAttackReady = false;
       playerPaLocked = true;
       stepCombatTurn(1);
     });
@@ -6133,7 +6492,8 @@ export function createBoardController(getContext) {
             costDc: 1,
             costPa: 1
           };
-          pendingTargetRoll = { tokenId: token.id, roll: pushRoll, range: 1, rangeType: "circle" };
+          const effPushR = getEffectiveRollRange(token, 1, "circle");
+      pendingTargetRoll = { tokenId: token.id, roll: pushRoll, range: effPushR, rangeType: "circle" };
           activeRollsTokenId = token.id;
           setRangePreview(token, 1, "circle");
           rangeClearBtn.textContent = "Alvo: Empurrar (1m · sem dano) — clique no alvo · ×";
@@ -6168,12 +6528,47 @@ export function createBoardController(getContext) {
             costDc: 1,
             costPa: 1
           };
-          pendingTargetRoll = { tokenId: token.id, roll: grabRoll, range: 1, rangeType: "circle" };
+          const effGrabR = getEffectiveRollRange(token, 1, "circle");
+      pendingTargetRoll = { tokenId: token.id, roll: grabRoll, range: effGrabR, rangeType: "circle" };
           activeRollsTokenId = token.id;
           setRangePreview(token, 1, "circle");
           rangeClearBtn.textContent = "Alvo: Agarrar (1m · sem dano) — clique no alvo · ×";
         });
         actionMenuEl.appendChild(grabBtn);
+
+        const movAtkBtn = document.createElement("button");
+        movAtkBtn.type = "button";
+        movAtkBtn.className = "action-menu-btn is-attack is-roll";
+        const maBaseMov = typeof getMyMov === "function" ? Math.max(1, Number(getMyMov()) || 4) : 4;
+        const maMaxDist = Math.max(2, Math.round(playerMoveCombo ? maBaseMov * 1.5 : maBaseMov));
+        movAtkBtn.innerHTML = `<span class="action-menu-roll-name">⚡ Ataque em Movimento</span><span class="action-menu-roll-meta">${maMaxDist}m${playerMoveCombo ? " (1.5×)" : ""} · 1PA</span>`;
+        movAtkBtn.title = "Dispara em linha reta através de um alvo: +½ dist. reta no Dano e −½ dist. reta no Acerto. Se acertar, trespassa até o destino!";
+        const MOV_ATK_VALID_SKILLS = new Set(["arquearia", "desarmado", "armas_brancas"]);
+        const savedMaCheck = getRollsArray(token);
+        const hasValidMaRoll = savedMaCheck.some((rr) => rr && MOV_ATK_VALID_SKILLS.has(String(rr.combatSkillKey || "").trim()));
+        movAtkBtn.disabled = pa < 1 || noDc || Boolean(gState && gState.role === "defender") || !hasValidMaRoll || !movingAttackReady;
+        if (!hasValidMaRoll) {
+          movAtkBtn.title = "Inválido: a ficha precisa de um roll com Desarmado, Armas Brancas ou Arquearia.";
+        } else if (!movingAttackReady) {
+          movAtkBtn.title = "Bloqueado: mova-se primeiro (1 PA de Move) para liberar o Ataque em Movimento.";
+        }
+        movAtkBtn.addEventListener("click", (e2) => {
+          e2.stopPropagation();
+          closeActionMenu();
+          clearPlayerMoveMode();
+          clearRangePreview();
+          pendingMovingAttack = {
+            tokenId: token.id,
+            mapId: map.id,
+            maxDist: maMaxDist,
+            evalRes: null
+          };
+          activeRollsTokenId = token.id;
+          rangeClearBtn.textContent = `Ataque em Movimento (${maMaxDist}m) — aponte em linha reta passando por um alvo · ×`;
+          rangeClearBtn.hidden = false;
+          scheduleRender();
+        });
+        actionMenuEl.appendChild(movAtkBtn);
       }
 
       const reeqNpcBars = token.kind === "npc" ? getNpcBars(token) : null;
@@ -6208,26 +6603,13 @@ export function createBoardController(getContext) {
         e2.stopPropagation();
         closeActionMenu();
         spendPlayerActionPoint(map, 1);
-        const { onCombatLog, recoverMyDcOnMove } = getContext();
+        const { onCombatLog } = getContext();
         const tokRef = tokens[token.id];
-        if (tokRef && tokRef.kind === "npc") {
-          const nb = getNpcBars(tokRef);
-          if (nb.dcMax > 0) {
-            const nextDc = Math.min(nb.dcMax, nb.dcCur + reeqGain);
-            const gained = nextDc - nb.dcCur;
-            const nextBars = { ...(tokRef.bars || {}), dcCur: nextDc, dcMax: nb.dcMax };
-            tokRef.bars = nextBars;
-            saveTokenPatch(token.id, { bars: nextBars });
-            triggerTokenPopup(token.id, `+${gained} DC`, "#e6b94c", 1800);
-            if (typeof onCombatLog === "function") {
-              onCombatLog(`⚖ ${tokRef.name || "Token"} usou Reequilibrar (-1 PA) e recuperou +${gained} DC (${nextDc}/${nb.dcMax})${gState?.role === "defender" ? " [Agarrado]" : ""}!`);
-            }
-          }
-        } else if (!isGm && typeof recoverMyDcOnMove === "function") {
-          recoverMyDcOnMove();
-          triggerTokenPopup(token.id, "+DC", "#e6b94c", 1800);
+        if (tokRef) {
+          const rec = recoverTokenDc(token.id, tokRef, reeqGain);
           if (typeof onCombatLog === "function") {
-            onCombatLog(`⚖ ${token.name || "Token"} usou Reequilibrar (-1 PA) e recuperou DC!`);
+            const detail = rec.dcMax > 0 ? `+${rec.gained} DC (${rec.nextDc}/${rec.dcMax})` : "DC";
+            onCombatLog(`⚖ ${tokRef.name || "Token"} usou Reequilibrar (-1 PA) e recuperou ${detail}${gState?.role === "defender" ? " [Agarrado]" : ""}!`);
           }
         }
         scheduleRender();
@@ -6738,6 +7120,7 @@ export function createBoardController(getContext) {
     sizeRow.className = "ctx-size-row";
     const curSize = getTokenSizeTiles(token);
     for (const [val, label] of [
+      [0.5, "0.5×"],
       [1, "1×1"],
       [2, "2×2"],
       [3, "3×3"],
@@ -7055,6 +7438,7 @@ export function createBoardController(getContext) {
       playerPaRemaining = curCombat ? curCombat.pa : 3;
       playerPaLocked = false;
       playerMoveCombo = false;
+      movingAttackReady = false;
       clearPlayerMoveMode();
       clearRangePreview();
       closeActionMenu();
@@ -9314,9 +9698,10 @@ export function createBoardController(getContext) {
                       rollPromise.then((res) => {
                         if (res && Number.isFinite(Number(res.total))) {
                           const acVal = Number(res.total);
+                          const critHit = isRollCritical(res);
                           // Aguarda 0.55s para o efeito congelar no meio do caminho antes do modal de Defesa
                           window.setTimeout(() => {
-                            openDefenseQueue(frozenCasterTok, hitTargetTokens, r, acVal, effTargetPart);
+                            openDefenseQueue(frozenCasterTok, hitTargetTokens, r, acVal, effTargetPart, critHit);
                           }, 550);
                         }
                       }).catch(() => {});
@@ -9359,7 +9744,10 @@ export function createBoardController(getContext) {
       }
 
       if (event.button === 0 && pathModeTokenId && tokens[pathModeTokenId] && !isEditingTiles && !isRulerMode && !isAoeMode && !isFogPaintMode && !isLosWallMode && !isCameraMode && !isTerrainMode) {
-        const cell = pickCellAtWorld(world.x, world.y, map);
+        const pathTokClick = { id: pathModeTokenId, ...tokens[pathModeTokenId] };
+        const cell = getTokenSizeTiles(pathTokClick) >= 2 && getTokenSizeTiles(pathTokClick) % 2 === 0 && isSquareGrid(map)
+          ? snapPointerToTokenAnchor(world.x, world.y, pathTokClick, map)
+          : pickCellAtWorld(world.x, world.y, map);
         const key = `${cell.q},${cell.r}`;
         const { cellSet } = getMapCells(map);
 
@@ -9445,20 +9833,8 @@ export function createBoardController(getContext) {
                 }
                 spendPlayerActionPoint(map, paCost);
                 playerMoveCombo = true;
-                if (movingTok && movingTok.kind === "npc") {
-                  const nb = getNpcBars(movingTok);
-                  if (nb.dcMax > 0 && nb.dcCur < nb.dcMax) {
-                    const rec = Math.ceil(nb.dcMax / 2);
-                    const nextDc = Math.min(nb.dcMax, nb.dcCur + rec);
-                    const nextBars = { ...(movingTok.bars || {}), dcCur: nextDc, dcMax: nb.dcMax };
-                    movingTok.bars = nextBars;
-                    saveTokenPatch(movingId, { bars: nextBars });
-                    triggerTokenPopup(movingId, `+${nextDc - nb.dcCur} DC`, "#e6b94c", 1400);
-                  }
-                } else if (!isGm) {
-                  const { recoverMyDcOnMove } = getContext();
-                  if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
-                }
+                movingAttackReady = true;
+                recoverTokenDc(movingId, movingTok);
                 pendingOppMove = {
                   tokenId: movingId,
                   map,
@@ -9561,20 +9937,8 @@ export function createBoardController(getContext) {
                 spendPlayerActionPoint(map, paCost);
                 if (!wasTactical) {
                   playerMoveCombo = true;
-                  if (movingTok && movingTok.kind === "npc") {
-                    const nb = getNpcBars(movingTok);
-                    if (nb.dcMax > 0 && nb.dcCur < nb.dcMax) {
-                      const rec = Math.ceil(nb.dcMax / 2);
-                      const nextDc = Math.min(nb.dcMax, nb.dcCur + rec);
-                      const nextBars = { ...(movingTok.bars || {}), dcCur: nextDc, dcMax: nb.dcMax };
-                      movingTok.bars = nextBars;
-                      saveTokenPatch(movingId, { bars: nextBars });
-                      triggerTokenPopup(movingId, `+${nextDc - nb.dcCur} DC`, "#e6b94c", 1400);
-                    }
-                  } else if (!isGm) {
-                    const { recoverMyDcOnMove } = getContext();
-                    if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
-                  }
+                  movingAttackReady = true;
+                  recoverTokenDc(movingId, movingTok);
                 } else {
                   triggerTokenPopup(movingId, "Passo Tático", "#4dd4b0", 1400);
                 }
@@ -9586,6 +9950,117 @@ export function createBoardController(getContext) {
         }
         clearPlayerMoveMode();
         if (!isGm && combat) return;
+      }
+
+      // Se estiver escolhendo linha do Ataque em Movimento
+      if (event.button === 0 && pendingMovingAttack && tokens[pendingMovingAttack.tokenId]) {
+        const ma = pendingMovingAttack;
+        const atkTok = { id: ma.tokenId, ...tokens[ma.tokenId] };
+        const cell = (getTokenSizeTiles(atkTok) >= 2 && getTokenSizeTiles(atkTok) % 2 === 0 && isSquareGrid(map))
+          ? snapPointerToTokenAnchor(world.x, world.y, atkTok, map)
+          : pickCellAtWorld(world.x, world.y, map);
+        const ev = evaluateMovingAttackLine(atkTok, cell, ma.maxDist, map);
+        if (!ev.valid) {
+          triggerTokenPopup(ma.tokenId, ev.reason || "Sem alvo no caminho", "#ff8a8a", 1600);
+          return;
+        }
+        const MOV_ATK_VALID_SKILLS = new Set(["arquearia", "desarmado", "armas_brancas"]);
+        const savedMaRolls = getRollsArray(atkTok);
+        const baseMaRoll = savedMaRolls.find((rr) => rr && MOV_ATK_VALID_SKILLS.has(String(rr.combatSkillKey || "").trim())) || null;
+        if (!baseMaRoll) {
+          triggerTokenPopup(ma.tokenId, "Inválido: sem roll de Desarmado/Armas Brancas/Arquearia", "#ff8a8a", 2400);
+          pendingMovingAttack = null;
+          rangeClearBtn.hidden = true;
+          render();
+          return;
+        }
+
+        pendingMovingAttack = null;
+        rangeClearBtn.hidden = true;
+        spendPlayerActionPoint(map, 1);
+        playerMoveCombo = true;
+        movingAttackReady = false; // Bloqueia Ataque em Movimento em sequência até um novo Move
+
+        // Gasta 1 DC do atacante
+        if (atkTok.kind === "npc") {
+          const cb = getNpcBars(atkTok);
+          if (cb.dcMax > 0) {
+            const nextBars = { ...(atkTok.bars || {}), dcCur: Math.max(0, cb.dcCur - 1), dcMax: cb.dcMax };
+            if (tokens[ma.tokenId]) tokens[ma.tokenId].bars = nextBars;
+            saveTokenPatch(ma.tokenId, { bars: nextBars });
+            triggerTokenPopup(ma.tokenId, "-1 DC", "#e6b94c", 1200);
+          }
+        }
+
+        // Move até o tile antes do alvo com trail luminoso!
+        if (ev.approachPath.length >= 2) {
+          spawnDashTrail(atkTok, ev.approachPath, map, 760);
+          startTokenWalk(ma.tokenId, ev.approachPath);
+        } else {
+          spawnDashTrail(atkTok, [ { q: Number(atkTok.q) || 0, r: Number(atkTok.r) || 0 }, { q: Number(ev.targetTok.q) || 0, r: Number(ev.targetTok.r) || 0 } ], map, 600);
+        }
+        applyTokenMoveWithLayer(ma.tokenId, tokens[ma.tokenId] || atkTok, map, ev.stopCell.q, ev.stopCell.r, null);
+
+        const bonus = ev.bonus;
+        const { onCombatLog: onLogMa, onExecuteTokenRoll: onExecMa, rollExpr: rollExprMa } = getContext();
+        const baseFormulaStr = String(baseMaRoll.formula || "2d10").trim() || "2d10";
+        const hitFormula = bonus > 0 ? `${baseFormulaStr}-${bonus}` : baseFormulaStr;
+
+        if (typeof onLogMa === "function") {
+          onLogMa(`⚡ ${atkTok.name || "Atacante"} iniciou Ataque em Movimento com ${baseMaRoll.title || "Roll"} (${ev.straightDist}m em linha reta → ${hitFormula} | +${bonus} Dano) contra ${ev.targetTok.name || "alvo"}!`);
+        }
+
+        const maRoll = {
+          ...baseMaRoll,
+          title: `Ataque em Movimento (${baseMaRoll.title || "Roll"})`,
+          formula: hitFormula,
+          dmgMod: (Number(baseMaRoll.dmgMod) || 0) + bonus,
+          vfx: baseMaRoll.vfx || "slam",
+          costPm: 0,
+          costPe: 0,
+          costPa: 0,
+          costDc: 1
+        };
+
+        pendingMovingAttackRun = {
+          attackerId: ma.tokenId,
+          targetId: ev.targetTok.id,
+          map,
+          canPassThrough: Boolean(ev.canPassThrough),
+          destCell: ev.destCell,
+          passPath: ev.passPath,
+          bonus
+        };
+
+        const stoppedAtk = { ...atkTok, q: ev.stopCell.q, r: ev.stopCell.r };
+        window.setTimeout(() => {
+          if (typeof onExecMa === "function") {
+            const rp = onExecMa({
+              tokenName: atkTok.name,
+              title: `${maRoll.title} [−${bonus} Acerto / +${bonus} Dano] → ${ev.targetTok.name}`,
+              formula: hitFormula,
+              costPm: 0,
+              costPe: 0,
+              costDc: atkTok.kind === "player" ? 1 : 0,
+              costPa: 0
+            });
+            if (rp && typeof rp.then === "function") {
+              rp.then((res) => {
+                const acVal = Number(res?.total);
+                if (Number.isFinite(acVal)) {
+                  const critHit = isRollCritical(res);
+                  window.setTimeout(() => openDefenseQueue(stoppedAtk, [ev.targetTok], maRoll, acVal, "body", critHit), 520);
+                }
+              }).catch(() => { pendingMovingAttackRun = null; });
+            }
+          } else if (typeof rollExprMa === "function") {
+            const rrMa = rollExprMa(hitFormula);
+            const acVal = Number(rrMa?.total) || 10;
+            openDefenseQueue(stoppedAtk, [ev.targetTok], maRoll, acVal, "body", isRollCritical(rrMa));
+          }
+        }, 420);
+        render();
+        return;
       }
 
       // Se estiver escolhendo tile destino de Mover Alvo / Arremessar (Agarramento)
@@ -9663,8 +10138,10 @@ export function createBoardController(getContext) {
 
       // Se jogador (ou GM no turno do NPC) estiver no modo Move (tiles azuis), clicar em um tile azul move o token e gasta 1 PA
       if (event.button === 0 && playerMoveTokenId && combat) {
-        const plane = worldToPlane(world.x, world.y, map);
-        const cell = planeToCell(plane.x, plane.y, map);
+        const mvTokProbe = tokens[playerMoveTokenId] ? { id: playerMoveTokenId, ...tokens[playerMoveTokenId] } : null;
+        const cell = (mvTokProbe && getTokenSizeTiles(mvTokProbe) >= 2 && getTokenSizeTiles(mvTokProbe) % 2 === 0 && isSquareGrid(map))
+          ? snapPointerToTokenAnchor(world.x, world.y, mvTokProbe, map)
+          : pickCellAtWorld(world.x, world.y, map);
         const key = `${cell.q},${cell.r}`;
         if (playerMoveReachable.has(key) && tokens[playerMoveTokenId]) {
           const mvId = playerMoveTokenId;
@@ -9679,16 +10156,14 @@ export function createBoardController(getContext) {
           clearPlayerMoveMode();
           rangeClearBtn.hidden = true;
           const leftEnemies = !wasTactical
-            ? startAdjEnemies.filter((e) => cellDistance({ q: cell.q, r: cell.r }, { q: Number(e.q) || 0, r: Number(e.r) || 0 }, map) > 1)
+            ? startAdjEnemies.filter((e) => tokenToTokenDistance({ ...mvTokWithId, q: cell.q, r: cell.r }, e, map) > getTokenZocReach(e))
             : [];
           if (leftEnemies.length > 0) {
             // Pausa o token no tile inicial (1m do inimigo) para receber a Oportunidade primeiro
             spendPlayerActionPoint(map);
             playerMoveCombo = true;
-            if (!isGm) {
-              const { recoverMyDcOnMove } = getContext();
-              if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
-            }
+            movingAttackReady = true;
+            recoverTokenDc(mvId, mvTok);
             pendingOppMove = {
               tokenId: mvId,
               map,
@@ -9732,10 +10207,8 @@ export function createBoardController(getContext) {
           } else {
             spendPlayerActionPoint(map);
             playerMoveCombo = true;
-            if (!isGm) {
-              const { recoverMyDcOnMove } = getContext();
-              if (typeof recoverMyDcOnMove === "function") recoverMyDcOnMove();
-            }
+            movingAttackReady = true;
+            recoverTokenDc(mvId, mvTok);
           }
           render();
           return;
@@ -9827,7 +10300,10 @@ export function createBoardController(getContext) {
     }
 
     if (pathModeTokenId && tokens[pathModeTokenId] && !isPanning && !draggingToken && !isCameraMode && !isTerrainMode) {
-      const cell = pickCellAtWorld(world.x, world.y, map);
+      const pathTokHov = { id: pathModeTokenId, ...tokens[pathModeTokenId] };
+      const cell = getTokenSizeTiles(pathTokHov) >= 2 && getTokenSizeTiles(pathTokHov) % 2 === 0 && isSquareGrid(map)
+        ? snapPointerToTokenAnchor(world.x, world.y, pathTokHov, map)
+        : pickCellAtWorld(world.x, world.y, map);
       if (!pathHoverCell || pathHoverCell.q !== cell.q || pathHoverCell.r !== cell.r) {
         pathHoverCell = cell;
         const { cellSet: hCellSet } = getMapCells(map);
@@ -10051,9 +10527,8 @@ export function createBoardController(getContext) {
     }
 
     if (draggingToken) {
-      const plane = worldToPlane(world.x, world.y, map);
-      const cell = planeToCell(plane.x, plane.y, map);
-      if (cellSet.has(`${cell.q},${cell.r}`) && !isHexOccupied(map.id, cell.q, cell.r, draggingToken.id)) {
+      const cell = snapPointerToTokenAnchor(world.x, world.y, draggingToken, map);
+      if (canPlaceTokenAt(draggingToken, cell.q, cell.r, map, draggingToken.id)) {
         const origin = { q: Number(draggingToken.q) || 0, r: Number(draggingToken.r) || 0 };
         const path = findCellPath(origin, cell, cellSet, map);
         if (path) {
@@ -10071,6 +10546,16 @@ export function createBoardController(getContext) {
       const dy = (event.clientY - panStartY) / zoom;
       camX = panOriginX - dx;
       camY = panOriginY - dy;
+      scheduleRender();
+      return;
+    }
+
+    if (pendingMovingAttack && pendingMovingAttack.mapId === map.id && tokens[pendingMovingAttack.tokenId] && !draggingToken) {
+      const atkTokH = { id: pendingMovingAttack.tokenId, ...tokens[pendingMovingAttack.tokenId] };
+      const cell = (getTokenSizeTiles(atkTokH) >= 2 && getTokenSizeTiles(atkTokH) % 2 === 0 && isSquareGrid(map))
+        ? snapPointerToTokenAnchor(world.x, world.y, atkTokH, map)
+        : pickCellAtWorld(world.x, world.y, map);
+      pendingMovingAttack.evalRes = evaluateMovingAttackLine(atkTokH, cell, pendingMovingAttack.maxDist, map);
       scheduleRender();
       return;
     }
@@ -10215,8 +10700,7 @@ export function createBoardController(getContext) {
         dragTargetHex.r !== (Number(draggingToken.r) || 0);
       if (
         moved &&
-        !isCellBlocked(map, dragTargetHex.q, dragTargetHex.r) &&
-        !isHexOccupied(map.id, dragTargetHex.q, dragTargetHex.r, draggingToken.id)
+        canPlaceTokenAt(draggingToken, dragTargetHex.q, dragTargetHex.r, map, draggingToken.id)
       ) {
         if (dragTrail.length > 1) startTokenWalk(draggingToken.id, dragTrail);
         applyTokenMoveWithLayer(draggingToken.id, tokens[draggingToken.id] || draggingToken, map, dragTargetHex.q, dragTargetHex.r);
@@ -10290,6 +10774,12 @@ export function createBoardController(getContext) {
       orbitMoved = false;
       return;
     }
+    if (pendingMovingAttack) {
+      pendingMovingAttack = null;
+      rangeClearBtn.hidden = true;
+      scheduleRender();
+      return;
+    }
     if (pathModeTokenId) {
       clearPlayerMoveMode();
       return;
@@ -10334,6 +10824,7 @@ export function createBoardController(getContext) {
   });
   rangeClearBtn.addEventListener("click", () => {
     pendingGrapplePick = null;
+    pendingMovingAttack = null;
     clearPlayerMoveMode();
     clearRangePreview();
   });
@@ -10418,6 +10909,9 @@ export function createBoardController(getContext) {
 
     if (event.key === "Escape") {
       closeContextMenu();
+      pendingMovingAttack = null;
+      pendingGrapplePick = null;
+      clearPlayerMoveMode();
       clearRangePreview();
       closeRollConfirmModal();
       mapModal.hidden = true;
@@ -10546,6 +11040,7 @@ export function createBoardController(getContext) {
     const pmMax = Math.max(0, Math.round(Number(stats?.pmMax) || 0));
     const peMax = Math.max(0, Math.round(Number(stats?.peMax) || 0));
     const dcMax = Math.max(0, Math.round(Number(stats?.dcMax) || 0));
+    const syncedSizeTiles = stats?.sizeTiles !== undefined ? Number(stats.sizeTiles) : sizeToTokenTiles(sheetData?.size);
     const sheetRolls = sheetData.rolls && typeof sheetData.rolls === "object"
       ? JSON.parse(JSON.stringify(sheetData.rolls))
       : null;
@@ -10565,6 +11060,7 @@ export function createBoardController(getContext) {
         mapId: "",
         q: 0,
         r: 0,
+        sizeTiles: syncedSizeTiles,
         rolls: sheetRolls
       };
       if (kind === "npc") {
@@ -10579,6 +11075,7 @@ export function createBoardController(getContext) {
         name,
         kind,
         sheetId,
+        sizeTiles: syncedSizeTiles,
         ownerId: sheetData.type === "player" ? String(sheetData.ownerId || "") : (existing.ownerId || ""),
         rolls: sheetRolls
       };
@@ -11920,8 +12417,9 @@ export function createBoardController(getContext) {
             rollPromise.then((res) => {
               const acVal = typeof res === "number" ? res : Number(res?.total);
               if (Number.isFinite(acVal)) {
+                const critHit = isRollCritical(res);
                 window.setTimeout(() => {
-                  openDefenseQueue(liveEnemy, [liveMover], r, acVal);
+                  openDefenseQueue(liveEnemy, [liveMover], r, acVal, "body", critHit);
                 }, 550);
               }
             }).catch(() => {});
@@ -11969,14 +12467,19 @@ export function createBoardController(getContext) {
     const curMax = Math.max(0, Math.round(Number(curPart.pvMax) || 0));
     if (curMax <= 0) return;
     const nextCur = Math.max(0, Math.round(Number(curPart.pvCur) || 0) - amt);
-    onUpdateSheetHealthPart(targetTok.sheetId, effPart, nextCur, curMax);
+    onUpdateSheetHealthPart(targetTok.sheetId, effPart, nextCur, curMax, true);
     refreshTokenBodyPopoverFromSheet(targetTok.sheetId);
   }
 
-  function openDefenseQueue(attackerTok, targetList, rollDef, acTotal, targetPart = "body") {
+  function isRollCritical(rollRes) {
+    const rolls = Array.isArray(rollRes?.rolls) ? rollRes.rolls : [];
+    return rolls.length > 0 && rolls.every((d) => d && Number(d.sides) >= 2 && Number(d.value) === Number(d.sides));
+  }
+
+  function openDefenseQueue(attackerTok, targetList, rollDef, acTotal, targetPart = "body", isCrit = false) {
     if (!defenseModal || !Array.isArray(targetList) || targetList.length === 0) return;
     const effPart = BODY_PART_LABELS[targetPart] ? targetPart : (BODY_PART_LABELS[rollDef?.targetPart] ? rollDef.targetPart : "body");
-    defenseQueue = targetList.map((t) => ({ attackerTok, targetTok: t, rollDef, acTotal, targetPart: effPart }));
+    defenseQueue = targetList.map((t) => ({ attackerTok, targetTok: t, rollDef, acTotal, targetPart: effPart, isCrit: Boolean(isCrit) }));
     showNextDefensePrompt();
   }
 
@@ -12021,7 +12524,7 @@ export function createBoardController(getContext) {
     }
     const ctxDef = defenseQueue.shift();
     activeDefenseCtx = ctxDef;
-    const { attackerTok, targetTok, rollDef, acTotal, targetPart = "body" } = ctxDef;
+    const { attackerTok, targetTok, rollDef, acTotal, targetPart = "body", isCrit = false } = ctxDef;
     const partLabel = BODY_PART_LABELS[targetPart] || "Corpo";
     const flankInfo = isTokenFlanked(targetTok, getActiveMap());
     const isFlanked = Boolean(flankInfo.flanked);
@@ -12062,6 +12565,14 @@ export function createBoardController(getContext) {
     } else if (estDb <= 0 && allowDn) {
       estDb = atkStats ? Math.max(0, Number(atkStats.dn) || 0) : 6;
     }
+    let critNote = "";
+    if (isCrit && !rollDef?.isPushManeuver && !rollDef?.isGrappleAttempt && estDb > 0) {
+      const bonusOnly = hasSplitDmg ? ((Number(rollDef.dmgTal) || 0) + (Number(rollDef.dmgMod) || 0)) : 0;
+      const pureBase = Math.max(0, estDb - bonusOnly);
+      const critBase = Math.round(pureBase * 1.5);
+      estDb = Math.max(0, critBase + bonusOnly);
+      critNote = ` · 💥 CRÍTICO! (Base ${pureBase}×1.5=${critBase}${bonusOnly ? `${bonusOnly >= 0 ? `+${bonusOnly}` : bonusOnly}` : ""})`;
+    }
     const partObjRd = defSheet?.health?.parts?.[targetPart];
     const estRd = partObjRd && partObjRd.rdBase !== undefined
       ? Math.max(0, (Number(partObjRd.rdBase) || 0) + (Number(defSheet?.health?.rdMod) || 0))
@@ -12077,13 +12588,13 @@ export function createBoardController(getContext) {
 
     const flankTag = isFlanked ? " · FLANQUEADO (+1 DC)" : "";
     defenseTitleEl.textContent = (!rollDef?.isPushManeuver && !rollDef?.isGrappleAttempt)
-      ? `Defesa · ${targetTok.name} [${partLabel}]${isFlanked ? " ⚔" : ""}`
+      ? `Defesa · ${targetTok.name} [${partLabel}]${isCrit ? " 💥" : ""}${isFlanked ? " ⚔" : ""}`
       : `Defesa · ${targetTok.name}${isFlanked ? " ⚔" : ""}`;
     defenseSummaryEl.textContent = rollDef?.isGrappleAttempt
       ? `${attackerTok.name} tentou Agarrar — Acerto: ${acTotal} (sem dano · se acertar, Teste Resistido Desarmado + Força ± Tamanho)${flankTag}`
       : rollDef?.isPushManeuver
         ? `${attackerTok.name} tentou Empurrar — Acerto: ${acTotal} (sem dano · empurra pela diferença de Força, mín. 1m)${flankTag}`
-        : `${attackerTok.name} usou ${rollDef?.title || "Acerto"} [${partLabel}] — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}${flankTag}`;
+        : `${attackerTok.name} usou ${rollDef?.title || "Acerto"} [${partLabel}] — Acerto: ${acTotal} · Dano Base ${estDb} − Redução de Dano ${estRd} = ${Math.max(0, estDb - estRd)}${critNote}${flankTag}`;
     if (defDbInput) defDbInput.value = String(estDb);
     if (defRdInput) defRdInput.value = String(estRd);
     if (defEqInput) defEqInput.value = String(estEq);
@@ -12504,6 +13015,8 @@ export function createBoardController(getContext) {
         window.setTimeout(() => resumePendingOppMove(died), 550);
       } else if (pendingTrapMove && String(pendingTrapMove.tokenId) === String(targetTok.id)) {
         window.setTimeout(() => resumePendingTrapMove(died), 550);
+      } else if (pendingMovingAttackRun && String(pendingMovingAttackRun.targetId) === String(targetTok.id)) {
+        window.setTimeout(() => completeMovingAttackAfterDefense(true, targetTok.id), 320);
       }
       if (died) {
         const curM = getActiveMap();
@@ -12534,7 +13047,7 @@ export function createBoardController(getContext) {
   if (defenseRollBtn) {
     defenseRollBtn.addEventListener("click", () => {
       if (!activeDefenseCtx) return;
-      const { attackerTok, targetTok, acTotal, rollDef, targetPart = "body", isFlanked = false } = activeDefenseCtx;
+      const { attackerTok, targetTok, acTotal, rollDef, targetPart = "body", isFlanked = false, isCrit = false } = activeDefenseCtx;
       const partLabel = BODY_PART_LABELS[targetPart] || "Corpo";
       const baseDefDc = isFlanked ? 2 : 1;
       const isPush = Boolean(rollDef?.isPushManeuver);
@@ -12575,6 +13088,7 @@ export function createBoardController(getContext) {
           bare: "EVITOU!"
         };
         const extras = [];
+        if (isCrit) extras.push("💥 CRÍTICO (Base ×1.5)");
         if (isFlanked && actDef.key !== "bare") extras.push("Flanqueado: +1 DC");
         if (actDef.key === "dodge" && success) extras.push("Recua 1m");
         if (actDef.key === "parry" && success) extras.push("Contra-ataque livre (1 PA)");
@@ -12676,6 +13190,9 @@ export function createBoardController(getContext) {
               window.setTimeout(() => resumePendingOppMove(died), 550);
             } else if (pendingTrapMove && String(pendingTrapMove.tokenId) === String(targetTok.id)) {
               window.setTimeout(() => resumePendingTrapMove(died), 550);
+            } else if (pendingMovingAttackRun && String(pendingMovingAttackRun.targetId) === String(targetTok.id)) {
+              const stoppedByBar = success && actDef.key === "bar";
+              window.setTimeout(() => completeMovingAttackAfterDefense(!success, targetTok.id, stoppedByBar), 320);
             }
             if (died) {
               if (tokens[targetTok.id]?.grapple?.partnerId) {

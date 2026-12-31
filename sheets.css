@@ -925,12 +925,19 @@
 
 .shp-row {
   display: grid;
-  grid-template-columns: 82px minmax(170px, 1.6fr) 54px 54px 56px;
+  grid-template-columns: 82px minmax(215px, 1.9fr) 54px 54px 56px;
   gap: 6px;
   align-items: center;
   padding: 5px 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   font-size: 12px;
+}
+
+.shp-pv-cell input {
+  width: 46px;
+  flex: 0 0 46px;
+  min-width: 42px;
+  text-align: center;
 }
 
 .shp-row.shp-head {
